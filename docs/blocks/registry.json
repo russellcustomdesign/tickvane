@@ -2432,8 +2432,10 @@
       "master_sections": [
         "6"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "Deterministic indicator library computed in the engine (SMA, EMA, RSI, ATR, VWAP, volume, book imbalance) as testable modules used by charts, strategies and AI.",
       "contract": [
@@ -2458,20 +2460,27 @@
       ],
       "prompt_path": "docs/blocks/indicators/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-23: features from trades (1 s buckets) and book: volume ratio, buy share (aggressor by quote rule), trade count, big trade, price change, break high/low, pullback, SMA cross, EMA distance, RSI (Wilder), VWAP distance, Bollinger position, book imbalance, spread, wall, wall eaten; test features_from_trades_and_book.",
+        "2026-11-23: owner's indicator list: 36 indicators on closed bars of any timeframe 1m–1d (EMA/SMA/WMA, MACD, ADX/DMI, Supertrend, PSAR, Ichimoku, RSI, Stochastic, Stoch RSI, CCI, ROC, Williams %R, MFI, ATR, Bollinger, Keltner, Donchian (levels before the signal bar), Choppiness, previous day/week OHLC, Pivot High/Low (confirmed after `right` bars), Pivot Points, Opening Range, RVOL, OBV, CMF, session and anchored VWAP, Volume Profile POC/VAH/VAL, Volume Delta/CVD (exact on ticks, estimated on candles), OI/funding/liquidations listed as no data until futures) + market metrics depth, trade rate, trade acceleration, large-trade count/volume; 7 tests incl. no look-ahead and multi-timeframe bars from trades and from smaller candles."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S3",
+          "note": "features from trades (1 s buckets) and book: volume ratio, buy share (aggressor by quote rule), trade count, b"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "f64 analytics (ASSUMPTIONS #20)."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Show indicator values live on the chart"
     },
     {
       "id": "strategy-schema",
@@ -2491,8 +2500,10 @@
       "master_sections": [
         "6"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "Language-independent JSON Schema for strategies: id, version, venue, instruments, inputs, cadence, triggers, conditions, sizing, entries, exits, stops; operators documented; versioning rules.",
       "contract": [
@@ -2517,20 +2528,28 @@
       ],
       "prompt_path": "docs/blocks/strategy-schema/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-23: crate strategy-core: strategy format v1 (JSON, one file per strategy in %APPDATA%\\Tickvane\\strategies), 17 features in 4 groups, ops > < >= <= cross_up cross_down, all/any rules, size, TP/SL %, max positions, cooldown, local hours; parse errors name the field; round-trip test. UI: no-code builder + 4 templates (book imbalance, volume spike + breakout, RSI rebound, sell wall eaten).",
+        "2026-11-23: format v1.1 (additive): a side is a market measure or an indicator {f, tf, params, out}; compare with a number or with another measure/indicator (rhs); new ops rising/falling N bars, within_pct of a level; recent N bars; templates 1m+15m, 15m+1h, 1h+4h; builder: timeframe, output line, right side, help per indicator."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S3",
+          "note": "crate strategy-core: strategy format v1 (JSON, one file per strategy in %APPDATA%\\Tickvane\\strategies), 17 fea"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet verified on owner PC.",
+        "Parse errors from the core are English text."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check; the AI writes strategies in this format (M3 ai-tools)"
     },
     {
       "id": "strategy-runtime",
@@ -2552,8 +2571,10 @@
         "6",
         "7"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "Deterministic event-driven evaluation of a strategy version into typed place/modify/cancel intents, with swappable clock and data source; records inputs needed to replay each decision.",
       "contract": [
@@ -2611,8 +2632,10 @@
       "master_sections": [
         "7"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "Historical simulation with fees, slippage, latency, partial fills, pauses, liquidity, funding and expiry; conservative intrabar assumptions; coverage and assumptions report; CSV export.",
       "contract": [
@@ -2636,20 +2659,28 @@
       ],
       "prompt_path": "docs/blocks/backtesting/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-23: Backtest on recordings (exact market fills against the recorded book, TP/SL by the engine) or Coinbase candles fetched page by page (fills at close, TP/SL at their level, stop first when both touched); result: net, trades, win rate, profit factor, max drawdown, signals, equity curve, trade list; warns when conditions need data the source lacks. Tests: tick backtest takes profit, candle breakout stop-first.",
+        "2026-11-23: evaluator shared with the future live runtime (eval.rs); backtests build every timeframe the strategy uses; reports missing data: futures, timeframe smaller than the history candles."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S3",
+          "note": "Backtest on recordings (exact market fills against the recorded book, TP/SL by the engine) or Coinbase candles"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet verified on owner PC.",
+        "Candle mode cannot see book/tick conditions."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check; then strategy-runtime (run in demo)"
     },
     {
       "id": "replay",

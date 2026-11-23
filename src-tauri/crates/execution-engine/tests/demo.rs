@@ -330,3 +330,103 @@ fn actions_without_a_time_argument_are_logged_at_the_wall_clock() {
     e.split(pid, 2, d("0.00000001")).unwrap();
     assert_eq!(e.log().last().unwrap().ts, 61_000);
 }
+
+#[test]
+fn positions_remember_who_opened_them_and_merging_with_manual_makes_them_manual() {
+    let mut e = demo();
+    let (a, b) = book();
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1_000).unwrap();
+    let mut s = req(OrderSide::Buy, OrderKind::Market, "1");
+    s.reason = "strategy:mtf".into();
+    e.place(&s, &a, &b, 2_000).unwrap();
+    let src: Vec<&str> = e.positions().iter().map(|p| p.source.as_str()).collect();
+    assert_eq!(src, ["manual", "strategy:mtf"]);
+    // with "merge buys" on, a strategy buy never lands in the manual position
+    e.merge_positions = true;
+    e.place(&s, &a, &b, 3_000).unwrap();
+    assert_eq!(e.positions().len(), 2);
+    assert_eq!(e.positions()[1].qty, d("2"));
+    // saved and loaded with the source; old files (no source column) load as manual
+    let back = persist::load(&persist::save(&e)).unwrap();
+    assert_eq!(back.positions()[1].source, "strategy:mtf");
+    let old: String = persist::save(&e).lines().map(|l| if l.starts_with("pos\t") { l.rsplit_once('\t').unwrap().0.to_string() } else { l.to_string() }).map(|l| l + "\n").collect();
+    assert!(persist::load(&old).unwrap().positions().iter().all(|p| p.source == "manual"));
+    // merging a strategy position with a manual one → manual (the strategy no longer manages it)
+    let ids: Vec<u64> = e.positions().iter().map(|p| p.id).collect();
+    let kept = e.merge(&ids).unwrap();
+    assert_eq!(e.positions().iter().find(|p| p.id == kept).unwrap().source, "manual");
+    assert!(execution_engine::state_json_at(&e, 4_000).contains("\"source\":\"manual\""));
+    // a closed strategy position keeps its source in history and the journal
+    let mut e2 = demo();
+    e2.place(&s, &a, &b, 1_000).unwrap();
+    let pid = e2.positions()[0].id;
+    e2.close_position(pid, d("0.00000001"), d("0.01"), &b, 2_000, "exit").unwrap();
+    let j = e2.take_journal();
+    assert_eq!(j.closed[0].source, "strategy:mtf");
+    assert!(journal::closed_row(&j.closed[0], 0).contains(",exit,strategy:mtf,"));
+}
+
+fn cloud_req(price: &str, trigger: &str, reason: &str) -> cloud::CloudRequest {
+    cloud::CloudRequest { product: "BTC-USD".into(), side: OrderSide::Buy, price: d(price), trigger: d(trigger), size: d("0.1"), base_increment: d("0.00000001"), quote_increment: d("0.01"),
+        tp_pct: None, sl_pct: None, reason: reason.into(), expires_ms: None }
+}
+
+#[test]
+fn cloud_order_goes_to_the_book_at_the_trigger_and_back_to_the_cloud_when_the_price_leaves() {
+    let mut e = demo();
+    let (a, b) = (lv(&[("95.00", "1")]), lv(&[("94.00", "1")]));
+    // target 90, trigger 92 (2 above): price 95 → nothing
+    let id = e.add_cloud(&cloud_req("90", "92", "strategy:s1"), 1).unwrap();
+    assert!(!e.check_clouds("BTC-USD", d("95"), &a, &b, 1_000));
+    assert!(e.open_orders().is_empty());
+    // price 92 → a limit buy at 90 rests in the book, owned by the strategy
+    assert!(e.check_clouds("BTC-USD", d("92"), &a, &b, 2_000));
+    let c = e.clouds().iter().find(|c| c.id == id).unwrap().clone();
+    let oid = c.live.unwrap();
+    let o = e.open_orders().iter().find(|o| o.id == oid).unwrap();
+    assert_eq!((o.kind, o.reason.as_str()), (OrderKind::Limit(d("90")), "strategy:s1"));
+    // back price = 92 + 2 = 94: at 93.9 it stays, at 94 it returns to the cloud
+    assert_eq!(c.back_price(), d("94"));
+    e.check_clouds("BTC-USD", d("93.9"), &a, &b, 3_000);
+    assert_eq!(e.open_orders().len(), 1);
+    assert!(e.check_clouds("BTC-USD", d("94"), &a, &b, 4_000));
+    assert!(e.open_orders().is_empty());
+    assert_eq!(e.clouds()[0].live, None);
+    // down again after the retry pause → back in the book; a trade through 90 fills it → the cloud order is done
+    assert!(!e.check_clouds("BTC-USD", d("92"), &a, &b, 10_000), "retry waits 30 s");
+    assert!(e.check_clouds("BTC-USD", d("92"), &a, &b, 40_000));
+    assert_eq!(e.open_orders().len(), 1);
+    e.on_trade("BTC-USD", d("89"), d("1"), 41_000);
+    assert!(e.check_clouds("BTC-USD", d("89"), &a, &b, 42_000));
+    assert!(e.clouds().is_empty());
+    assert_eq!(e.positions().len(), 1);
+    assert_eq!(e.positions()[0].source, "strategy:s1");
+}
+
+#[test]
+fn cloud_orders_need_a_trigger_on_the_market_side_expire_and_survive_a_restart() {
+    let mut e = demo();
+    assert_eq!(e.add_cloud(&cloud_req("90", "89", ""), 1), Err(Reject::BadTrigger));
+    let mut r = cloud_req("90", "92", "");
+    r.expires_ms = Some(5_000);
+    e.add_cloud(&r, 1).unwrap();
+    e.add_cloud(&cloud_req("80", "81.6", ""), 1).unwrap();
+    assert_eq!(cloud::trigger_for(OrderSide::Buy, d("80"), d("2")), Some(d("81.6")));
+    let back = persist::load(&persist::save(&e)).unwrap();
+    assert_eq!(back.clouds(), e.clouds());
+    let (a, b) = (lv(&[("95.00", "1")]), lv(&[("94.00", "1")]));
+    assert!(e.check_clouds("BTC-USD", d("95"), &a, &b, 6_000));
+    assert_eq!(e.clouds().len(), 1, "the first one expired");
+    assert_eq!(e.cancel_clouds(None, Some("manual")), 1);
+}
+
+#[test]
+fn resting_orders_stop_at_the_venue_limit_per_pair() {
+    let mut e = demo();
+    e.venue_max_open = 3;
+    let (a, b) = book();
+    for i in 0..3 { e.place(&req(OrderSide::Buy, OrderKind::Limit(d(&format!("9{i}"))), "0.01"), &a, &b, i).unwrap(); }
+    assert_eq!(e.place(&req(OrderSide::Buy, OrderKind::Limit(d("80")), "0.01"), &a, &b, 9), Err(Reject::VenueOrderLimit));
+    // a market order does not rest, so it is allowed
+    assert!(e.place(&req(OrderSide::Buy, OrderKind::Market, "0.01"), &a, &b, 10).is_ok());
+}

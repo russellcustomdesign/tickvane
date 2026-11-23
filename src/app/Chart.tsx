@@ -1,8 +1,8 @@
 // Block `candle-chart` (M1 scope): live 1-minute candles + volume, time zone aware, incomplete-bar label.
 // Library: TradingView Lightweight Charts v5 (ADR 0001). The attribution logo stays on (licence).
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
-  createChart, CandlestickSeries, HistogramSeries, ColorType,
+  createChart, CandlestickSeries, HistogramSeries, LineSeries, ColorType,
   type IChartApi, type ISeriesApi, type UTCTimestamp, type Time,
 } from "lightweight-charts";
 import { planChartUpdate, type WireCandle } from "./candles.ts";
@@ -27,7 +27,12 @@ interface Props {
   onHover?: ChartHover;
   onLineDrag?: ChartDrag;
   onLineClick?: ChartLineClick;
+  /** indicator lines of the strategy shown on the chart: points (bar start in s, value) */
+  studies?: Study[];
+  /** drawn over the chart's top-left corner (strategy panel) */
+  extra?: ReactNode;
 }
+export interface Study { key: string; color: string; label: string; points: [number, number][] }
 
 const UP = "#2ebd85";
 const DOWN = "#e85454";
@@ -39,7 +44,7 @@ function toVol(c: WireCandle) {
   return { time: c[0] as UTCTimestamp, value: Number(c[5]), color: Number(c[4]) >= Number(c[1]) ? "rgba(46,189,133,0.45)" : "rgba(232,84,84,0.45)" };
 }
 
-export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse, onHover, onLineDrag, onLineClick }: Props) {
+export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse, onHover, onLineDrag, onLineClick, studies = [], extra }: Props) {
   const mouseRef = useRef<ChartMouse | undefined>(onChartMouse);
   mouseRef.current = onChartMouse;
   const cb = useRef({ onHover, onLineDrag, onLineClick, lines });
@@ -69,7 +74,7 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
     vols.current = c.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "" });
     vols.current.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     chart.current = c;
-    return () => { c.remove(); chart.current = null; bars.current = null; vols.current = null; shownVersion.current = -1; precision.current = -1; firstTime.current = -1; lastTime.current = -1; };
+    return () => { c.remove(); chart.current = null; bars.current = null; vols.current = null; shownVersion.current = -1; precision.current = -1; firstTime.current = -1; lastTime.current = -1; studySeries.current.clear(); };
   }, []);
 
   useEffect(() => {
@@ -189,7 +194,7 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
     if (!el) return;
     const at = (trigger: "dblclick" | "click" | "rightclick") => (e: MouseEvent) => {
       if (trigger === "rightclick") e.preventDefault();
-      if (trigger === "click" && !(e.altKey || e.ctrlKey || e.shiftKey)) return;
+      // a plain click goes on too: with a grid key held it places a grid (otherwise nothing is bound to it)
       const b = bars.current, h = mouseRef.current;
       if (!b || !h) return;
       const r = el.getBoundingClientRect();
@@ -202,12 +207,33 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
     return () => { el.removeEventListener("dblclick", dbl, true); el.removeEventListener("click", clk, true); el.removeEventListener("contextmenu", ctx, true); };
   }, []);
 
+  // strategy indicator lines: one line series each, replaced when the data changes
+  const studySeries = useRef(new Map<string, ISeriesApi<"Line">>());
+  const studyKey = studies.map((x) => `${x.key}:${x.points.length}:${x.points[x.points.length - 1]?.join(",") ?? ""}`).join("|");
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    const want = new Set(studies.map((x) => x.key));
+    for (const [k, ser] of studySeries.current) { if (!want.has(k)) { c.removeSeries(ser); studySeries.current.delete(k); } }
+    for (const x of studies) {
+      let ser = studySeries.current.get(x.key);
+      if (!ser) {
+        ser = c.addSeries(LineSeries, { color: x.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, title: x.label });
+        studySeries.current.set(x.key, ser);
+      }
+      const seen = new Set<number>();
+      const pts = x.points.filter(([t]) => (seen.has(t) ? false : (seen.add(t), true))).sort((a, b) => a[0] - b[0]);
+      ser.setData(pts.map(([t, v]) => ({ time: t as UTCTimestamp, value: v })));
+    }
+  }, [studyKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const last = candles[candles.length - 1];
   return (
     <div className="chart-wrap">
       <div ref={box} className="chart-canvas" />
       {last && !last[6] && <div className="chart-badge">{incompleteLabel}</div>}
       {overlay && <div className="chart-overlay">{overlay}</div>}
+      {extra}
     </div>
   );
 }

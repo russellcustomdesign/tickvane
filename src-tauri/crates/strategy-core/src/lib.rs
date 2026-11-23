@@ -1,0 +1,13 @@
+//! Blocks `strategy-schema`, `indicators`, `backtesting` (M2): the strategy format the builder and the AI write,
+//! market features / indicators for its conditions, and backtests on recordings or venue candles.
+pub mod backtest;
+pub mod eval;
+pub mod features;
+pub mod indicators;
+pub mod json;
+pub mod live;
+pub mod schema;
+
+pub use backtest::{Backtest, Candle};
+pub use live::{Action, LiveRun};
+pub use schema::{Feature, Op, Strategy};

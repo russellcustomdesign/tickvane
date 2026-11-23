@@ -66,3 +66,48 @@ export function nearestPosition<T extends { id: number; product: string; entry: 
   }
   return best;
 }
+
+/** An order grid (up to 10 saved): `equal` = the same % between orders, `cascade` = the listed % distances from the
+ * first order (e.g. 1, 3, 7). Sizes: the first order's amount, each next one × `grow` (1 = equal). */
+export interface Grid {
+  name: string; type: "equal" | "cascade"; count: number; step: number; steps: string; first: number | null; grow: number;
+  /** cloud: the orders wait in the app and go to the book only when the price is within `trigger` % of them */
+  cloud?: boolean; trigger?: number;
+  /** minutes until unfilled orders are cancelled (0 / missing = never) */
+  ttl?: number;
+}
+/** Trigger price of a cloud order `pct` % nearer to the market than its price (buy: above, sell: below). */
+export const cloudTrigger = (side: "buy" | "sell", price: number, pct: number) => price * (side === "buy" ? 1 + pct / 100 : 1 - pct / 100);
+export const MAX_GRIDS = 10;
+export const DEFAULT_GRIDS: Grid[] = [
+  { name: "", type: "equal", count: 5, step: 1, steps: "1, 3, 7, 15", first: null, grow: 1 },
+  { name: "", type: "cascade", count: 5, step: 1, steps: "1, 3, 7, 15", first: null, grow: 1.5 },
+];
+
+export function isGrid(v: unknown): v is Grid {
+  if (typeof v !== "object" || v === null) return false;
+  const g = v as Record<string, unknown>;
+  return typeof g.name === "string" && (g.type === "equal" || g.type === "cascade") && typeof g.count === "number" && typeof g.step === "number"
+    && typeof g.steps === "string" && (g.first === null || typeof g.first === "number") && typeof g.grow === "number";
+}
+
+/** Distances (%) of the grid's orders from the clicked price; the first order is at the price itself. */
+export function gridOffsets(g: Grid): number[] {
+  if (g.type === "equal") {
+    const n = Math.max(1, Math.min(20, Math.round(g.count)));
+    return Array.from({ length: n }, (_, i) => i * Math.max(0, g.step));
+  }
+  const steps = g.steps.split(/[;,\s]+/).map((x) => +x.replace(",", ".")).filter((x) => Number.isFinite(x) && x > 0 && x < 100).slice(0, 19);
+  return [0, ...steps];
+}
+
+/** Orders of a grid placed at `price`: buys go down from it, sells go up. Amounts in quote currency. */
+export function gridOrders(g: Grid, side: "buy" | "sell", price: number, defaultSize: number): { price: number; quote: number }[] {
+  const first = g.first && g.first > 0 ? g.first : defaultSize;
+  const grow = g.grow > 0 ? Math.min(g.grow, 10) : 1;
+  return gridOffsets(g).map((off, i) => ({ price: side === "buy" ? price * (1 - off / 100) : price * (1 + off / 100), quote: first * grow ** i }))
+    .filter((o) => o.price > 0);
+}
+
+/** Display name of a grid: its own or "<word> N". */
+export const gridName = (g: Grid, i: number, word: string) => g.name.trim() || `${word} ${i + 1}`;

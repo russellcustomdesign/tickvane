@@ -10,8 +10,9 @@ import { Welcome } from "./Welcome.tsx";
 import { Workspace, type TradePrefs } from "./Workspace.tsx";
 import { addTab, closeTab } from "./trading.ts";
 import { withDefaults, type Bindings } from "./hotkeys.ts";
-import type { TpSl } from "./trading.ts";
+import type { Grid, TpSl } from "./trading.ts";
 import { recordApi } from "./demo.ts";
+import { normAlgoItems, type AlgoItem } from "./strategy-logic.ts";
 import { toggleFavorite } from "./search.ts";
 
 export function App({ settings }: { settings: SettingsStore }) {
@@ -50,12 +51,22 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [tpsl, setTpsl] = useState<TpSl>(() => settings.get<TpSl>("ui.tpsl"));
   const [recordOn, setRecordOn] = useState<boolean>(() => settings.get<boolean>("ui.recordOn"));
   const [recordKeep, setRecordKeep] = useState<number>(() => settings.get<number>("ui.recordKeepDays"));
+  const [manualOn, setManualOn] = useState<boolean>(() => settings.get<boolean>("ui.manualOn"));
+  const [algoOn, setAlgoOn] = useState<boolean>(() => settings.get<boolean>("ui.algoOn"));
+  const [grids, setGrids] = useState<Grid[]>(() => settings.get<Grid[]>("ui.grids"));
+  const [activeGrid, setActiveGrid] = useState<number>(() => settings.get<number>("ui.activeGrid"));
+  const [algoItems, setAlgoItems] = useState<AlgoItem[]>(() => normAlgoItems(settings.get<unknown[]>("ui.algoItems")));
   useEffect(() => { recordApi.set(recordOn, recordKeep).catch(() => undefined); }, [recordOn, recordKeep]);
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
   const prefs: TradePrefs = {
     recordOn, onRecord: (v) => { setRecordOn(v); void settings.set("ui.recordOn", v); },
     recordKeepDays: recordKeep, onRecordKeepDays: (v) => { setRecordKeep(v); void settings.set("ui.recordKeepDays", v); },
     tpsl, onTpsl: (v) => { setTpsl(v); void settings.set("ui.tpsl", v); },
+    manualOn, onManualOn: (v) => { setManualOn(v); void settings.set("ui.manualOn", v); },
+    algoOn, onAlgoOn: (v) => { setAlgoOn(v); void settings.set("ui.algoOn", v); },
+    grids, onGrids: (v) => { setGrids(v); void settings.set("ui.grids", v); },
+    activeGrid: Math.min(activeGrid, grids.length - 1), onActiveGrid: (v) => { setActiveGrid(v); void settings.set("ui.activeGrid", v); },
+    algoItems, onAlgoItems: (v) => { setAlgoItems(v); void settings.set("ui.algoItems", v); },
     chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
     tabs, onCloseTab: closePair,
     presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },

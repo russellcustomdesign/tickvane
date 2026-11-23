@@ -14,7 +14,7 @@ function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine, on
         const w = maxSize > 0 ? Math.min(100, (sz / maxSize) * 100) : 0;
         return (
           <button type="button" key={side + l[0]} className={`book-row ${side} ${sz >= bigFrom ? "big" : ""} ${mine?.has(String(+l[0])) ? "mine" : ""}`}
-            onClick={(e) => { if ((e.altKey || e.ctrlKey || e.shiftKey) && onTrade?.("click", e, +l[0])) return; onPick(l[0]); }}
+            onClick={(e) => { if (onTrade?.("click", e, +l[0])) return; onPick(l[0]); }}
             onDoubleClick={(e) => { onTrade?.("dblclick", e, +l[0]); }}
             onMouseEnter={() => onHover?.(+l[0])} onMouseLeave={() => onHover?.(null)}
             onContextMenu={(e) => { e.preventDefault(); onTrade?.("rightclick", e, +l[0]); }}

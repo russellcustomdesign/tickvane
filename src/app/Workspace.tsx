@@ -13,6 +13,7 @@ import { DemoTabs } from "./DemoTabs.tsx";
 import { demoApi, replayApi, useDemo, type DemoState, type ReplayStatus } from "./demo.ts";
 import { ReplayDialog } from "./ReplayDialog.tsx";
 import { ReplayBar } from "./ReplayBar.tsx";
+import { StrategiesDialog } from "./StrategiesDialog.tsx";
 import { errorCode } from "./demo-logic.ts";
 import { PairTabs } from "./PairTabs.tsx";
 import { TradeBar } from "./TradeBar.tsx";
@@ -20,8 +21,10 @@ import { HotkeyHints } from "./HotkeyHints.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { SplitMenu } from "./SplitMenu.tsx";
 import { SessionClock } from "./SessionClock.tsx";
-import { findAction, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
-import { baseSize, nearestOrder, nearestPosition, pctRatio, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type TpSl } from "./trading.ts";
+import { BOOK_ACTIONS, findAction, heldGrid, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
+import { baseSize, cloudTrigger, gridName, gridOrders, nearestOrder, nearestPosition, pctRatio, DEFAULT_GRIDS, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type Grid, type TpSl } from "./trading.ts";
+import { useStrategyView } from "./StrategyView.tsx";
+import { runtimeApi, runnable, type AlgoItem, type RuntimeStatus } from "./strategies.ts";
 import type { ChartLine, ChartMouse } from "./chartTrade.ts";
 import { PALETTES, type Palette, type ThemeSetting } from "./theme.ts";
 import { InstrumentPicker } from "./InstrumentPicker.tsx";
@@ -54,6 +57,13 @@ export interface TradePrefs {
   tpsl: TpSl; onTpsl: (v: TpSl) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
   recordKeepDays: number; onRecordKeepDays: (days: number) => void;
+  /** manual trading allowed (hotkeys, clicks); algorithms with indicators allowed */
+  manualOn: boolean; onManualOn: (v: boolean) => void;
+  algoOn: boolean; onAlgoOn: (v: boolean) => void;
+  grids: Grid[]; onGrids: (g: Grid[]) => void;
+  activeGrid: number; onActiveGrid: (i: number) => void;
+  /** enabled strategies: [strategy id, pair] */
+  algoItems: AlgoItem[]; onAlgoItems: (v: AlgoItem[]) => void;
 }
 
 const NO_PREFS: TradePrefs = {
@@ -62,6 +72,8 @@ const NO_PREFS: TradePrefs = {
   chartModes: {}, onChartMode: () => undefined,
   tpsl: DEFAULT_TPSL, onTpsl: () => undefined,
   recordOn: false, onRecord: () => undefined, recordKeepDays: 30, onRecordKeepDays: () => undefined,
+  manualOn: true, onManualOn: () => undefined, algoOn: false, onAlgoOn: () => undefined,
+  grids: DEFAULT_GRIDS, onGrids: () => undefined, activeGrid: 0, onActiveGrid: () => undefined, algoItems: [], onAlgoItems: () => undefined,
 };
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
@@ -152,17 +164,48 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     const dec = qi.includes(".") ? qi.length - qi.indexOf(".") - 1 : 0;
     return p.toFixed(Math.min(12, dec + 2));
   };
-  const placeAt = (side: "buy" | "sell", px: number) => {
+  /** Manual orders are blocked while «Ручные торги» is off (closing positions, TP/SL and panic still work). */
+  const manualBlocked = () => { if (prefs.manualOn) return false; flash(false, t("trade.manual_off")); return true; };
+  const placeAt = (side: "buy" | "sell", px: number, kindOverride?: "limit" | "market") => {
+    if (manualBlocked()) return;
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
-    const ref = prefs.orderType === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
+    const kind = kindOverride ?? prefs.orderType;
+    const ref = kind === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
     const sz = baseSize(prefs.orderSize, ref, info.base_inc);
     if (sz === "0") { fail("size_too_small"); return; }
     const tpPct = side === "buy" ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
     const slPct = side === "buy" ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
-    demoApi.place({ product, side, kind: prefs.orderType, price: prefs.orderType === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct })
-      .then((s) => done(s, t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${prefs.orderType}`) }))).catch(fail);
+    demoApi.place({ product, side, kind, price: kind === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct })
+      .then((s) => done(s, t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${kind}`) }))).catch(fail);
+  };
+  /** The active grid at a price: limit orders one after another (buys go down from the price, sells go up). */
+  const placeGrid = async (side: "buy" | "sell", px: number) => {
+    if (manualBlocked()) return;
+    if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
+    const g = prefs.grids[prefs.activeGrid] ?? prefs.grids[0];
+    if (!g) return;
+    const tpPct = side === "buy" ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
+    const slPct = side === "buy" ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
+    const orders = gridOrders(g, side, px, prefs.orderSize);
+    // the venue keeps at most ~500 resting orders per pair: orders in the book now + this grid must fit
+    const inBook = (demo.state?.open ?? []).filter((o) => o.product === product).length;
+    const cap = demo.state?.venue_max_open ?? 450;
+    if (!g.cloud && inBook + orders.length > cap) { flash(false, t("grid.venue_limit", { open: inBook, add: orders.length, max: cap })); return; }
+    let ok = 0, last: unknown = null;
+    for (const o of orders) {
+      const sz = baseSize(o.quote, o.price, info.base_inc);
+      if (sz === "0") continue;
+      try {
+        const st = g.cloud
+          ? await demoApi.cloudAdd({ product, side, price: priceText(o.price), trigger: priceText(cloudTrigger(side, o.price, g.trigger ?? 1)), size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct, expiresMin: g.ttl || null })
+          : await demoApi.place({ product, side, kind: "limit", price: priceText(o.price), size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct });
+        ok++; last = st;
+      } catch (e) { if (ok === 0) { fail(e); return; } break; }
+    }
+    if (last) done(last as DemoState, t("grid.placed", { name: gridName(g, prefs.activeGrid, t("grid.default_name")), count: ok, total: orders.length }));
   };
   const moveAt = (side: "buy" | "sell", px: number) => {
+    if (manualBlocked()) return;
     const o = nearestOrder(demo.state?.open ?? [], product, side, px);
     if (!o) { flash(false, t(side === "buy" ? "trade.no_buy_order" : "trade.no_sell_order")); return; }
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
@@ -182,6 +225,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   // ---- replay of a recorded day (separate replay account while it plays)
   const [replay, setReplay] = useState<ReplayStatus | null>(null);
   const [replayOpen, setReplayOpen] = useState(false);
+  const [strategiesOpen, setStrategiesOpen] = useState(false);
   const [pendingReplay, setPendingReplay] = useState<{ product: string; day: string } | null>(null);
   const replayOn = !!replay?.active;
   useEffect(() => { replayApi.status().then((s) => setReplay(s.active ? s : null)).catch(() => undefined); }, []);
@@ -211,10 +255,28 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const exitReplay = () => {
     void replayApi.stop().then(() => replayApi.live(product)).then(() => { setReplay(null); demo.refresh(); flash(true, t("replay.left")); }).catch(fail);
   };
+  /** Keys held down right now (a grid key + click places a grid). */
+  const [held] = useState(() => new Set<string>());
+  const gridAt = (trigger: string, px: number) => {
+    const g = trigger === "click" ? heldGrid(prefs.bindings, held) : null;
+    if (!g) return false;
+    void placeGrid(g === "gridBuy" ? "buy" : "sell", px);
+    return true;
+  };
   const onChartMouse: ChartMouse = (trigger, e, px) => {
+    if (gridAt(trigger, px)) return true;
+    const a = findAction(prefs.bindings, mouseBinding(e, trigger));
+    if (!a || !MOUSE_ACTIONS.has(a) || BOOK_ACTIONS.has(a)) return false; // book-only actions: the chart keeps its double click
+    chartAction(a, px);
+    return true;
+  };
+  const onBookMouse: ChartMouse = (trigger, e, px) => {
+    if (gridAt(trigger, px)) return true;
     const a = findAction(prefs.bindings, mouseBinding(e, trigger));
     if (!a || !MOUSE_ACTIONS.has(a)) return false;
-    chartAction(a, px);
+    if (a === "bookBuy") placeAt("buy", px, "limit");
+    else if (a === "bookSell") placeAt("sell", px, "limit");
+    else chartAction(a, px);
     return true;
   };
   const hoverPrice = useRef<number | null>(null);
@@ -256,12 +318,14 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const splitTarget = splitAt ? (demo.state?.open_positions ?? []).find((p) => p.id === splitAt.id) : undefined;
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
-    if (settingsOpen) return;
+    if (settingsOpen || strategiesOpen || replayOpen) return;
     // typing in a text field never trades; checkboxes and buttons keep the hotkeys working
     const el = e.target as HTMLElement | null;
     const typing = !!el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable
       || (el.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "range"].includes((el as HTMLInputElement).type)));
     if (typing) return;
+    // a grid key is only held (the click places the grid)
+    if (!e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === prefs.bindings.gridBuy || e.code === prefs.bindings.gridSell)) { held.add(e.code); e.preventDefault(); return; }
     const a = findAction(prefs.bindings, keyBinding(e));
     if (!a) return;
     e.preventDefault();
@@ -277,14 +341,51 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   };
   useEffect(() => {
     const k = (e: KeyboardEvent) => keyRef.current(e);
+    const up = (e: KeyboardEvent) => { held.delete(e.code); };
+    const blur = () => { held.clear(); };
     window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => { window.removeEventListener("keydown", k); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
   }, []);
+  // ---- strategies running on the live market (demo account)
+  const [rt, setRt] = useState<RuntimeStatus | null>(null);
+  // trading strategies run with «Algorithms» on, signals with manual trading on
+  const runItems = runnable(prefs.algoItems, prefs.algoOn, prefs.manualOn);
+  const itemsKey = JSON.stringify(runItems) + prefs.manualOn;
+  useEffect(() => { runtimeApi.configure(runItems, prefs.manualOn).then(setRt).catch(() => undefined); }, [itemsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const id = setInterval(() => { runtimeApi.status().then(setRt).catch(() => undefined); }, 2000);
+    return () => clearInterval(id);
+  }, []);
+  const algoStart = () => {
+    if (runItems.length === 0) { flash(false, t(prefs.algoItems.length === 0 ? "algo.none_enabled" : "algo.enable_first")); return; }
+    runtimeApi.start().then((s) => { setRt(s); flash(true, t("algo.started", { count: s.items.length })); }).catch(fail);
+  };
+  const algoStop = () => { runtimeApi.stop().then((s) => { setRt(s); flash(true, t("algo.stopped")); demo.refresh(); }).catch(fail); };
+  // strategy on the chart: indicator lines + which conditions are met / missing
+  const sview = useStrategyView(rt, product, onProduct);
+  // a new signal for manual trading: tell the owner at once
+  const signalCount = (demo.state?.log ?? []).filter((l) => l.kind === "signal").length;
+  const seenSignals = useRef<number | null>(null);
+  useEffect(() => {
+    if (seenSignals.current !== null && signalCount > seenSignals.current) {
+      const l = (demo.state?.log ?? []).find((x) => x.kind === "signal");
+      if (l) flash(true, t("alerts.new", { pair: l.product, text: l.detail }));
+    }
+    seenSignals.current = signalCount;
+  }, [signalCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  // nothing left to run (switches off): stop
+  useEffect(() => { if (runItems.length === 0 && rt?.on) algoStop(); }, [itemsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const lines: ChartLine[] = [];
   for (const o of demo.state?.open ?? []) {
     if (o.product !== product || o.price === null) continue;
     const rem = (+o.size - +o.filled).toFixed(8).replace(/\.?0+$/, "");
     lines.push({ key: `o${o.id}`, price: +o.price, color: o.side === "buy" ? palette.up : palette.down, dashed: true, draggable: true, label: `${o.side === "buy" ? "B" : "S"} ${fmtSize(locale, rem)}` });
+  }
+  for (const c of demo.state?.clouds ?? []) {
+    if (c.product !== product || c.live) continue;
+    lines.push({ key: `c${c.id}`, price: +c.price, color: palette.muted ?? "#8a97a8", dashed: true, draggable: false, label: `☁ ${c.side === "buy" ? "B" : "S"} ${fmtSize(locale, c.size)}` });
   }
   for (const p of positions) {
     if (p.entry) lines.push({ key: `pos${p.id}`, price: +p.entry, color: palette.accent, clickable: true, label: `#${p.id} ${fmtSize(locale, p.qty)}` });
@@ -321,13 +422,13 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           <option value="demo">● {t("app.mode.demo")}</option>
           <option value="real" disabled>{t("mode.real")} · {t("mode.soon")}</option>
         </select>
-        <select className="mode-select mode-trading" value="manual" aria-label={t("mode.trading")} title={t("mode.trading_hint")} onChange={() => undefined}>
-          <option value="manual">{t("mode.manual")}</option>
-          <option value="manual_strategies" disabled>{t("mode.manual_strategies")} · {t("mode.soon")}</option>
-          <option value="algo" disabled>{t("mode.algo")} · {t("mode.soon")}</option>
-          <option value="algo_ai" disabled>{t("mode.algo_ai")} · {t("mode.soon")}</option>
-        </select>
         {replayOn && <span className="chip chip-replay">⏪ {t("replay.badge")}</span>}
+        <button type="button" className="ghost small strategies-open" onClick={() => setStrategiesOpen(true)} title={t("strat.status_hint")}>
+          ⚙ {t("strat.button")}
+          <span className={`mode-badge ${prefs.manualOn ? "on" : "off"}`}>✋ {t(prefs.manualOn ? "strat.badge.manual" : "strat.badge.manual_off")}</span>
+          {rt?.on && <span className="mode-badge on">▶ {(rt.items ?? []).filter((x) => x.mode === "trade" && x.status === "running").length}</span>}
+          {rt?.on && (rt.items ?? []).some((x) => x.mode === "signal") && <span className="mode-badge on">🔔 {(rt.items ?? []).filter((x) => x.mode === "signal").length}</span>}
+        </button>
         <button type="button" className="ghost small replay-open" onClick={() => setReplayOpen(true)} title={t("replay.help")}>⏪ {t("replay.button")}</button>
         <span className="spacer" />
         <span className="meta">{t("app.source.label", { source: replayOn ? t("replay.source") : t("app.source.live") })}</span>
@@ -345,7 +446,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
 
       <TradeBar quote={quote} presets={prefs.presets} size={prefs.orderSize} onSize={prefs.onOrderSize} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
         onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} onDismiss={() => setMsg(null)} onOpenRisk={() => { setSettingsTab("risk"); setSettingsOpen(true); setMsg(null); }}
-        tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} lossBlocked={!!demo.state?.loss_blocked} realizedToday={demo.state?.realized_today ?? null} startAsset={demo.state?.start.asset ?? "USD"} />
+        tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} lossBlocked={!!demo.state?.loss_blocked} realizedToday={demo.state?.realized_today ?? null} startAsset={demo.state?.start.asset ?? "USD"}
+        grids={prefs.grids} activeGrid={prefs.activeGrid} onActiveGrid={prefs.onActiveGrid} manualOn={prefs.manualOn}
+        algo={{ allowed: runItems.length > 0, on: !!rt?.on, running: (rt?.items ?? []).filter((x) => x.status === "running").length, enabled: runItems.length }} onAlgoStart={algoStart} onAlgoStop={algoStop} />
       {replayOn && replay && <ReplayBar status={replay} timeZone={timeZone} onControl={controlReplay} onExit={exitReplay} />}
 
       <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
@@ -361,6 +464,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
             <select value={chartMode} onChange={(e) => setMode(e.target.value)} aria-label={t("chart.mode.label")}>
               {modeOptions.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select>
+            {sview.select}
             <span className="muted small">{t("chart.source_latency", { source: "Coinbase WebSocket", ms: latencyText(snap?.latency_ms) })}</span>
             <span className="spacer" />
             <span className="small"><span className="muted">{t("workspace.conn.book")}:</span> <span className={book.cls}>{book.text}</span></span>
@@ -381,11 +485,12 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
               : <Chart key={feed.mode} candles={feed.candles} version={feed.candlesVersion} locale={locale} timeZone={timeZone}
                   overlay={overlay}
                   incompleteLabel={t("chart.incomplete_bar")} palette={palette} barTimes={feed.mode.startsWith("n_trades:") ? feed.barTimes : undefined}
-                  lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} onLineClick={onLineClick} />}
+                  lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} onLineClick={onLineClick}
+                  studies={feed.mode.startsWith("n_trades:") ? [] : sview.studies} extra={sview.panel} />}
             {hintsOpen && <HotkeyHints bindings={prefs.bindings} onClose={() => setHintsOpen(false)} />}
           </ErrorBoundary>
         </section>
-        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onChartMouse} mine={mine} onHover={onHover} /></ErrorBoundary>
+        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onBookMouse} mine={mine} onHover={onHover} /></ErrorBoundary>
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
           <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
             <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}
@@ -402,6 +507,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           onSplit={(n) => splitPos(splitTarget.id, n)} onClose={() => setSplitAt(null)}
           onClosePosition={splitTarget.product === product ? () => closePosition(splitTarget.id) : undefined} />
       )}
+      {strategiesOpen && <StrategiesDialog onClose={() => setStrategiesOpen(false)} product={product} timeZone={timeZone} prefs={prefs} runtime={rt} onAlgoStart={algoStart} onAlgoStop={algoStop}
+        incs={(pair) => { const p = products?.find((x) => x.id === pair); return p?.base_inc && p.quote_inc ? { base: p.base_inc, quote: p.quote_inc } : null; }} />}
       {replayOpen && <ReplayDialog onClose={() => setReplayOpen(false)} onPick={pickReplay} />}
       {settingsOpen && (
         <SettingsDialog initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}

@@ -15,3 +15,11 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-23
 - owner PC (dev build, npm run app) verified: Ctrl/Shift+dblclick buy/sell, Alt+click move, Ctrl/Ctrl+Alt+right-click TP/SL, line drag, rebinding, keys at cursor price
+
+## 2026-11-23 (strategies window)
+- Book: double click = limit buy at that price, Alt + double click on the red side = limit sell (rebindable).
+- Order grids: up to 10, equal step or cascade offsets, equal or growing sizes; grid key (G buy / H sell) held + click on book, chart or tape places the active grid.
+- Manual trading switch: off blocks new manual orders; closing, TP/SL and panic still work.
+
+## 2026-11-23 (cloud orders, signals, simulation, strategy on chart)
+- Grids can be cloud grids (trigger %, expiry in minutes); a non-cloud grid that would pass the venue cap is refused with a hint.

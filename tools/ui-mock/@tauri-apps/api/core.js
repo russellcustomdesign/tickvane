@@ -9,15 +9,15 @@ const products = [
 for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, quote: "USDC", name: `Test token ${i}`, status: "online", disabled: false, price: "1.2345", change_pct: "0.1", volume: "1", quote_inc: "0.0001", base_inc: "0.01" });
 window.__invokes = [];
 // tiny demo engine for UI tests (the real one is Rust, see execution-engine tests)
-const demo = { log: [], risk: { max_order_quote: null, max_daily_loss: null, max_positions: null, dup_ms: 700, day_offset_min: -300 }, usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
+const demo = { clouds: [], nextCloud: 1, log: [], risk: { max_order_quote: null, max_daily_loss: null, max_positions: null, dup_ms: 700, day_offset_min: -300 }, usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
 const ord = (o, status) => ({ id: o.id, product: "BTC-USD", side: o.side, type: o.type, price: o.price === null ? null : String(o.price), size: String(o.size), filled: status === "filled" ? String(o.size) : "0", avg: status === "filled" ? String(o.price ?? 60720) : null, fees: "0", status, ts: 1795377000000 });
 const closePos = (p, reason) => { demo.pos = demo.pos.filter((x) => x !== p); demo.btc -= p.qty; demo.usd += p.qty * 60719 * 0.991; demo.posClosed.unshift({ id: p.id, product: "BTC-USD", qty: String(p.qty), entry: String(p.entry), exit: "60719", realized: (p.qty * 60719 * 0.991 - p.qty * p.entry * 1.009).toFixed(2), opened: 1795377000000, closed: 1795377060000, reason }); };
 const demoJson = () => JSON.stringify({ v: 1, start: { asset: "USD", amount: "10000" }, fees: { maker: "0.005", taker: "0.009" },
   balances: [{ asset: "BTC", total: String(demo.btc), available: String(demo.btc) }, { asset: "USD", total: demo.usd.toFixed(2), available: demo.usd.toFixed(2) }],
   positions: [{ product: "BTC-USD", qty: String(demo.btc), cost: (demo.btc * 60720).toFixed(2), realized: "1.25" }],
-  open_positions: demo.pos.map((p) => ({ id: p.id, product: "BTC-USD", qty: String(p.qty), cost: (p.qty * p.entry * 1.009).toFixed(2), entry: String(p.entry), tp: p.tp === null ? null : String(p.tp), sl: p.sl === null ? null : String(p.sl), realized: "0", opened: 1795377000000 })),
+  open_positions: demo.pos.map((p) => ({ id: p.id, product: "BTC-USD", qty: String(p.qty), cost: (p.qty * p.entry * 1.009).toFixed(2), entry: String(p.entry), tp: p.tp === null ? null : String(p.tp), sl: p.sl === null ? null : String(p.sl), realized: "0", opened: 1795377000000, source: p.id === 1 ? "manual" : "strategy:rsi_rebound" })),
   closed_positions: demo.posClosed, merge_positions: demo.merge, log: [...demo.log].reverse(), marks: { "ETH-USD": "3012.5" }, risk: demo.risk, realized_today: "-1.25", loss_blocked: false,
-  open: demo.open.map((o) => ord(o, "open")), closed: demo.closed, fills: demo.fills, version: demo.version });
+  open: demo.open.map((o) => ord(o, "open")), closed: demo.closed, fills: demo.fills, version: demo.version, clouds: demo.clouds, venue_max_open: 450 });
 export async function invoke(cmd, args) {
   window.__invokes.push([cmd, args ?? null]);
   if (cmd === "venues") return JSON.stringify([
@@ -54,10 +54,41 @@ export async function invoke(cmd, args) {
   if (cmd === "demo_move") { const o = demo.open.find((x) => x.id === args.id); if (!o) throw "unknown_order"; o.price = +args.price; o.id = demo.next++; return demoJson(); }
   if (cmd === "demo_panic") { demo.open = []; [...demo.pos].forEach((p) => closePos(p, "panic")); demo.btc = 0; return demoJson(); }
   if (cmd === "demo_cancel") { demo.open = demo.open.filter((o) => o.id !== args.id); return demoJson(); }
-  if (cmd === "demo_cancel_all") { demo.open.forEach((o) => demo.closed.unshift(ord(o, "cancelled"))); demo.open = []; return demoJson(); }
+  if (cmd === "demo_cancel_all") { demo.clouds = []; demo.open.forEach((o) => demo.closed.unshift(ord(o, "cancelled"))); demo.open = []; return demoJson(); }
   if (cmd === "demo_reset") { Object.assign(demo, { usd: 10000, btc: 0, open: [], fills: [], closed: [], pos: [], posClosed: [] }); return demoJson(); }
   // replay (the real one plays files; here only the controls and the replay flag of snapshots)
   const resnap = (replay) => { window.__epoch = (window.__epoch ?? 1) + 1; if (window.__snapCb && window.__baseSnap) setTimeout(() => window.__snapCb({ payload: JSON.stringify({ ...window.__baseSnap, epoch: window.__epoch, replay, candles_full: true }) }), 10); };
+  if (cmd === "storage_info") return JSON.stringify([{ id: "recordings", path: "C:\\Users\\you\\AppData\\Roaming\\Tickvane\\recordings", bytes: window.__recCleaned ? 0 : 5_400_000_000, files: 120 }, { id: "journal", path: "C:\\Users\\you\\AppData\\Roaming\\Tickvane\\journal", bytes: 52000, files: 3 }, { id: "webview", path: "C:\\Users\\you\\AppData\\Local\\com.tickvane.desktop\\EBWebView", bytes: 61_000_000, files: 300 }, { id: "other", path: "C:\\Users\\you\\AppData\\Roaming\\Tickvane", bytes: 90000, files: 6 }]);
+  if (cmd === "storage_clean") { if (args.what === "recordings" && args.olderDays === null) window.__recCleaned = true; return JSON.stringify({ freed: args.what === "recordings" ? 5_400_000_000 : 61_000_000, removed: 120, skipped: args.what === "webview" ? 12 : 0 }); }
+  // strategy runtime: the configured list, Start / Stop
+  const rtJson = () => JSON.stringify({ on: !!window.__rtOn, manual: !!window.__rtManual, items: (window.__rt ?? []).map(([id, product, mode]) => ({ id, name: id, product, mode, status: window.__rtOn ? "running" : "stopped", signals: window.__rtOn ? 2 : 0, last_signal: 0, entry_now: false, open: 0, waiting: 0 })) });
+  if (cmd === "runtime_configure") { window.__rt = args.items; window.__rtManual = args.manual; return rtJson(); }
+  if (cmd === "runtime_inspect") {
+    if (!window.__rtOn) throw "stopped";
+    const s = (window.__strats ?? []).find((x) => x.id === args.id);
+    const conds = [...(s?.entry.conds ?? []).map((_, i) => ({ part: "entry", i, ok: i === 0, recent: false, seen: true, lhs: 4.2, rhs: i === 0 ? 3 : 60800 })), ...(s?.exit.conds ?? []).map((_, i) => ({ part: "exit", i, ok: false, recent: false, seen: true, lhs: 50, rhs: 70 }))];
+    const pts = Array.from({ length: 40 }, (_, i) => [1795370000 + i * 300, 60600 + i * 3]);
+    return JSON.stringify({ entry_now: false, price: 60719.88, conds, lines: [{ f: "donchian", out: "upper", tf: 300, params: "n=12", points: pts }] });
+  }
+  if (cmd === "demo_cloud_add") {
+    if (args.side === "buy" ? +args.trigger <= +args.price : +args.trigger >= +args.price) throw "bad_trigger";
+    demo.clouds.push({ id: demo.nextCloud++, product: args.product, side: args.side, price: args.price, trigger: args.trigger, back: (2 * +args.trigger - +args.price).toFixed(2), size: args.size, source: "manual", created: 1795377000000, expires: args.expiresMin ? 1795377000000 + args.expiresMin * 60000 : null, live: null, sent: 0 });
+    return demoJson();
+  }
+  if (cmd === "demo_cloud_cancel") { demo.clouds = demo.clouds.filter((c) => c.id !== args.id); return demoJson(); }
+  if (cmd === "runtime_start") { window.__rtOn = true; return rtJson(); }
+  if (cmd === "runtime_stop") { window.__rtOn = false; return rtJson(); }
+  if (cmd === "runtime_status") return rtJson();
+  if (cmd === "strategy_list") return JSON.stringify(window.__strats ?? []);
+  if (cmd === "strategy_save") { const d = JSON.parse(args.text); if (!d.id) throw "id: 1–60 latin letters, digits, - or _"; window.__strats = [...(window.__strats ?? []).filter((x) => x.id !== d.id), d]; return JSON.stringify(d); }
+  if (cmd === "strategy_delete") { window.__strats = (window.__strats ?? []).filter((x) => x.id !== args.id); return null; }
+  if (cmd === "backtest_run") {
+    const eq = Array.from({ length: 50 }, (_, i) => [1795000000000 + i * 3600000, 10000 + Math.sin(i / 6) * 40 + i * 3]);
+    const list = Array.from({ length: 12 }, (_, i) => ({ position: i + 1, opened: 1795000000000 + i * 7200000, closed: 1795000000000 + i * 7200000 + 900000, qty: "0.0008", entry: "60100.5", exit: i % 3 ? "61900.1" : "59380.2", pnl: i % 3 ? 1.24 : -0.95, reason: i % 3 ? "tp" : "sl" }));
+    return JSON.stringify({ strategy: "imbalance", product: args.product, source: args.source === "candles" ? "candles 7d × 5m" : "recording 2026-11-23", from: 1795000000000, to: 1795180000000, start_equity: 10000, end_equity: 10147.3, net: 147.3, net_pct: 1.473,
+      trades: 12, wins: 8, win_rate: 66.7, avg_win: 1.24, avg_loss: -0.95, profit_factor: 2.61, max_drawdown_pct: 0.42, signals: 57, open_positions: 0, missing: args.source === "candles" ? ["book"] : [], list, equity: eq,
+      bars: Array.from({ length: 300 }, (_, i) => [1795000000 + i * 600, 60000 + Math.sin(i / 9) * 300, 60100 + Math.sin(i / 9) * 300, 59900 + Math.sin(i / 9) * 300, 60020 + Math.sin(i / 9) * 300]), bar_s: 600 });
+  }
   if (cmd === "replay_days") return JSON.stringify([{ product: "BTC-USD", day: "2026-11-23", trade_bytes: 5_400_000, book_bytes: 21_000_000 }, { product: "ETH-USD", day: "2026-11-22", trade_bytes: 3_100_000, book_bytes: 0 }]);
   if (cmd === "replay_start") { window.__replay = { active: true, product: args.product, day: args.day, start: 1795392000000, end: 1795478399000, clock: 1795392000000, speed: 1, paused: false, finished: false, has_book: args.product === "BTC-USD" }; resnap(true); return JSON.stringify(window.__replay); }
   if (cmd === "replay_status") return JSON.stringify(window.__replay ?? { active: false });

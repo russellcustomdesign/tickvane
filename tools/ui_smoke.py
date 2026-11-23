@@ -193,7 +193,7 @@ with sync_playwright() as p:
         # settings: rebind "cancel all" to Alt+X
         pg.click(".menu-btn"); pg.wait_for_timeout(60)
         pg.click(".modal-tabs button >> nth=3"); pg.wait_for_timeout(60)
-        pg.click(".hk tbody tr >> nth=7 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
+        pg.click(".hk tbody tr >> nth=11 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
         if screens: pg.screenshot(path=f"{screens}/settings-hotkeys-{loc}.png")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         saved = pg.evaluate("localStorage.getItem('ctt.settings') || ''")
@@ -258,8 +258,8 @@ with sync_playwright() as p:
         pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.fill(".modal input[name=max-order]", ""); pg.click(".modal button.primary"); pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         demo_ok = demo_ok and risk_ok and rec_ok
         # header: market / account / trading type selectors (only spot, demo, manual available yet)
-        sel_ok = pg.locator(".topbar select.mode-select").count() == 3 and pg.locator(".topbar select.mode-trading option").count() == 4 \
-            and pg.locator(".topbar select.mode-select option:disabled").count() == 5
+        sel_ok = pg.locator(".topbar select.mode-select").count() == 2 and pg.locator(".topbar select.mode-trading").count() == 0 \
+            and pg.locator(".topbar select.mode-select option:disabled").count() == 2 and pg.locator(".topbar .strategies-open .mode-badge").count() >= 1
         # replay: pick a recorded day, the bar shows, speed changes, leaving starts the live feed again
         pg.click(".topbar .replay-open"); pg.wait_for_selector(".replay-dialog tr.replay-day", timeout=2000)
         replay_ok = pg.locator(".replay-dialog tr.replay-day").count() == 2
@@ -275,14 +275,89 @@ with sync_playwright() as p:
             replay_ok = replay_ok and pg.locator(".replay-bar").count() == 0 and calls[-3:].count("start_feed") >= 1 or (replay_ok and pg.locator(".replay-bar").count() == 0 and "start_feed" in calls[calls.index("replay_stop"):])
         except Exception as ex:
             replay_ok = False; print("replay debug", loc, ex, flush=True)
-        demo_ok = demo_ok and sel_ok and replay_ok
+        # settings → storage: sizes, two-step "delete all" for recordings
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=5"); pg.wait_for_selector(".storage-area", timeout=2000)
+        st_ok = pg.locator(".storage-area").count() == 4 and ("5,03" in pg.inner_text(".modal") or "5.03" in pg.inner_text(".modal")) and "51" in pg.inner_text(".storage-area[data-area=journal]")
+        if screens: pg.screenshot(path=f"{screens}/settings-storage-{loc}.png")
+        btn = pg.locator(".storage-area[data-area=recordings] button >> nth=1")
+        btn.click(); st_ok = st_ok and pg.locator(".storage-area[data-area=recordings] button.danger").count() == 1 and not pg.evaluate("!!window.__recCleaned")
+        btn.click(); pg.wait_for_selector(".storage-result", timeout=2000)
+        st_ok = st_ok and pg.evaluate("!!window.__recCleaned")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
+        # strategies: template → builder, add a condition, save, test on candles → results
+        pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies .cond-row", timeout=2000)
+        sg_ok = pg.locator(".modal.strategies .strat-item.tpl:not(.soon)").count() == 5 and pg.locator(".modal.strategies .strat-item.tpl.soon").count() == 2 and pg.locator(".modal.strategies .cond-row").count() == 2
+        sg_ok = sg_ok and len(pg.input_value(".modal.strategies textarea[name=strat-desc]")) > 200 and pg.locator(".strat-summary li").count() >= 4 and pg.locator(".cond-help").count() == 2
+        pg.click(".modal.strategies .strat-item.tpl >> nth=1"); pg.wait_for_timeout(50)
+        sg_ok = sg_ok and "RSI" in pg.input_value(".modal.strategies textarea[name=strat-desc]") and pg.locator(".modal.strategies .cond-row").count() == 3
+        if screens: pg.screenshot(path=f"{screens}/strategy-desc-{loc}.png")
+        # multi-timeframe template: indicator rows with timeframe, right-side indicator, rising operator
+        pg.click(".modal.strategies .strat-item.tpl >> nth=4"); pg.wait_for_timeout(50)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .cond-tf").count() >= 4 and pg.locator(".modal.strategies .rhs-box").count() == 1 and pg.input_value(".modal.strategies .cond-op >> nth=1") == "rising"
+        if screens: pg.screenshot(path=f"{screens}/strategy-mtf-{loc}.png")
+        # switch a condition to compare with another indicator
+        pg.select_option(".modal.strategies .cond-rhs >> nth=1", "ind"); pg.wait_for_timeout(30)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .rhs-box").count() == 2
+        pg.click(".modal.strategies .strat-item.tpl >> nth=0"); pg.wait_for_timeout(50)
+        pg.click(".modal.strategies .add-cond >> nth=0"); sg_ok = sg_ok and pg.locator(".modal.strategies .cond-row").count() == 3
+        pg.click(".modal.strategies button.primary:has-text('" + ("Сохранить" if loc == "ru-RU" else "Save" if loc == "en-US" else "Guardar") + "')"); pg.wait_for_timeout(150)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-item:not(.tpl)").count() == 1
+        pg.click(".modal.strategies .run-test"); pg.wait_for_selector(".bt-tiles", timeout=2000)
+        sg_ok = sg_ok and pg.locator(".bt-trades tbody tr").count() == 12 and pg.locator(".modal.strategies svg.equity path").count() == 1 and pg.locator(".modal.strategies .warn-text").count() >= 1
+        if screens: pg.screenshot(path=f"{screens}/strategies-{loc}.png")
+        # enable the saved strategy, turn on algorithms, Start → running; Stop
+        # results come with the simulation chart (candles + ▲▼ markers)
+        sg_ok = sg_ok and pg.locator(".bt-result .sim-chart").count() == 1 and len(pg.evaluate("window.__markers || []")) == 24
+        # entry order: cloud with a 5-minute minimum life
+        pg.select_option(".modal.strategies select[name=order-type]", "cloud"); pg.wait_for_timeout(30)
+        pg.fill(".modal.strategies input[name=order-ttl]", "2"); pg.locator(".modal.strategies input[name=order-ttl]").blur(); pg.wait_for_timeout(30)
+        sg_ok = sg_ok and pg.input_value(".modal.strategies input[name=order-ttl]") == "5" and pg.locator(".modal.strategies .strat-summary li").filter(has_text="5").count() >= 1
+        pg.click(".modal.strategies button.primary:has-text('" + ("Сохранить" if loc == "ru-RU" else "Save" if loc == "en-US" else "Guardar") + "')"); pg.wait_for_timeout(150)
+        sg_ok = sg_ok and any((x.get("order") or {}).get("type") == "cloud" for x in pg.evaluate("window.__strats"))
+        # role «trades», algorithms on, Start → running; the picked strategy shows its simulation
+        pg.select_option(".modal.strategies .strat-role >> nth=0", "trade"); pg.check(".modal.strategies input[name=sw-algo]"); pg.wait_for_timeout(80)
+        pg.click(".modal.strategies .strat-switches .algo-btn"); pg.wait_for_timeout(2300)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .rt-running").count() == 1 and pg.locator(".tradebar .algo-btn.on").count() == 1
+        sg_ok = sg_ok and pg.locator(".modal.strategies .sim-box .sim-chart").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/strategies-run-{loc}.png")
+        # the running strategy on the main chart: indicator line + conditions met / missing
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
+        opt = pg.locator(".chart-head select.strat-on-chart option").nth(1).get_attribute("value")
+        pg.select_option(".chart-head select.strat-on-chart", opt); pg.wait_for_timeout(400)
+        sg_ok = sg_ok and pg.locator(".strat-view .sv-conds li").count() >= 2 and pg.locator(".strat-view li.miss").count() >= 1 and pg.locator(".strat-view .sv-legend span").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/chart-strategy-{loc}.png")
+        pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies", timeout=2000)
+        pg.click(".modal.strategies .strat-switches .algo-btn.on"); pg.wait_for_timeout(100)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-switches .algo-btn.on").count() == 0
+        # manual tab: grids editor; turning manual off blocks the bar
+        pg.click(".modal.strategies .strat-tabs button >> nth=0"); pg.wait_for_selector(".manual-pane", timeout=1000)
+        n0 = pg.locator(".grid-card").count(); pg.click(".manual-pane .add-grid"); pg.wait_for_timeout(30)
+        sg_ok = sg_ok and pg.locator(".grid-card").count() == n0 + 1
+        pg.select_option(".grid-card >> nth=-1 >> select >> nth=0", "cascade"); pg.wait_for_timeout(30)
+        sg_ok = sg_ok and pg.locator(".grid-card >> nth=-1 >> .grid-preview").count() == 1
+        pg.check(".grid-card >> nth=0 >> input[name=grid-cloud]"); pg.wait_for_timeout(30)
+        if screens: pg.screenshot(path=f"{screens}/strategies-manual-{loc}.png")
+        pg.uncheck(".manual-pane input[name=manual-on]"); pg.wait_for_timeout(50)
+        sg_ok = sg_ok and pg.locator(".tradebar .manual-off").count() >= 1
+        pg.check(".manual-pane input[name=manual-on]"); pg.wait_for_timeout(30)
+        pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_timeout(30)
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
+        # cloud grid: hold G, click a bid in the book → 5 cloud orders wait in the app (Active orders tab)
+        pg.keyboard.down("KeyG"); pg.locator(".bids .book-row.bid").first.click(); pg.keyboard.up("KeyG"); pg.wait_for_timeout(400)
+        tab("orders"); pg.wait_for_timeout(80)
+        cloud_rows = pg.locator(".tbl.clouds tbody tr").count()
+        if screens: pg.screenshot(path=f"{screens}/cloud-orders-{loc}.png")
+        if cloud_rows != 5: print("cloud debug", loc, cloud_rows, pg.evaluate("JSON.stringify(window.__invokes.slice(-4))"), flush=True)
+        sg_ok = sg_ok and cloud_rows == 5
+        pg.click(".tabbody .tbl-actions button"); pg.wait_for_timeout(100)
+        demo_ok = demo_ok and sel_ok and replay_ok and st_ok and sg_ok
         tab("trades")
         clipped += pg.evaluate(CLIP_JS)
         invokes = pg.evaluate("window.__invokes")
         if screens: pg.screenshot(path=f"{screens}/workspace-{loc}.png")
         crash = pg.locator(".crash").count()
         r = {"page_errors": errs, "crash_boxes": crash, "clipped": sorted(set(clipped)), "eth_results": found, "dom_rows_of_804": dom_rows, "last_pair_reachable": last_visible == 1, "meta": meta, "sort_ok": sort_ok, "sorted_first": [by_change, by_change_asc, by_volume, by_price],
-             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "pos_ok": pos_ok, "risk_ok": risk_ok, "rec_ok": rec_ok, "sel_ok": sel_ok, "replay_ok": replay_ok, "key_ok": key_ok, "mode_ok": mode_ok,
+             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "pos_ok": pos_ok, "risk_ok": risk_ok, "rec_ok": rec_ok, "sel_ok": sel_ok, "replay_ok": replay_ok, "st_ok": st_ok, "sg_ok": sg_ok, "key_ok": key_ok, "mode_ok": mode_ok,
              "mode_calls": [a["mode"] for c, a in pg.evaluate("window.__invokes") if c == "set_chart_mode"]}
         results[loc] = r
         if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or not demo_ok or "ticks" not in r["mode_calls"] or "candles:86400" not in r["mode_calls"]:

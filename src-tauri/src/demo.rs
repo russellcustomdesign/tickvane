@@ -75,7 +75,8 @@ pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session:
     let Ok(mut e) = st.active().lock() else { return };
     let has_orders = e.open_orders().iter().any(|o| o.product == product);
     let has_stops = e.positions().iter().any(|p| p.product == product && (p.tp.is_some() || p.sl.is_some()));
-    if !has_orders && !has_stops { return; }
+    let has_clouds = e.clouds().iter().any(|c| c.product == product);
+    if !has_orders && !has_stops && !has_clouds { return; }
     let mut changed = false;
     // replayed trades come once, in order (and again after a rewind): no de-duplication against live trade ids
     let fresh: Vec<&TradeEvent> = if st.in_replay.load(Ordering::SeqCst) { trades.iter().collect() } else { st.unseen(trades) };
@@ -85,6 +86,13 @@ pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session:
             let (bi, qi) = st.incs_of(product);
             let bids = session.book_levels(FILL_DEPTH).1;
             changed |= e.check_triggers(product, last.price, bi, qi, &bids, st.now()) > 0;
+        }
+    }
+    // cloud orders: send to the book at the trigger, take back when the price leaves
+    if has_clouds {
+        if let Some(last) = trades.last() {
+            let (asks, bids) = session.book_levels(FILL_DEPTH);
+            changed |= e.check_clouds(product, last.price, &asks, &bids, st.now());
         }
     }
     if changed { st.save(&mut e); }
@@ -239,12 +247,40 @@ pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> 
     Ok(state_json_at(&e, st.now()))
 }
 
+/// Put an order in the cloud: it goes to the book as a limit at `price` when the last trade reaches `trigger`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn demo_cloud_add(st: State<'_, DemoState>, product: String, side: String, price: String, trigger: String, size: String, base_inc: String, quote_inc: String,
+    tp_pct: Option<String>, sl_pct: Option<String>, expires_min: Option<u32>) -> Result<String, String> {
+    let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
+    let pct = |v: &Option<String>| -> Result<Option<Decimal>, String> { match v.as_deref().map(str::trim) { None | Some("") => Ok(None), Some(x) => Decimal::parse(x).map(Some).map_err(|_| "bad_price".to_string()) } };
+    let now = st.now();
+    let r = execution_engine::cloud::CloudRequest { product: product.clone(), side: OrderSide::parse(&side).ok_or("bad_side")?, price: dec(&price, "bad_price")?, trigger: dec(&trigger, "bad_trigger")?,
+        size: dec(&size, "size_too_small")?, base_increment: dec(&base_inc, "bad_product")?, quote_increment: dec(&quote_inc, "bad_product")?, tp_pct: pct(&tp_pct)?, sl_pct: pct(&sl_pct)?,
+        reason: String::new(), expires_ms: expires_min.filter(|m| *m > 0).map(|m| now + m as i64 * 60_000) };
+    if let Ok(mut m) = st.incs.lock() { m.insert(product, (r.base_increment, r.quote_increment)); }
+    let mut e = st.active().lock().map_err(|_| "busy")?;
+    e.add_cloud(&r, now).map_err(|x| x.code().to_string())?;
+    st.save(&mut e);
+    Ok(state_json_at(&e, now))
+}
+
+#[tauri::command]
+pub fn demo_cloud_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> {
+    let mut e = st.active().lock().map_err(|_| "busy")?;
+    e.set_clock(st.now());
+    e.cancel_cloud(id, "cancel").map_err(|r| r.code().to_string())?;
+    st.save(&mut e);
+    Ok(state_json_at(&e, st.now()))
+}
+
 /// Cancel all open demo orders (`product` = only that product).
 #[tauri::command]
 pub fn demo_cancel_all(st: State<'_, DemoState>, product: Option<String>) -> Result<String, String> {
     let mut e = st.active().lock().map_err(|_| "busy")?;
     e.set_clock(st.now());
     e.cancel_all(product.as_deref());
+    e.cancel_clouds(product.as_deref(), None);
     st.save(&mut e);
     Ok(state_json_at(&e, st.now()))
 }

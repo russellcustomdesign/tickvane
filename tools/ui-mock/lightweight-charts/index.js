@@ -13,4 +13,5 @@ function series() {
     coordinateToPrice(y) { return 60800 - y; },
   };
 }
-export function createChart() { return { addSeries: series, applyOptions() {}, remove() {} }; }
+export function createChart() { return { addSeries: series, applyOptions() {}, remove() {}, removeSeries() {}, timeScale: () => ({ fitContent() {} }) }; }
+export function createSeriesMarkers(s, m) { window.__markers = m; return { setMarkers(x) { window.__markers = x; } }; }

@@ -2,14 +2,15 @@
 import { useEffect, useState, type MouseEvent as RMouseEvent } from "react";
 import { useI18n } from "./i18n.tsx";
 import { LOCALES, LOCALE_LABELS, type Locale } from "../blocks/localization/index.ts";
-import { ACTIONS, MOUSE_ACTIONS, DEFAULT_BINDINGS, bindingLabel, conflicts, keyBinding, mouseBinding, type Bindings, type HotkeyAction } from "./hotkeys.ts";
+import { ACTIONS, BOOK_ACTIONS, GRID_ACTIONS, MOUSE_ACTIONS, DEFAULT_BINDINGS, bindingLabel, conflicts, keyBinding, mouseBinding, type Bindings, type HotkeyAction } from "./hotkeys.ts";
 import type { ThemeSetting } from "./theme.ts";
 import type { DemoState } from "./demo.ts";
 import { fmtMoney } from "./demo-logic.ts";
 import { recordApi } from "./demo.ts";
+import { StoragePane } from "./StoragePane.tsx";
 import { tzOffsetMs } from "./sessions.ts";
 
-type Tab = "general" | "trading" | "risk" | "hotkeys" | "data" | "demo";
+type Tab = "general" | "trading" | "risk" | "hotkeys" | "data" | "storage" | "demo";
 
 interface Props {
   onClose: () => void;
@@ -50,7 +51,8 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
       if (capture) {
         e.preventDefault(); e.stopPropagation();
         if (e.code === "Escape") { setCapture(null); return; }
-        const b = keyBinding(e);
+        // a grid key is held while clicking: the key alone, no modifiers
+        const b = GRID_ACTIONS.has(capture) ? (keyBinding({ ...e, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, code: e.code }) ) : keyBinding(e);
         if (b) { onBindings({ ...bindings, [capture]: b }); setCapture(null); }
         return;
       }
@@ -64,7 +66,8 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
     if (!capture || !MOUSE_ACTIONS.has(capture)) return;
     e.preventDefault();
     if (trigger === "click" && !(e.altKey || e.ctrlKey || e.shiftKey)) return; // a plain click is for normal use
-    if (trigger === "dblclick" && !(e.altKey || e.ctrlKey || e.shiftKey)) return; // plain double click = back to live
+    // plain double click = back to live on the chart; the book actions may use it
+    if (trigger === "dblclick" && !(e.altKey || e.ctrlKey || e.shiftKey) && !BOOK_ACTIONS.has(capture)) return;
     onBindings({ ...bindings, [capture]: mouseBinding(e, trigger) });
     setCapture(null);
   };
@@ -75,7 +78,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
     else setDraftPresets(presets.map(String));
   };
 
-  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["data", t("settings.tab.data")], ["demo", t("settings.tab.demo")]];
+  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["data", t("settings.tab.data")], ["storage", t("settings.tab.storage")], ["demo", t("settings.tab.demo")]];
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
@@ -132,6 +135,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                 {rec?.journal_dir && <p className="small journal-info">{t("record.size", { mb: ((rec.journal_bytes ?? 0) / 1_048_576).toFixed(2) })}<br /><span className="muted mono">{rec.journal_dir}</span></p>}
               </div>
             )}
+            {tab === "storage" && <StoragePane />}
             {tab === "hotkeys" && (
               <div className="hk">
                 <p className="muted small">{t("hotkeys.help")}</p>
@@ -144,7 +148,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                           ? <span className="capture" tabIndex={0} onClick={mouseCapture("click")} onDoubleClick={mouseCapture("dblclick")} onContextMenu={mouseCapture("rightclick")}>
                               {MOUSE_ACTIONS.has(a) ? t("hotkeys.capture_mouse") : t("hotkeys.capture_key")}
                             </span>
-                          : <kbd>{bindingLabel(bindings[a], words)}</kbd>}
+                          : <kbd>{bindingLabel(bindings[a], words)}{GRID_ACTIONS.has(a) ? ` + ${words.click}` : ""}</kbd>}
                       </td>
                       <td className="r"><button type="button" className="ghost small" onClick={() => setCapture(capture === a ? null : a)}>{capture === a ? t("hotkeys.cancel") : t("hotkeys.change")}</button></td>
                     </tr>))}</tbody>

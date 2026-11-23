@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { useI18n } from "./i18n.tsx";
 import { clock, price as fmtPrice, size as fmtSize } from "./format.ts";
-import { demoApi, type DemoOrder, type DemoState } from "./demo.ts";
+import { demoApi, sourceLabel, type DemoOrder, type DemoState } from "./demo.ts";
 import { fmtMoney } from "./demo-logic.ts";
 import { tradingReport } from "./reports.ts";
 
@@ -41,9 +41,11 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
   const pickedSame = picked.length >= 2 && new Set(positions.filter((p) => picked.includes(p.id)).map((p) => p.product)).size === 1;
   const [confirmReset, setConfirmReset] = useState(false);
   const open = state?.open ?? [];
+  const clouds = state?.clouds ?? [];
+  const signals = (state?.log ?? []).filter((l) => l.kind === "signal");
   const tabs: [Tab, string][] = [
-    ["balance", t("demo.tab.balance")], ["positions", t("demo.tab.positions", { count: positions.length })], ["orders", t("demo.tab.orders", { count: open.length })], ["closed", t("demo.tab.closed")],
-    ["alerts", t("demo.tab.alerts")], ["reports", t("demo.tab.reports")], ["log", t("demo.tab.log")], ["trades", t("demo.tab.trades")],
+    ["balance", t("demo.tab.balance")], ["positions", t("demo.tab.positions", { count: positions.length })], ["orders", t("demo.tab.orders", { count: open.length + clouds.length })], ["closed", t("demo.tab.closed")],
+    ["alerts", signals.length ? `${t("demo.tab.alerts")} (${signals.length})` : t("demo.tab.alerts")], ["reports", t("demo.tab.reports")], ["log", t("demo.tab.log")], ["trades", t("demo.tab.trades")],
   ];
   const run = (p: Promise<DemoState>) => { p.then(onState).catch((e) => onError(typeof e === "string" ? e : "unknown")); };
   const side = (s: "buy" | "sell") => <span className={s === "buy" ? "up" : "down"}>{t(s === "buy" ? "demo.buy" : "demo.sell")}</span>;
@@ -52,7 +54,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
 
   const orderRow = (o: DemoOrder, withCancel: boolean) => (
     <tr key={o.id}>
-      <td className="muted">{clock(locale, o.ts, timeZone)}</td><td>{o.product}</td><td>{side(o.side)}</td><td>{t(`demo.type.${o.type}`)}</td>
+      <td className="muted">{clock(locale, o.ts, timeZone)}</td><td>{o.product}</td><td>{side(o.side)}</td><td>{t(`demo.type.${o.type}`)}{o.source && o.source !== "manual" && <span className="src-algo small"> · {sourceLabel(o.source, "")}</span>}</td>
       <td className="r">{fmtPrice(locale, o.price)}</td>
       {!withCancel && <td className="r">{fmtPrice(locale, o.avg)}</td>}
       <td className="r">{fmtSize(locale, o.filled)} / {fmtSize(locale, o.size)}</td>
@@ -82,7 +84,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
             <table className="tbl positions">
               <thead><tr><th><input type="checkbox" aria-label={t("demo.select_all")} title={t("demo.select_all")}
                 checked={positions.length > 0 && picked.length === positions.length} ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < positions.length; }}
-                onChange={(e) => setPicked(e.target.checked ? positions.map((p) => p.id) : [])} /></th><th>#</th><th>{t("demo.col.product")}</th><th className="r">{t("demo.col.position")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.mark")}</th><th className="r">{t("demo.col.unrealized")}</th><th className="r">%</th><th className="r">TP</th><th className="r">SL</th><th /></tr></thead>
+                onChange={(e) => setPicked(e.target.checked ? positions.map((p) => p.id) : [])} /></th><th>#</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th className="r">{t("demo.col.position")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.mark")}</th><th className="r">{t("demo.col.unrealized")}</th><th className="r">%</th><th className="r">TP</th><th className="r">SL</th><th /></tr></thead>
               <tbody>{positions.map((p) => {
                 const q = +p.qty, quote = p.product.split("-")[1] ?? "";
                 const m = p.product === product && mark ? mark : state?.marks?.[p.product] ?? null;
@@ -99,6 +101,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
                     <td><input type="checkbox" aria-label={`#${p.id}`} checked={picked.includes(p.id)} onChange={(e) => setPicked((x) => (e.target.checked ? [...x, p.id] : x.filter((i) => i !== p.id)))} /></td>
                     <td className="muted">{p.id}</td>
                     <td><button type="button" className="linklike" onClick={() => onOpenPair(p.product)} title={t("demo.open_pair")}>{p.product}</button></td>
+                    <td className={`small ${p.source && p.source !== "manual" ? "src-algo" : "muted"}`} title={p.source && p.source !== "manual" ? t("demo.source.algo_hint") : ""}>{sourceLabel(p.source, t("demo.source.manual"))}</td>
                     <td className="r">{fmtSize(locale, p.qty)}</td>
                     <td className="r">{fmtPrice(locale, p.entry)}</td>
                     <td className="r">{live ? fmtPrice(locale, m) : <span className="muted" title={t("demo.mark_open_pair")}>—</span>}</td>
@@ -115,13 +118,31 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
           </>
         ))}
 
-        {tab === "orders" && (open.length === 0 ? <p className="muted pad">{t("demo.empty.orders")}</p> : (
+        {tab === "orders" && (open.length + clouds.length === 0 ? <p className="muted pad">{t("demo.empty.orders")}</p> : (
           <>
-            <div className="tbl-actions"><button type="button" className="ghost small" onClick={() => run(demoApi.cancelAll(null))}>{t("demo.cancel_all")}</button></div>
-            <table className="tbl">
+            <div className="tbl-actions">
+              <span className="muted small">{t("cloud.venue", { open: open.length, max: state?.venue_max_open ?? 450 })}</span>
+              <button type="button" className="ghost small" onClick={() => run(demoApi.cancelAll(null))}>{t("demo.cancel_all")}</button>
+            </div>
+            {open.length > 0 && <table className="tbl">
               <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.product")}</th><th>{t("demo.col.side")}</th><th>{t("demo.col.type")}</th><th className="r">{t("demo.col.price")}</th><th className="r">{t("demo.col.filled")}</th><th /></tr></thead>
               <tbody>{open.slice().reverse().map((o) => orderRow(o, true))}</tbody>
-            </table>
+            </table>}
+            {clouds.length > 0 && <>
+              <h4 className="cloud-title">☁ {t("cloud.title", { count: clouds.length })}</h4>
+              <table className="tbl clouds">
+                <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th>{t("demo.col.side")}</th><th className="r">{t("demo.col.price")}</th><th className="r">{t("cloud.trigger")}</th><th className="r">{t("cloud.back")}</th><th className="r">{t("demo.col.filled")}</th><th>{t("demo.col.status")}</th><th /></tr></thead>
+                <tbody>{clouds.slice().reverse().map((c) => (
+                  <tr key={c.id}>
+                    <td className="muted">{clock(locale, c.created, timeZone)}</td><td>{c.product}</td>
+                    <td className={`small ${c.source !== "manual" ? "src-algo" : "muted"}`}>{sourceLabel(c.source, t("demo.source.manual"))}</td>
+                    <td>{side(c.side)}</td><td className="r">{fmtPrice(locale, c.price)}</td><td className="r">{fmtPrice(locale, c.trigger)}</td><td className="r muted">{fmtPrice(locale, c.back)}</td>
+                    <td className="r">{fmtSize(locale, c.size)}</td>
+                    <td className="small">{c.live ? <span className="up">{t("cloud.in_book", { id: c.live })}</span> : <span className="muted">{t("cloud.waiting")}</span>}{c.expires ? <span className="muted"> · {t("cloud.until", { time: clock(locale, c.expires, timeZone) })}</span> : null}</td>
+                    <td className="r"><button type="button" className="ghost small" onClick={() => run(demoApi.cloudCancel(c.id))}>{t("demo.cancel")}</button></td>
+                  </tr>))}</tbody>
+              </table>
+            </>}
           </>
         ))}
 
@@ -142,7 +163,14 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
           </table>
         ))}
 
-        {tab === "alerts" && <p className="muted pad">{t("demo.empty.alerts")}</p>}
+        {tab === "alerts" && (signals.length === 0 ? <p className="muted pad">{t("demo.empty.alerts")}</p> : (
+          <table className="tbl alerts">
+            <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.product")}</th><th>{t("alerts.col.signal")}</th><th /></tr></thead>
+            <tbody>{signals.map((l, i) => (
+              <tr key={`${l.ts}-${i}`}><td className="muted">{clock(locale, l.ts, timeZone, true)}</td><td>{l.product}</td><td>🔔 {l.detail}</td>
+                <td className="r"><button type="button" className="ghost small" onClick={() => onOpenPair(l.product)}>{t("alerts.open")}</button></td></tr>))}</tbody>
+          </table>
+        ))}
 
         {tab === "reports" && (report.rows.length === 0 ? <p className="muted pad">{t("demo.empty.reports")}</p> : (
           <>
@@ -160,11 +188,11 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
             <p className="muted small pad">{t("report.note")}</p>
             {(state?.closed_positions?.length ?? 0) > 0 && (
               <table className="tbl closed-positions">
-                <thead><tr><th>{t("demo.col.time")}</th><th>#</th><th>{t("demo.col.product")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.exit")}</th><th className="r">{t("demo.col.realized")}</th><th>{t("demo.col.reason")}</th></tr></thead>
+                <thead><tr><th>{t("demo.col.time")}</th><th>#</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.exit")}</th><th className="r">{t("demo.col.realized")}</th><th>{t("demo.col.reason")}</th></tr></thead>
                 <tbody>{state!.closed_positions!.map((c) => (
-                  <tr key={`${c.id}-${c.closed}`}><td className="muted">{clock(locale, c.closed, timeZone)}</td><td className="muted">{c.id}</td><td>{c.product}</td>
+                  <tr key={`${c.id}-${c.closed}`}><td className="muted">{clock(locale, c.closed, timeZone)}</td><td className="muted">{c.id}</td><td>{c.product}</td><td className="muted small">{sourceLabel(c.source, t("demo.source.manual"))}</td>
                     <td className="r">{fmtPrice(locale, c.entry)}</td><td className="r">{fmtPrice(locale, c.exit)}</td><td className="r">{signed(+c.realized, c.product.split("-")[1] ?? "")}</td>
-                    <td>{t(`demo.reason.${c.reason || "sell"}`)}</td></tr>))}</tbody>
+                    <td>{c.reason.startsWith("strategy:") ? `⚙ ${t("demo.reason.strategy")}` : t(`demo.reason.${c.reason || "sell"}`)}</td></tr>))}</tbody>
               </table>
             )}
           </>

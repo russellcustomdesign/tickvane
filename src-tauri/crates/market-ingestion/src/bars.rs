@@ -47,6 +47,18 @@ impl CandleAggregator {
         if let Some(c) = &self.current {
             if start < c.start { self.stats.late += 1; return; }
             if start > c.start { self.close_current(); }
+        } else if let Some(last) = self.completed.last_mut() {
+            // the clock already closed this interval (advance_time) and its trade arrives late: it belongs to that
+            // candle — opening a new candle with the same start would give the chart two bars at one time
+            if start < last.start { self.stats.late += 1; return; }
+            if start == last.start {
+                if t.price > last.high { last.high = t.price; }
+                if t.price < last.low { last.low = t.price; }
+                last.close = t.price;
+                last.volume = last.volume.add(&t.size).unwrap_or(last.volume);
+                last.trades += 1;
+                return;
+            }
         }
         match &mut self.current {
             Some(c) => {

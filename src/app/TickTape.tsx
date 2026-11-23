@@ -388,7 +388,7 @@ export function TickTape(props: Props) {
         }}
         onMouseLeave={() => { drag.current = null; lineDrag.current = null; mouse.current = null; props.onHover?.(null); schedule(); }}
         onDoubleClick={(e) => { if (!trade("dblclick", e)) toLive(); }}
-        onClick={(e) => { if (e.altKey || e.ctrlKey || e.shiftKey) trade("click", e); }}
+        onClick={(e) => { trade("click", e); }}
         onContextMenu={(e) => { e.preventDefault(); trade("rightclick", e); }} />
       <div className="tape-zoom">
         <button type="button" onClick={() => zoom(1 / 1.6)} aria-label={props.labels.zoomOut} title={props.labels.zoomOut}>−</button>

@@ -75,6 +75,16 @@ pub fn record_set(st: State<'_, RecState>, on: bool, keep_days: Option<u32>) {
     if let Some(k) = keep_days { st.keep_days.store(k.min(3650), Ordering::Relaxed); st.last_prune.store(0, Ordering::Relaxed); }
 }
 
+/// Close the recording files before they are deleted (Settings → Storage); the next write opens new ones and the
+/// next book sample is a full snapshot.
+pub fn close_files(app: &AppHandle) {
+    let Some(st) = app.try_state::<RecState>() else { return };
+    if let Ok(mut m) = st.samplers.lock() { m.clear(); }
+    let Ok(mut g) = st.rec.lock() else { return };
+    if let Some(r) = g.as_mut() { r.close_all(); };
+    drop(g);
+}
+
 /// Folder of the recordings (replay reads from here).
 pub fn dir(app: &AppHandle) -> Option<std::path::PathBuf> {
     let st = app.try_state::<RecState>()?;

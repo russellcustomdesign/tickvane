@@ -85,6 +85,15 @@ fn one_minute_candles_from_trades() {
     a.advance_time(2 * MIN);
     assert_eq!(a.completed().len(), 2, "bar closes on time even without a new trade");
     assert!(a.current().is_none());
+    // a trade of the minute the clock just closed arrives late: it joins that candle, no second bar at the same time
+    a.push(&tr("6", MIN + 50 * 1_000_000_000, "103", "2"));
+    assert!(a.current().is_none());
+    assert_eq!(a.completed().len(), 2);
+    let c = &a.completed()[1];
+    assert_eq!((c.start, c.high, c.close, c.volume, c.trades), (MIN, d("103"), d("103"), d("3"), 2));
+    a.push(&tr("7", 2 * MIN + 1, "104", "1"));
+    let starts: Vec<i128> = a.completed().iter().chain(a.current()).map(|c| c.start).collect();
+    assert_eq!(starts, [0, MIN, 2 * MIN]);
 }
 
 #[test]

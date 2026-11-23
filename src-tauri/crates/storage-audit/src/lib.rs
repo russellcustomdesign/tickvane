@@ -2,6 +2,7 @@
 //! std-only (ADR 0002): audit chain, redaction, migration runner. SQLite backend comes with rusqlite.
 
 pub mod audit;
+pub mod disk;
 pub mod journal_files;
 pub mod migrate;
 pub mod redact;

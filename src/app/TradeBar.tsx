@@ -1,7 +1,7 @@
 // Trading toolbar: order size in quote currency (4 presets + custom), order type for chart clicks,
 // cancel all, panic, hotkey hints. Orders themselves are placed on the chart with hotkeys.
 import { useI18n } from "./i18n.tsx";
-import type { TpSl } from "./trading.ts";
+import { gridName, type Grid, type TpSl } from "./trading.ts";
 
 interface Props {
   quote: string;
@@ -21,9 +21,15 @@ interface Props {
   lossBlocked?: boolean;
   realizedToday?: string | null;
   startAsset?: string;
+  /** order grids (hold the grid key + click a price) */
+  grids?: Grid[]; activeGrid?: number; onActiveGrid?: (i: number) => void;
+  manualOn?: boolean;
+  /** strategies on the live market: Start / Stop */
+  algo?: { allowed: boolean; on: boolean; running: number; enabled: number };
+  onAlgoStart?: () => void; onAlgoStop?: () => void;
 }
 
-export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl, lossBlocked = false, realizedToday = null, startAsset = "USD", onDismiss, onOpenRisk }: Props) {
+export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl, lossBlocked = false, realizedToday = null, startAsset = "USD", onDismiss, onOpenRisk, grids = [], activeGrid = 0, onActiveGrid, manualOn = true, algo, onAlgoStart, onAlgoStop }: Props) {
   const { t, locale } = useI18n();
   const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   return (
@@ -63,6 +69,15 @@ export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType,
       {lossBlocked && <span className="chip chip-blocked" role="status">⛔ {t("risk.blocked")}</span>}
       <button type="button" className="ghost small" onClick={onCancelAll} disabled={openOrders === 0}>{t("demo.cancel_all")}{openOrders > 0 ? ` (${openOrders})` : ""}</button>
       <button type="button" className="panic" onClick={onPanic} title={t("trade.panic_hint")}>⚠ {t("trade.panic")}</button>
+      {grids.length > 0 && (
+        <select className="grid-select" value={activeGrid} onChange={(e) => onActiveGrid?.(+e.target.value)} aria-label={t("grid.active")} title={t("grid.hint")}>
+          {grids.map((g, i) => <option key={i} value={i}>▦ {gridName(g, i, t("grid.default_name"))}</option>)}
+        </select>
+      )}
+      {!manualOn && <span className="chip chip-muted manual-off" title={t("trade.manual_off")}>{t("trade.manual_off_short")}</span>}
+      {algo && (algo.on
+        ? <button type="button" className="algo-btn on" onClick={onAlgoStop} title={t("algo.stop_hint")}>■ {t("algo.stop")} ({algo.running}/{algo.enabled})</button>
+        : <button type="button" className="algo-btn" onClick={onAlgoStart} disabled={!algo.allowed || algo.enabled === 0} title={algo.allowed ? t("algo.start_hint") : t("algo.enable_first")}>▶ {t("algo.start")}{algo.enabled > 0 ? ` (${algo.enabled})` : ""}</button>)}
     </div>
   );
 }

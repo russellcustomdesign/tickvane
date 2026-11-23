@@ -120,6 +120,9 @@ impl TradeRecorder {
         out
     }
 
+    /// Close every open file (before deleting recordings); the next write opens them again.
+    pub fn close_all(&mut self) { for (_, mut w) in self.open.drain().map(|(_, v)| v) { let _ = w.flush(); } }
+
     pub fn flush(&mut self) -> io::Result<()> { for (_, w) in self.open.values_mut() { w.flush()?; } Ok(()) }
 
     /// Total bytes recorded on disk.

@@ -1,0 +1,13 @@
+[package]
+name = "strategy-core"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Strategy format (JSON), market features and indicators, signal evaluation and backtests on recorded ticks + book or venue candles (blocks strategy-schema, indicators, backtesting)."
+
+# std-only (ADR 0002). Indicators use f64 (analytics only); every order price and size goes to the engine as Decimal.
+[dependencies]
+domain-types = { path = "../domain-types" }
+execution-engine = { path = "../execution-engine" }
+market-ingestion = { path = "../market-ingestion" }

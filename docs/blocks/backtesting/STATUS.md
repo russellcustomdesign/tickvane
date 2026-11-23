@@ -1,8 +1,13 @@
 # Status: `backtesting`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-23
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-23: Backtest on recordings (exact market fills against the recorded book, TP/SL by the engine) or Coinbase candles fetched page by page (fills at close, TP/SL at their level, stop first when both touched); result: net, trades, win rate, profit factor, max drawdown, signals, equity curve, trade list; warns when conditions need data the source lacks. Tests: tick backtest takes profit, candle breakout stop-first.
+  - 2026-11-23: evaluator shared with the future live runtime (eval.rs); backtests build every timeframe the strategy uses; reports missing data: futures, timeframe smaller than the history candles.
+- Open issues:
+  - Not yet verified on owner PC.
+  - Candle mode cannot see book/tick conditions.
+- Next step: Owner check; then strategy-runtime (run in demo)
 - Docs checked (URL + date): not yet

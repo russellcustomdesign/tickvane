@@ -315,7 +315,7 @@ pub(crate) async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, 
                 let fresh = s.take_new_trades();
                 if !fresh.is_empty() {
                     crate::demo::on_trades(&app, &product, &fresh, &s);
-                    if live { crate::record::trades(&app, &product, &fresh); }
+                    if live { crate::record::trades(&app, &product, &fresh); crate::runtime::on_trades(&app, &product, &fresh); }
                 }
                 if live { crate::record::book(&app, &product, &s, now); }
                 let snap = s.snapshot_with_step(BOOK_DEPTH, group, now, STALE_AFTER_MS, 500);

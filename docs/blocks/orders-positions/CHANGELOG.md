@@ -19,3 +19,6 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-23
 - owner PC (dev build, npm run app) verified: Positions tab with select-all, merge on demand, split 2–20 parts, close per position, Active / Closed orders, scroll on large monitors
+
+## 2026-11-23 (strategies window)
+- Positions and orders carry `source` (manual | strategy:<id>); shown in Positions, Closed and Active orders. Merging positions of different sources makes the result manual (strategies never close it on their own).

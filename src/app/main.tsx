@@ -4,7 +4,7 @@ import { SettingsStore, APP_SETTINGS, type SettingsBackend } from "../blocks/set
 import { invoke } from "@tauri-apps/api/core";
 import { App } from "./App.tsx";
 import { DEFAULT_LAYOUT, isLayout } from "./layout.ts";
-import { DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, isPresets, isTabs, isTpSl } from "./trading.ts";
+import { DEFAULT_GRIDS, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, MAX_GRIDS, isGrid, isPresets, isTabs, isTpSl } from "./trading.ts";
 import { DEFAULT_BINDINGS, isBindings } from "./hotkeys.ts";
 import "./styles.css";
 
@@ -50,6 +50,11 @@ async function start() {
       { name: "recordOn", default: false, validate: (v): v is boolean => typeof v === "boolean" },
       { name: "recordKeepDays", default: 30, validate: (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 3650 },
       { name: "tpsl", default: () => ({ ...DEFAULT_TPSL }), validate: isTpSl },
+      { name: "manualOn", default: true, validate: (v): v is boolean => typeof v === "boolean" },
+      { name: "algoOn", default: false, validate: (v): v is boolean => typeof v === "boolean" },
+      { name: "grids", default: () => DEFAULT_GRIDS.map((g) => ({ ...g })), validate: (v): v is unknown[] => Array.isArray(v) && v.length >= 1 && v.length <= MAX_GRIDS && v.every(isGrid) },
+      { name: "activeGrid", default: 0, validate: (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v < MAX_GRIDS },
+      { name: "algoItems", default: () => [], validate: (v): v is unknown[] => Array.isArray(v) && v.length <= 20 && v.every((x) => Array.isArray(x) && (x.length === 2 || x.length === 3) && typeof x[0] === "string" && typeof x[1] === "string") },
       { name: "hotkeys", default: () => ({ ...DEFAULT_BINDINGS }), validate: isBindings },
       { name: "favorites", default: () => ["BTC-USD", "ETH-USD"], validate: (v): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(x)) },
     ],

@@ -1,8 +1,12 @@
 # Status: `indicators`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-23
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-23: features from trades (1 s buckets) and book: volume ratio, buy share (aggressor by quote rule), trade count, big trade, price change, break high/low, pullback, SMA cross, EMA distance, RSI (Wilder), VWAP distance, Bollinger position, book imbalance, spread, wall, wall eaten; test features_from_trades_and_book.
+  - 2026-11-23: owner's indicator list: 36 indicators on closed bars of any timeframe 1m–1d (EMA/SMA/WMA, MACD, ADX/DMI, Supertrend, PSAR, Ichimoku, RSI, Stochastic, Stoch RSI, CCI, ROC, Williams %R, MFI, ATR, Bollinger, Keltner, Donchian (levels before the signal bar), Choppiness, previous day/week OHLC, Pivot High/Low (confirmed after `right` bars), Pivot Points, Opening Range, RVOL, OBV, CMF, session and anchored VWAP, Volume Profile POC/VAH/VAL, Volume Delta/CVD (exact on ticks, estimated on candles), OI/funding/liquidations listed as no data until futures) + market metrics depth, trade rate, trade acceleration, large-trade count/volume; 7 tests incl. no look-ahead and multi-timeframe bars from trades and from smaller candles.
+- Open issues:
+  - f64 analytics (ASSUMPTIONS #20).
+- Next step: Show indicator values live on the chart
 - Docs checked (URL + date): not yet

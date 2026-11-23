@@ -1,8 +1,13 @@
 # Status: `strategy-schema`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-23
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-23: crate strategy-core: strategy format v1 (JSON, one file per strategy in %APPDATA%\Tickvane\strategies), 17 features in 4 groups, ops > < >= <= cross_up cross_down, all/any rules, size, TP/SL %, max positions, cooldown, local hours; parse errors name the field; round-trip test. UI: no-code builder + 4 templates (book imbalance, volume spike + breakout, RSI rebound, sell wall eaten).
+  - 2026-11-23: format v1.1 (additive): a side is a market measure or an indicator {f, tf, params, out}; compare with a number or with another measure/indicator (rhs); new ops rising/falling N bars, within_pct of a level; recent N bars; templates 1m+15m, 15m+1h, 1h+4h; builder: timeframe, output line, right side, help per indicator.
+- Open issues:
+  - Not yet verified on owner PC.
+  - Parse errors from the core are English text.
+- Next step: Owner check; the AI writes strategies in this format (M3 ai-tools)
 - Docs checked (URL + date): not yet

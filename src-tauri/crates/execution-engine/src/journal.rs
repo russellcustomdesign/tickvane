@@ -10,7 +10,7 @@ use crate::*;
 
 pub const EVENTS_HEADER: &str = "ts_ms,local_time,kind,pair,detail,source";
 pub const CLOSED_HEADER: &str = "position,pair,qty,entry,exit,realized_pnl,opened_local,closed_local,held_s,reason,source,opened_ms,closed_ms";
-pub const OPEN_HEADER: &str = "position,pair,qty,entry,cost,mark,unrealized_pnl,tp,sl,opened_local,opened_ms";
+pub const OPEN_HEADER: &str = "position,pair,qty,entry,cost,mark,unrealized_pnl,tp,sl,opened_local,opened_ms,source";
 
 /// One CSV field (quoted when needed).
 pub fn csv(s: &str) -> String {
@@ -64,7 +64,7 @@ pub fn closed_row(c: &ClosedPosition, offset_min: i32) -> String {
     let held = if c.opened_ms > 0 && c.closed_ms >= c.opened_ms { ((c.closed_ms - c.opened_ms) / 1000).to_string() } else { String::new() };
     let reason = if c.reason.is_empty() { "sell" } else { &c.reason };
     format!("{},{},{},{},{},{},{},{},{held},{},{},{},{}", c.id, csv(&c.product), c.qty, c.entry, c.exit, c.realized,
-        local_time(c.opened_ms, offset_min), local_time(c.closed_ms, offset_min), csv(reason), csv(source_of(&c.reason)), c.opened_ms, c.closed_ms)
+        local_time(c.opened_ms, offset_min), local_time(c.closed_ms, offset_min), csv(reason), csv(&c.source), c.opened_ms, c.closed_ms)
 }
 
 /// The whole `positions-open.csv` (header included).
@@ -76,8 +76,8 @@ pub fn open_csv(e: &Engine) -> String {
         let mark = e.mark(&p.product);
         let unreal = mark.and_then(|m| m.mul(&p.qty).ok()).and_then(|v| v.sub(&p.cost).ok()).map(|v| v.round(8, Rounding::HalfEven).unwrap_or(v).normalize());
         let opt = |x: Option<Decimal>| x.map(|v| v.to_string()).unwrap_or_default();
-        out.push_str(&format!("{},{},{},{},{},{},{},{},{},{},{}\n", p.id, csv(&p.product), p.qty, opt(p.entry()), p.cost, opt(mark), opt(unreal), opt(p.tp), opt(p.sl),
-            local_time(p.opened_ms, off), p.opened_ms));
+        out.push_str(&format!("{},{},{},{},{},{},{},{},{},{},{},{}\n", p.id, csv(&p.product), p.qty, opt(p.entry()), p.cost, opt(mark), opt(unreal), opt(p.tp), opt(p.sl),
+            local_time(p.opened_ms, off), p.opened_ms, csv(&p.source)));
     }
     out
 }

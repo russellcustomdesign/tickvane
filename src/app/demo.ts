@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface DemoOrder {
   id: number; product: string; side: "buy" | "sell"; type: "market" | "limit"; price: string | null;
-  size: string; filled: string; avg: string | null; fees: string; status: "open" | "filled" | "cancelled"; ts: number;
+  size: string; filled: string; avg: string | null; fees: string; status: "open" | "filled" | "cancelled"; ts: number; source?: string;
 }
 export interface DemoFill { order_id: number; product: string; side: "buy" | "sell"; price: string; size: string; fee: string; liquidity: "maker" | "taker"; ts: number }
 export interface DemoState {
@@ -20,14 +20,20 @@ export interface DemoState {
   log?: DemoLog[];
   /** last trade price per pair (also pairs watched in the background) */
   marks?: Record<string, string>;
+  /** cloud orders: wait in the app, go to the book as a limit at `price` when the price reaches `trigger` */
+  clouds?: CloudOrder[];
+  /** most resting orders per pair in the book (venue limit with a margin) */
+  venue_max_open?: number;
   risk?: DemoRisk;
   realized_today?: string;
   loss_blocked?: boolean;
 }
 export interface DemoLog { ts: number; kind: string; product: string; detail: string }
 export interface DemoRisk { max_order_quote: string | null; max_daily_loss: string | null; max_positions: number | null; dup_ms: number; day_offset_min: number }
-export interface DemoPosition { id: number; product: string; qty: string; cost: string; entry: string | null; tp: string | null; sl: string | null; realized: string; opened: number }
-export interface DemoClosedPosition { id: number; product: string; qty: string; entry: string; exit: string; realized: string; opened: number; closed: number; reason: string }
+export interface CloudOrder { id: number; product: string; side: "buy" | "sell"; price: string; trigger: string; back: string; size: string; source: string; created: number; expires: number | null; live: number | null; sent: number }
+export interface CloudArgs { product: string; side: "buy" | "sell"; price: string; trigger: string; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null; expiresMin?: number | null }
+export interface DemoPosition { id: number; product: string; qty: string; cost: string; entry: string | null; tp: string | null; sl: string | null; realized: string; opened: number; source?: string }
+export interface DemoClosedPosition { id: number; product: string; qty: string; entry: string; exit: string; realized: string; opened: number; closed: number; reason: string; source?: string }
 export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null }
 
 const parse = (raw: string) => JSON.parse(raw) as DemoState;
@@ -47,6 +53,8 @@ export const demoApi = {
   setRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => invoke<string>("demo_set_risk", { ...r }).then(parse),
   setMerge: (on: boolean) => invoke<string>("demo_set_merge", { on }).then(parse),
   panic: (product: string, baseInc: string, quoteInc: string) => invoke<string>("demo_panic", { product, baseInc, quoteInc }).then(parse),
+  cloudAdd: (a: CloudArgs) => invoke<string>("demo_cloud_add", { tpPct: null, slPct: null, expiresMin: null, ...a }).then(parse),
+  cloudCancel: (id: number) => invoke<string>("demo_cloud_cancel", { id }).then(parse),
 };
 
 /** Demo account, refreshed twice a second (resting orders fill from live trades). */
@@ -89,3 +97,14 @@ export const replayApi = {
   /** back to the live feed of the pair open in the window */
   live: (product: string) => invoke<void>("start_feed", { product }),
 };
+
+export interface StorageArea { id: "recordings" | "journal" | "webview" | "other"; path: string; bytes: number; files: number }
+export const storageApi = {
+  info: () => invoke<string>("storage_info").then((r) => JSON.parse(r) as StorageArea[]),
+  clean: (what: string, olderDays?: number) => invoke<string>("storage_clean", { what, olderDays: olderDays ?? null }).then((r) => JSON.parse(r) as { freed: number; removed: number; skipped: number }),
+};
+
+/** "manual" | "strategy:<id>" → short label for tables. */
+export function sourceLabel(src: string | undefined, manual: string): string {
+  return !src || src === "manual" ? manual : `⚙ ${src.slice(9)}`;
+}

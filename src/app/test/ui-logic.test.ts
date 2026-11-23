@@ -1,7 +1,7 @@
 // UI logic tests (no window needed). Rendering is checked separately by tools/ui_smoke.py.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeFullTicks, mergeTail, mergeTicks, planChartUpdate, type WireCandle } from "../candles.ts";
+import { ascending, mergeFullTicks, mergeTail, mergeTicks, planChartUpdate, type WireCandle } from "../candles.ts";
 import { filterProducts, pctToRatio, priceSteps, toggleFavorite } from "../search.ts";
 import { latencyText, priceScale, spreadPercent, price } from "../format.ts";
 import type { ProductRow } from "../feed.ts";
@@ -162,7 +162,14 @@ test("hotkeys: defaults like the owner's terminal, matching, conflicts, labels",
   assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(true, false, false), "dblclick")), "buyLimit");
   assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, true, false), "dblclick")), "sellLimit");
   assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, false, true), "rightclick")), "moveSell");
-  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, false, false), "dblclick")), null, "plain double click stays 'back to live'");
+  // a plain double click buys in the order book; on the chart it stays "back to live" (book-only action)
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, false, false), "dblclick")), "bookBuy");
+  assert.equal(h.BOOK_ACTIONS.has("bookBuy"), true);
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, false, true), "dblclick")), "bookSell");
+  // grids: a held key + click; the key alone does nothing
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.keyBinding({ ...m(false, false, false), code: "KeyG" })), null);
+  assert.equal(h.heldGrid(h.DEFAULT_BINDINGS, new Set(["KeyH"])), "gridSell");
+  assert.equal(h.isBindings({ ...h.DEFAULT_BINDINGS, gridBuy: "alt+KeyG" }), false, "a grid key has no modifiers");
   assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.keyBinding({ ...m(false, false, true), code: "KeyP" })), "panic");
   assert.equal(h.keyBinding({ ...m(true, false, false), code: "ControlLeft" }), null);
   assert.equal(h.isBindings(h.DEFAULT_BINDINGS), true);
@@ -221,4 +228,114 @@ test("trading sessions: open now, next one, DST-aware, weekends off", async () =
   assert.equal(sat.active.length, 0);
   assert.equal(sat.next?.open, Date.UTC(2026, 10, 30, 0, 0));
   assert.deepEqual(s.countdown(3_725_000), { d: 0, h: 1, m: 2, s: 5 });
+});
+
+test("ascending drops a repeated candle time and sorts (the chart refuses equal times)", () => {
+  const k = (t: number, close: string): WireCandle => [t, "1", "1", "1", close, "1", true];
+  const ok = [k(60, "a"), k(120, "b")];
+  assert.equal(ascending(ok), ok, "already ordered: same array");
+  assert.deepEqual(ascending([k(60, "a"), k(120, "b"), k(120, "c"), k(90, "d")]).map((x) => [x[0], x[4]]), [[60, "a"], [90, "d"], [120, "c"]]);
+});
+
+test("strategy summary: fees turn a 2.5 % target into ≈ 0.67 % and a 1 % stop into ≈ −2.77 %", async () => {
+  const { netPct, describe, templates } = await import("../strategy-logic.ts");
+  assert.ok(Math.abs(netPct(2.5) - 0.6716) < 0.001);
+  assert.ok(Math.abs(netPct(-1) - -2.766) < 0.001);
+  assert.ok(netPct(1.8) < 0, "1.8 % does not cover the fees");
+  const t = (k: string, v?: Record<string, string | number>) => k + (v ? JSON.stringify(v) : "");
+  const lines = describe(templates()[0], t, "en-US");
+  assert.match(lines[0], /^strat\.sum\.buy: strat\.i\.rvol \[strat\.tf\.300\] \(strat\.p\.n 20\) strat\.op\.> 3× strat\.sum\.and strat\.i\.price/);
+  assert.ok(lines.some((l) => l.startsWith("strat.sum.tp")) && !lines.some((l) => l.startsWith("strat.sum.needs_ticks")));
+});
+
+test("strategy templates: candle indicators only; tick ones wait in their own list", async () => {
+  const { templates, TICK_TEMPLATES, BUILDER_GROUPS, metaOf } = await import("../strategy-logic.ts");
+  for (const s of templates()) for (const c of [...s.entry.conds, ...s.exit.conds]) {
+    assert.ok(typeof c.tf === "number", `${s.id}: ${c.f} has no candle timeframe`);
+    if (c.rhs) assert.ok(typeof c.rhs.tf === "number", `${s.id}: rhs ${c.rhs.f}`);
+  }
+  assert.ok(!templates().some((s) => TICK_TEMPLATES.includes(s.id)));
+  assert.ok(!BUILDER_GROUPS.includes("book") && !BUILDER_GROUPS.includes("volume"));
+  assert.ok(typeof metaOf === "function");
+});
+
+test("builder: every measure, indicator, line, setting, timeframe and template has text in all 3 languages", async () => {
+  const { FEATURES, GROUPS, OPS, TIMEFRAMES, templates } = await import("../strategy-logic.ts");
+  const { readFileSync } = await import("node:fs");
+  const keys = new Set<string>();
+  for (const f of FEATURES) {
+    keys.add(f.ind ? `strat.i.${f.id}` : `strat.f.${f.id}`); keys.add(f.ind ? `strat.ih.${f.id}` : `strat.fh.${f.id}`);
+    for (const p of f.params) keys.add(`strat.p.${p.key}`);
+    for (const o of f.outs) keys.add(`strat.o.${o}`);
+    if (!f.ind) keys.add(`strat.u.${f.unit}`);
+  }
+  for (const g of GROUPS) keys.add(`strat.group.${g}`);
+  for (const o of OPS) keys.add(`strat.op.${o}`);
+  for (const tf of TIMEFRAMES) keys.add(`strat.tf.${tf}`);
+  for (const t of templates()) for (const k of ["", ".hint", ".desc"]) keys.add(`strat.tpl.${t.id}${k}`);
+  for (const u of ["pts", "dir", "vol", "quote", "pct", "x"]) keys.add(`strat.u.${u}`);
+  for (const loc of ["ru-RU", "en-US", "es-US"]) {
+    const cat = JSON.parse(readFileSync(new URL(`../../blocks/localization/locales/${loc}.json`, import.meta.url), "utf8")) as Record<string, unknown>;
+    const missing = [...keys].filter((k) => !(k in cat));
+    assert.deepEqual(missing, [], loc);
+  }
+  assert.equal(FEATURES.filter((f) => f.ind).length, 36, "same indicators as the Rust core");
+});
+
+test("grids: equal steps and cascades, equal or growing sizes, buys down and sells up", async () => {
+  const { gridOrders, gridOffsets } = await import("../trading.ts");
+  const eq = { name: "a", type: "equal" as const, count: 4, step: 1, steps: "", first: null, grow: 1 };
+  assert.deepEqual(gridOffsets(eq), [0, 1, 2, 3]);
+  const buys = gridOrders(eq, "buy", 100, 25);
+  assert.deepEqual(buys.map((o) => +o.price.toFixed(6)), [100, 99, 98, 97]);
+  assert.deepEqual(buys.map((o) => o.quote), [25, 25, 25, 25]);
+  const cas = { ...eq, type: "cascade" as const, steps: "1, 3;7 15", first: 10, grow: 2 };
+  assert.deepEqual(gridOffsets(cas), [0, 1, 3, 7, 15]);
+  const sells = gridOrders(cas, "sell", 200, 25);
+  assert.deepEqual(sells.map((o) => +o.price.toFixed(6)), [200, 202, 206, 214, 230]);
+  assert.deepEqual(sells.map((o) => o.quote), [10, 20, 40, 80, 160]);
+  assert.equal(gridOffsets({ ...eq, count: 99 }).length, 20, "at most 20 orders");
+});
+
+test("strategy roles: old settings trade; trading needs Algorithms, signals need manual trading", async () => {
+  const { normAlgoItems, runnable } = await import("../strategy-logic.ts");
+  const items = normAlgoItems([["a", "BTC-USD"], ["b", "ETH-USD", "signal"], [1, 2], "x"]);
+  assert.deepEqual(items, [["a", "BTC-USD", "trade"], ["b", "ETH-USD", "signal"]]);
+  assert.deepEqual(runnable(items, true, false).map((x) => x[0]), ["a"]);
+  assert.deepEqual(runnable(items, false, true).map((x) => x[0]), ["b"]);
+  assert.equal(runnable(items, false, false).length, 0);
+});
+
+test("entry order: defaults for old files, summary names the 5-minute rule", async () => {
+  const { orderOf, describe, templates, DEFAULT_ORDER } = await import("../strategy-logic.ts");
+  const d = templates()[0];
+  assert.deepEqual(orderOf(d), DEFAULT_ORDER);
+  const t = (k: string, v?: Record<string, string | number>) => k + (v ? JSON.stringify(v) : "");
+  assert.ok(!describe(d, t, "en-US").some((l) => l.startsWith("strat.sum.order")), "market entry needs no line");
+  const lines = describe({ ...d, order: { ...DEFAULT_ORDER, type: "cloud", ttl_min: 30 } }, t, "en-US");
+  const o = lines.find((l) => l.startsWith("strat.sum.order.cloud"));
+  assert.ok(o && o.includes('"ttl":30') && o.includes('strat.sum.order.lost{"min":5}'));
+});
+
+test("cloud grid trigger sits nearer to the market; simulation markers land on bars", async () => {
+  const { cloudTrigger } = await import("../trading.ts");
+  assert.ok(Math.abs(cloudTrigger("buy", 9, 2) - 9.18) < 1e-9);
+  assert.ok(Math.abs(cloudTrigger("sell", 10, 2) - 9.8) < 1e-9);
+  const { barAt, simMarkers } = await import("../sim.ts");
+  const bars: [number, number, number, number, number][] = [[100, 1, 1, 1, 1], [400, 1, 1, 1, 1], [700, 1, 1, 1, 1]];
+  assert.equal(barAt([100, 400, 700], 450_000), 400);
+  assert.equal(barAt([100, 400, 700], 50_000), null);
+  const m = simMarkers(bars, [{ position: 1, opened: 410_000, closed: 720_000, qty: "1", entry: "1", exit: "1", pnl: -1, reason: "sl" }], { buy: "B", tp: "TP", sl: "SL", exit: "X" }, 0);
+  assert.deepEqual(m.map((x) => [x.time, x.shape, x.text]), [[400, "arrowUp", "B"], [700, "arrowDown", "SL"]]);
+});
+
+test("strategy on the chart: how many entry conditions are met", async () => {
+  const { entryState } = await import("../strategy-logic.ts");
+  const ins = { entry_now: false, price: 1, lines: [], conds: [
+    { part: "entry" as const, i: 0, ok: true, recent: false, seen: true, lhs: 1, rhs: 0 },
+    { part: "entry" as const, i: 1, ok: false, recent: true, seen: true, lhs: 1, rhs: 0 },
+    { part: "entry" as const, i: 2, ok: false, recent: false, seen: true, lhs: 1, rhs: 0 },
+    { part: "exit" as const, i: 0, ok: true, recent: false, seen: true, lhs: 1, rhs: 0 }] };
+  assert.deepEqual(entryState(ins, "all"), { met: 2, total: 3, ready: false });
+  assert.equal(entryState(ins, "any").ready, true);
 });

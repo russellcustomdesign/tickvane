@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type WireLevel = [price: string, size: string, cumulative: string];
-import { mergeFullTicks, mergeTail, mergeTicks, type WireCandle } from "./candles.ts";
+import { ascending, mergeFullTicks, mergeTail, mergeTicks, type WireCandle } from "./candles.ts";
 import type { WireTick } from "./tape.ts";
 export type { WireCandle } from "./candles.ts";
 export type WireTrade = [id: string, tsMs: number, price: string, size: string, side: "buy" | "sell" | null];
@@ -92,7 +92,7 @@ export function useMarketFeed(product: string | null): FeedState {
           return;
         }
         modeRef.current = mode;
-        candlesRef.current = full ? s.candles : mergeTail(candlesRef.current, s.candles);
+        candlesRef.current = ascending(full ? s.candles : mergeTail(candlesRef.current, s.candles));
         if (s.ticks) ticksRef.current = full ? mergeFullTicks(ticksRef.current, s.ticks) : mergeTicks(ticksRef.current, s.ticks);
         if (s.bar_times) {
           const m = full ? new Map<number, number>() : new Map(timesRef.current);

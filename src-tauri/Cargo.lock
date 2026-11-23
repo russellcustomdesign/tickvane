@@ -497,6 +497,7 @@ dependencies = [
  "market-ingestion",
  "reqwest 0.12.28",
  "storage-audit",
+ "strategy-core",
  "tauri",
  "tauri-build",
  "tokio",
@@ -3410,6 +3411,15 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 [[package]]
 name = "storage-audit"
 version = "0.1.0"
+
+[[package]]
+name = "strategy-core"
+version = "0.1.0"
+dependencies = [
+ "domain-types",
+ "execution-engine",
+ "market-ingestion",
+]
 
 [[package]]
 name = "string_cache"

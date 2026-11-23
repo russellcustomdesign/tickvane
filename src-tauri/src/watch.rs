@@ -21,6 +21,8 @@ fn wanted(app: &AppHandle) -> BTreeSet<String> {
         if d.in_replay.load(std::sync::atomic::Ordering::SeqCst) { open_pair = None; }
         if let Ok(e) = d.engine.lock() { all = e.active_products(); }
     }
+    // pairs of running strategies
+    for p in crate::runtime::pairs(app) { if !all.contains(&p) { all.push(p); } }
     all.into_iter().filter(|p| Some(p) != open_pair.as_ref()).collect()
 }
 
@@ -51,6 +53,7 @@ pub async fn run(app: AppHandle) {
                             for (product, ts) in by_pair {
                                 if !set.contains(&product) { continue; }
                                 crate::record::trades(&app, &product, &ts);
+                                crate::runtime::on_trades(&app, &product, &ts);
                                 on_trades(&app, &product, &ts, client.as_ref()).await;
                             }
                         }
@@ -73,16 +76,18 @@ async fn on_trades(app: &AppHandle, product: &str, trades: &[domain_types::Trade
         let mut changed = false;
         for t in &fresh { changed |= e.on_trade(product, t.price, t.size, (t.ts_exchange / 1_000_000) as i64); }
         if changed { st.save(&mut e); }
-        if let Some(t) = trades.last() { if e.trigger_due(product, t.price) { due = Some(t.price); } }
+        if let Some(t) = trades.last() { if e.trigger_due(product, t.price) || e.cloud_due(product, t.price, now_ms()) { due = Some(t.price); } }
     }
     // TP / SL reached on a pair that is not open: fetch its book and close at market
     let (Some(last), Some(client)) = (due, client) else { return };
     let Ok(resp) = client.get(rest::product_book_url(product, 500)).send().await else { return };
     let Ok(body) = resp.text().await else { return };
-    let Ok((bids, _)) = rest::parse_product_book(&body) else { return };
+    let Ok((bids, asks)) = rest::parse_product_book(&body) else { return };
     let (bi, qi) = st.incs_of(product);
     // the `;` ends the statement so the lock's temporary is dropped before `st` (Rust 2021 tail-expression rule)
     if let Ok(mut e) = st.engine.lock() {
-        if e.check_triggers(product, last, bi, qi, &bids, now_ms()) > 0 { st.save(&mut e); }
+        let n = e.check_triggers(product, last, bi, qi, &bids, now_ms());
+        let c = e.check_clouds(product, last, &asks, &bids, now_ms());
+        if n > 0 || c { st.save(&mut e); }
     };
 }

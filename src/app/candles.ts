@@ -48,3 +48,13 @@ export function mergeFullTicks<T extends [number, ...unknown[]]>(all: T[], full:
   if (first > have0 && first <= haveN + 1) return mergeTicks(all, full, cap);
   return full;
 }
+
+/** Candles strictly ascending by time (the chart refuses equal or falling times): sort, keep the last per time. */
+export function ascending(c: WireCandle[]): WireCandle[] {
+  let ok = true;
+  for (let i = 1; i < c.length; i++) if (c[i][0] <= c[i - 1][0]) { ok = false; break; }
+  if (ok) return c;
+  const m = new Map<number, WireCandle>();
+  for (const x of c) m.set(x[0], x);
+  return [...m.values()].sort((a, b) => a[0] - b[0]);
+}
