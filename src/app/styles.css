@@ -275,3 +275,10 @@ button.ghost.small { font-size: 12px; padding: 2px 8px; }
 .split-custom { display: flex; gap: 6px; align-items: center; }
 .split-custom input { width: 90px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; color: var(--ink); font: 12px var(--mono); }
 .nowrap { white-space: nowrap; }
+.sessions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: flex-end; font-size: 12px; }
+.session.on { color: var(--up); font-weight: 600; } .session.on .muted { font-weight: 400; }
+.session.next b { font-family: var(--mono); color: var(--ink); }
+.clock b { font: 600 13px var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.notice > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice .spacer { display: none; }
+.notice .sessions { flex: none; flex-wrap: nowrap; white-space: nowrap; }

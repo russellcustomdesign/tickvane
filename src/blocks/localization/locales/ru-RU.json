@@ -337,5 +337,15 @@
   "split.done": "Позиция #{id} разделена на {count} части",
   "demo.select_all": "Выделить все",
   "demo.select_pair": "Выделить все {pair}",
-  "demo.merge_mixed": "Объединять можно только позиции одной пары"
+  "demo.merge_mixed": "Объединять можно только позиции одной пары",
+  "session.asia": "Азия (Токио)",
+  "session.europe": "Европа (Лондон)",
+  "session.america": "Америка (Нью-Йорк)",
+  "session.none": "Сейчас вне сессий — крипторынок работает круглосуточно",
+  "session.closes": "закроется через {left}",
+  "session.until": "до {time}",
+  "session.next": "Следующая: {name} в {time}, через",
+  "session.in_hm": "{h} ч {m} мин",
+  "session.in_ms": "{m} мин {s} с",
+  "session.in_dhm": "{d} д {h} ч {m} мин"
 }

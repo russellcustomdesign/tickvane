@@ -203,3 +203,22 @@ test("positions: TP/SL percent, nearest stop line, hotkeys added later get defau
   assert.equal(full.buyLimit, "KeyB", "own bindings kept");
   assert.equal(t.isTpSl(t.DEFAULT_TPSL), true);
 });
+
+test("trading sessions: open now, next one, DST-aware, weekends off", async () => {
+  const s = await import("../sessions.ts");
+  // Mon 2026-11-23 15:00 UTC = 10:00 New York, 15:00 London: America + Europe open; next is Asia (Tokyo 09:00 Tue = 00:00 UTC)
+  const mon = Date.UTC(2026, 10, 23, 15, 0);
+  const a = s.sessionState(mon);
+  assert.deepEqual(a.active.map((x) => x.id).sort(), ["america", "europe"]);
+  assert.equal(a.next?.id, "asia");
+  assert.equal(a.next?.open, Date.UTC(2026, 10, 24, 0, 0));
+  // summer: London opens 07:00 UTC (BST), New York 13:30 UTC (EDT)
+  const jul = s.sessionSpans(Date.UTC(2026, 6, 15, 0, 0)).filter((x) => x.open >= Date.UTC(2026, 6, 15) && x.open < Date.UTC(2026, 6, 16));
+  assert.equal(jul.find((x) => x.id === "europe")?.open, Date.UTC(2026, 6, 15, 7, 0));
+  assert.equal(jul.find((x) => x.id === "america")?.open, Date.UTC(2026, 6, 15, 13, 30));
+  // Saturday noon UTC: nothing open, next is Asia on Monday 09:00 Tokyo = Mon 00:00 UTC
+  const sat = s.sessionState(Date.UTC(2026, 10, 28, 12, 0));
+  assert.equal(sat.active.length, 0);
+  assert.equal(sat.next?.open, Date.UTC(2026, 10, 30, 0, 0));
+  assert.deepEqual(s.countdown(3_725_000), { d: 0, h: 1, m: 2, s: 5 });
+});

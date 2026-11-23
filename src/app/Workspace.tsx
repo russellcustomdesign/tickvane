@@ -17,13 +17,14 @@ import { TradeBar } from "./TradeBar.tsx";
 import { HotkeyHints } from "./HotkeyHints.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { SplitMenu } from "./SplitMenu.tsx";
+import { SessionClock } from "./SessionClock.tsx";
 import { findAction, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
 import { baseSize, nearestOrder, nearestPosition, pctRatio, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type TpSl } from "./trading.ts";
 import type { ChartLine, ChartMouse } from "./chartTrade.ts";
 import { PALETTES, type Palette, type ThemeSetting } from "./theme.ts";
 import { InstrumentPicker } from "./InstrumentPicker.tsx";
 import { priceSteps } from "./search.ts";
-import { latencyText, size as fmtSize, zoneName } from "./format.ts";
+import { latencyText, size as fmtSize } from "./format.ts";
 import { useI18n } from "./i18n.tsx";
 import { LogoMark } from "./Logo.tsx";
 
@@ -267,7 +268,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       <div className="notice" role="note">
         <span>{t("app.preview_notice")}</span>
         <span className="spacer" />
-        <span>{t("app.timezone", { zone: zoneName(locale, timeZone) })}</span>
+        <SessionClock timeZone={timeZone} />
       </div>
 
       <PairTabs tabs={prefs.tabs.length ? prefs.tabs : [product]} active={product} onSelect={onProduct} onClose={prefs.onCloseTab}

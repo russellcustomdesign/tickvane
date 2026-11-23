@@ -322,5 +322,15 @@
   "split.done": "Posición #{id} dividida en {count} partes",
   "demo.select_all": "Seleccionar todo",
   "demo.select_pair": "Seleccionar todo {pair}",
-  "demo.merge_mixed": "Solo se unen posiciones del mismo par"
+  "demo.merge_mixed": "Solo se unen posiciones del mismo par",
+  "session.asia": "Asia (Tokio)",
+  "session.europe": "Europa (Londres)",
+  "session.america": "América (Nueva York)",
+  "session.none": "Sin sesión abierta: el cripto opera 24/7",
+  "session.closes": "cierra en {left}",
+  "session.until": "hasta {time}",
+  "session.next": "Siguiente: {name} a las {time}, en",
+  "session.in_hm": "{h} h {m} min",
+  "session.in_ms": "{m} min {s} s",
+  "session.in_dhm": "{d} d {h} h {m} min"
 }

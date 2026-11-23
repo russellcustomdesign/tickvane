@@ -321,5 +321,15 @@
   "split.done": "Position #{id} split into {count} parts",
   "demo.select_all": "Select all",
   "demo.select_pair": "Select all {pair}",
-  "demo.merge_mixed": "Merging works within one pair"
+  "demo.merge_mixed": "Merging works within one pair",
+  "session.asia": "Asia (Tokyo)",
+  "session.europe": "Europe (London)",
+  "session.america": "America (New York)",
+  "session.none": "No session open — crypto trades 24/7",
+  "session.closes": "closes in {left}",
+  "session.until": "until {time}",
+  "session.next": "Next: {name} at {time}, in",
+  "session.in_hm": "{h} h {m} min",
+  "session.in_ms": "{m} min {s} s",
+  "session.in_dhm": "{d} d {h} h {m} min"
 }
