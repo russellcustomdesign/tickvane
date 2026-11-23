@@ -1,8 +1,11 @@
 # Status: `dataset-catalog`
 - Stage: S1 Specified
 - Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
+- Updated: 2026-11-23
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-23: first piece in place: recorder lists recorded days per pair with trade/book sizes (used by the replay dialog)
+- Open issues:
+  - Draft contract not yet checked against a repository (no code yet).
+- Next step: Catalog of recordings + Coinbase candle history for backtests
 - Docs checked (URL + date): not yet

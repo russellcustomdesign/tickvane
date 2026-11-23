@@ -1,8 +1,15 @@
 # Status: `replay`
-- Stage: S1 Specified
+- Stage: S4 Tested
 - Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
+- Updated: 2026-11-23
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-23: market-ingestion replay: streaming ReplayReader merges trades and book rows by time; day_range from file ends (test drives a MarketSession)
+  - 2026-11-23: app: replay_days/start/control/status/stop; live feed stops, replay task feeds a fresh session at ×1…×500 with pause and seek (rewind re-reads the day); emitter shared with the live feed (replay clock, epoch marker so the window starts its series over); separate 10 000 USD replay account with the owner's risk limits
+  - 2026-11-23: UI: ⏪ Replay button, day list (pair, UTC day, trade/book size), replay bar (time, pause, speed, seek, leave); smoke en/ru/es PASS
+  - 2026-11-23: owner PC (dev build, npm run app) verified 2026-11-23: "все работает"
+- Open issues:
+  - Days recorded before 2026-11-23 have no book: orders in their replay do not fill.
+  - Longer candle intervals in replay have no venue history (1-minute candles from the recording).
+- Next step: Use the same reader for backtests
 - Docs checked (URL + date): not yet

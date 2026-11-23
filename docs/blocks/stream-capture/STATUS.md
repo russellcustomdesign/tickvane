@@ -1,12 +1,14 @@
 # Status: `stream-capture`
-- Stage: S3 Implemented
-- Flags: needs-review
-- Updated: 2026-11-22
+- Stage: S4 Tested
+- Flags: none
+- Updated: 2026-11-23
 - Evidence:
   - PROMPT.md v2.0.0 written 2026-11-19
   - 2026-11-22: first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\Tickvane\recordings\<PAIR>\<YYYY-MM-DD>.csv (UTC days), switch in Settings → Market data with size on disk (storage-audit recorder, 2 tests).
+  - 2026-11-23: order book recording: open pair, top 25 levels per side every 500 ms (changed levels only) + full snapshot each minute → <day>.book.csv (market-ingestion BookSampler, test); retention setting (default 30 days, hourly prune; recorder tests)
+  - 2026-11-23: owner PC (dev build, npm run app) verified: trade + book recording, sizes in Settings → Market data
 - Open issues:
-  - Not yet compiled/verified on owner PC.
-  - Order book is not recorded yet (needed for realistic replay of limit fills).
-  - No retention/cleanup yet.
-- Next step: Book snapshots; replay reader
+  - Background-watched pairs record trades only (no book).
+  - Sample resolution 0.5 s (ASSUMPTIONS #18).
+- Next step: Dataset catalog for backtests
+- Docs checked (URL + date): not yet

@@ -16,3 +16,6 @@ Newest first. Upgrade Requests go here before any change.
 ## 2026-11-22
 - split menu (2/3/4/5/6 or 2–20) from the Positions tab or by clicking the position entry line on the chart; the menu can also close the position.
 - 2026-11-22: positions: select-all checkbox, "select all of this pair"; bottom tabs scroll when lists are long.
+
+## 2026-11-23
+- owner PC (dev build, npm run app) verified: Positions tab with select-all, merge on demand, split 2–20 parts, close per position, Active / Closed orders, scroll on large monitors

@@ -1,8 +1,12 @@
 # Status: `emergency-controls`
-- Stage: S1 Specified
+- Stage: S4 Tested
 - Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
+- Updated: 2026-11-23
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-23: Panic (Alt+P) cancels the pair's orders and sells at market; cancel all (Alt+C); owner PC (dev build, npm run app) verified 2026-11-22
+- Open issues:
+  - Live (S7) with the real account in M4.
+  - Global kill switch for strategies comes with strategy runtime.
+- Next step: Kill switch for running strategies
 - Docs checked (URL + date): not yet

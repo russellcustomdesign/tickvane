@@ -1,11 +1,13 @@
 # Status: `activity-log`
-- Stage: S3 Implemented
-- Flags: needs-review
-- Updated: 2026-11-22
+- Stage: S4 Tested
+- Flags: none
+- Updated: 2026-11-23
 - Evidence:
   - PROMPT.md v2.0.0 written 2026-11-19
   - 2026-11-22: engine log (last 500, saved with the account): placed, filled, cancelled, moved, rejected with reason, TP, SL, panic, close, split, merge, TP/SL change, risk change, reset; bottom tab Log with localized events and reasons.
+  - 2026-11-23: journal files: events/<local day>.csv, positions-closed.csv, positions-open.csv; column source (manual now; strategy:<name> / scanner later); shown in Settings → Market data
+  - 2026-11-23: owner PC (dev build, npm run app) verified: journal files written, refusals and TP/SL rows present
 - Open issues:
-  - Not yet compiled/verified on owner PC.
-  - Connection events are not in the log yet (diagnostics has them).
-- Next step: Owner check
+  - Alerts and strategy actions will write to the same journal (source column).
+- Next step: Strategy and scanner events
+- Docs checked (URL + date): not yet

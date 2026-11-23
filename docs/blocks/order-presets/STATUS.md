@@ -1,8 +1,11 @@
 # Status: `order-presets`
-- Stage: S1 Specified
+- Stage: S4 Tested
 - Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
+- Updated: 2026-11-23
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-23: order size presets (4, editable in Settings → Trading) + custom amount in the trade bar, TP/SL % defaults; owner PC (dev build, npm run app) verified (owner uses 100/150/300/600)
+- Open issues:
+  - none
+- Next step: Per-strategy size presets
 - Docs checked (URL + date): not yet

@@ -1,11 +1,13 @@
 # Status: `risk-gateway`
-- Stage: S3 Implemented
-- Flags: needs-review
-- Updated: 2026-11-22
+- Stage: S4 Tested
+- Flags: none
+- Updated: 2026-11-23
 - Evidence:
   - PROMPT.md v2.0.0 written 2026-11-19
   - 2026-11-22: demo risk limits in the engine for manual orders: largest order (quote), daily loss limit from local midnight (blocks new buys, exits allowed), most open positions, double-click guard (same order within N ms); Settings → Risk; trade bar shows today's realized result and a block chip. Tests risk_limits_refuse_manual_orders_but_never_exits, day_starts_at_local_midnight.
+  - 2026-11-23: risk refusals stay on screen with the exact reason ("Order 100 USD is above your limit of 25 USD") and a link to Settings → Risk until dismissed
+  - 2026-11-23: owner PC (dev build, npm run app) verified: max order refusal, daily loss block until midnight, log + journal rows rejected/risk_*
 - Open issues:
-  - Not yet compiled/verified on owner PC.
-  - Applies to the demo engine; the real-account path (M4) must call the same checks.
-- Next step: Owner check; reuse for real orders in M4
+  - Live (S7) only with the real account in M4.
+- Next step: Apply the same limits to strategy orders
+- Docs checked (URL + date): not yet

@@ -12,3 +12,6 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-22
 - TP / SL: % in the trading bar for new buys, lines per position (entry, TP, SL) draggable on candles and tape, hotkeys Ctrl+right click (move TP) and Ctrl+Alt+right click (move SL) to the clicked price; fix: hotkeys keep working after clicking a checkbox or button.
+
+## 2026-11-23
+- owner PC (dev build, npm run app) verified: Ctrl/Shift+dblclick buy/sell, Alt+click move, Ctrl/Ctrl+Alt+right-click TP/SL, line drag, rebinding, keys at cursor price

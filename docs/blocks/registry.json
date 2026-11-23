@@ -1,7 +1,7 @@
 {
   "project": "Crypto Trading Terminal",
   "prompt_pack_version": "2.0.0",
-  "updated": "2026-11-22",
+  "updated": "2026-11-23",
   "current_milestone": "M2",
   "stages": {
     "S0": "Planned",
@@ -271,9 +271,10 @@
         "2026-11-22: branded Tickvane (icons from logo variant 2, productName, window title \"Tickvane — Preview\", identifier com.tickvane.desktop)",
         "2026-11-22: resizable panels: drag the dividers (order book width, trades height), arrow keys, double-click resets; sizes saved in settings (ui.layout) and fitted to the window so the chart keeps 380×160 px. Tests: layout validation/fit; smoke drags both dividers and checks saved settings in 3 languages.",
         "2026-11-22: owner PC: installed build, panel sizes saved (bookW 324, tradesH 202) and restored after restart. PASS.",
-        "2026-11-22: settings button (☰) with dialog: General (language, theme), Trading (size buttons), Hotkeys, Demo account; open pairs as tabs (+ from search, × to close, saved); trading bar (size in quote currency, order type, cancel all, panic, hints); order form removed at owner request."
+        "2026-11-22: settings button (☰) with dialog: General (language, theme), Trading (size buttons), Hotkeys, Demo account; open pairs as tabs (+ from search, × to close, saved); trading bar (size in quote currency, order type, cancel all, panic, hints); order form removed at owner request.",
+        "2026-11-23: header shows market (spot / futures), account (demo / real money) and trading type (manual / manual + strategies / algorithmic / algorithmic + AI) as dropdowns; unavailable choices listed as \"soon\" (owner request)"
       ],
-      "last_change": "2026-11-22",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -1736,10 +1737,8 @@
       "master_sections": [
         "7"
       ],
-      "stage": "S3",
-      "flags": [
-        "needs-review"
-      ],
+      "stage": "S4",
+      "flags": [],
       "max_stage": "S6",
       "responsibility": "Record live trades, L2 and candles to Parquet with provenance; retention limits; capture health.",
       "contract": [
@@ -1764,9 +1763,11 @@
       "prompt_path": "docs/blocks/stream-capture/PROMPT.md",
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
-        "2026-11-22: first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\\Tickvane\\recordings\\<PAIR>\\<YYYY-MM-DD>.csv (UTC days), switch in Settings → Market data with size on disk (storage-audit recorder, 2 tests)."
+        "2026-11-22: first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\\Tickvane\\recordings\\<PAIR>\\<YYYY-MM-DD>.csv (UTC days), switch in Settings → Market data with size on disk (storage-audit recorder, 2 tests).",
+        "2026-11-23: order book recording: open pair, top 25 levels per side every 500 ms (changed levels only) + full snapshot each minute → <day>.book.csv (market-ingestion BookSampler, test); retention setting (default 30 days, hourly prune; recorder tests)",
+        "2026-11-23: owner PC (dev build, npm run app) verified: trade + book recording, sizes in Settings → Market data"
       ],
-      "last_change": "2026-11-22",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -1777,14 +1778,18 @@
           "date": "2026-11-22",
           "stage": "S3",
           "note": "first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\\Tickvane\\recordi"
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "book recording + retention; owner PC check passed"
         }
       ],
       "open_issues": [
-        "Not yet compiled/verified on owner PC.",
-        "Order book is not recorded yet (needed for realistic replay of limit fills).",
-        "No retention/cleanup yet."
+        "Background-watched pairs record trades only (no book).",
+        "Sample resolution 0.5 s (ASSUMPTIONS #18)."
       ],
-      "next_step": "Book snapshots; replay reader"
+      "next_step": "Dataset catalog for backtests"
     },
     {
       "id": "dataset-catalog",
@@ -1830,9 +1835,10 @@
       ],
       "prompt_path": "docs/blocks/dataset-catalog/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-23: first piece in place: recorder lists recorded days per pair with trade/book sizes (used by the replay dialog)"
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -1843,7 +1849,7 @@
       "open_issues": [
         "Draft contract not yet checked against a repository (no code yet)."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Catalog of recordings + Coinbase candle history for backtests"
     },
     {
       "id": "risk-gateway",
@@ -1863,10 +1869,8 @@
       "master_sections": [
         "5"
       ],
-      "stage": "S3",
-      "flags": [
-        "needs-review"
-      ],
+      "stage": "S4",
+      "flags": [],
       "max_stage": "S7",
       "responsibility": "Mandatory pre-trade checks for every manual and automatic intent: order size, position size, combined exposure, leverage, daily loss, spread, quote freshness, Live activation, strategy and account limits.",
       "contract": [
@@ -1896,9 +1900,11 @@
       "prompt_path": "docs/blocks/risk-gateway/PROMPT.md",
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
-        "2026-11-22: demo risk limits in the engine for manual orders: largest order (quote), daily loss limit from local midnight (blocks new buys, exits allowed), most open positions, double-click guard (same order within N ms); Settings → Risk; trade bar shows today's realized result and a block chip. Tests risk_limits_refuse_manual_orders_but_never_exits, day_starts_at_local_midnight."
+        "2026-11-22: demo risk limits in the engine for manual orders: largest order (quote), daily loss limit from local midnight (blocks new buys, exits allowed), most open positions, double-click guard (same order within N ms); Settings → Risk; trade bar shows today's realized result and a block chip. Tests risk_limits_refuse_manual_orders_but_never_exits, day_starts_at_local_midnight.",
+        "2026-11-23: risk refusals stay on screen with the exact reason (\"Order 100 USD is above your limit of 25 USD\") and a link to Settings → Risk until dismissed",
+        "2026-11-23: owner PC (dev build, npm run app) verified: max order refusal, daily loss block until midnight, log + journal rows rejected/risk_*"
       ],
-      "last_change": "2026-11-22",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -1909,13 +1915,17 @@
           "date": "2026-11-22",
           "stage": "S3",
           "note": "demo risk limits in the engine for manual orders: largest order (quote), daily loss limit from local midnight (blocks ne"
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "owner PC check passed"
         }
       ],
       "open_issues": [
-        "Not yet compiled/verified on owner PC.",
-        "Applies to the demo engine; the real-account path (M4) must call the same checks."
+        "Live (S7) only with the real account in M4."
       ],
-      "next_step": "Owner check; reuse for real orders in M4"
+      "next_step": "Apply the same limits to strategy orders"
     },
     {
       "id": "execution-engine",
@@ -1943,10 +1953,8 @@
         "5",
         "7"
       ],
-      "stage": "S3",
-      "flags": [
-        "needs-review"
-      ],
+      "stage": "S4",
+      "flags": [],
       "max_stage": "S7",
       "responsibility": "Turns approved intents into venue orders through swappable execution adapters (Paper, Sim, Live). Persists intent IDs before submit, reconciles on timeout, disconnect and restart, handles partial and out-of-order fills, suspends on unreliable data, separate Demo and Live ledgers.",
       "contract": [
@@ -1983,9 +1991,13 @@
         "2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\\Tickvane\\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7.",
         "2026-11-22: separate positions (owner decision): each buy order opens its own position (entry, cost, TP/SL, realized); optional merge mode and merge on demand; sells close the targeted position, otherwise oldest first; TP/SL as % from the order or set by price; triggers close at market on the next trade through the level (reason tp/sl/close/panic); closed-position history; account file keeps positions, old files migrate one position per pair. Tests 13/13.",
         "2026-11-22: owner request — split a position into 2–20 equal parts (same entry and TP/SL, cost shared, sizes on the base increment) to close it piece by piece; test split_a_position_into_parts_and_close_one_part.",
-        "2026-11-22: background watch: one WebSocket with market_trades for every pair that has demo orders or positions and is not open in the window — resting limits fill, TP/SL trigger and close at market against a public REST book (rest::product_book_url / parse_product_book), live prices (marks) for P&L of every position, closing any position from the Positions tab; trade ids de-duplicated between the two feeds."
+        "2026-11-22: background watch: one WebSocket with market_trades for every pair that has demo orders or positions and is not open in the window — resting limits fill, TP/SL trigger and close at market against a public REST book (rest::product_book_url / parse_product_book), live prices (marks) for P&L of every position, closing any position from the Positions tab; trade ids de-duplicated between the two feeds.",
+        "2026-11-23: trading journal: every log event once (new pos_opened / pos_closed), closed positions with P&L and holding time, open positions — CSV in %APPDATA%\\Tickvane\\journal; counters persisted (test journal_gets_every_event_once…)",
+        "2026-11-23: log times of actions without a time argument (cancel, TP/SL, split, merge, reset) use the wall clock (was: time of the previous entry); test actions_without_a_time_argument…",
+        "2026-11-23: sandbox flag: replay account never saved or journaled",
+        "2026-11-23: owner PC (dev build, npm run app) verified 2026-11-22/23: chart hotkey trading, separate positions, TP/SL incl. a stop on a pair not open in the window, split, panic, risk refusals with log + journal — \"все работает\". Tests 18/18."
       ],
-      "last_change": "2026-11-22",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -1996,13 +2008,18 @@
           "date": "2026-11-22",
           "stage": "S3",
           "note": "demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels"
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "owner PC check passed; journal, wall-clock log times"
         }
       ],
       "open_issues": [
-        "Not yet compiled/verified on owner PC.",
-        "TP/SL exits are market orders (taker)."
+        "Fill model is an approximation (ASSUMPTIONS #13); compare with replays.",
+        "Real orders (M4) need the private adapter and S5+ checks."
       ],
-      "next_step": "Owner check; then show own orders on book/chart (M2 step 3) and risk gateway (step 4)"
+      "next_step": "Strategy runtime places orders through the same engine (M2 strategy blocks)"
     },
     {
       "id": "orders-positions",
@@ -2023,10 +2040,8 @@
         "4.6",
         "5"
       ],
-      "stage": "S3",
-      "flags": [
-        "needs-review"
-      ],
+      "stage": "S4",
+      "flags": [],
       "max_stage": "S6",
       "responsibility": "Panels and read models for open orders, fills, positions, balances, P&L and fees, per account and mode.",
       "contract": [
@@ -2056,9 +2071,10 @@
         "2026-11-22: demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages.",
         "2026-11-22: bottom tabs per owner: Balance, Orders (active), Closed orders, Alerts (signals from strategies/scanner — empty until M3), Reports (per pair: buys/sells, volume, fees, realized), Market trades.",
         "2026-11-22: Positions tab: one row per position with TP/SL inputs, merge selected, close one at market; Reports: closed positions with entry, exit, result and reason; Settings → Trading: merge mode.",
-        "2026-11-22: owner request — split menu (2/3/4/5/6 or 2–20) from the Positions tab or by clicking the position entry line on the chart; the menu can also close the position."
+        "2026-11-22: owner request — split menu (2/3/4/5/6 or 2–20) from the Positions tab or by clicking the position entry line on the chart; the menu can also close the position.",
+        "2026-11-23: owner PC (dev build, npm run app) verified: Positions tab with select-all, merge on demand, split 2–20 parts, close per position, Active / Closed orders, scroll on large monitors"
       ],
-      "last_change": "2026-11-22",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -2069,13 +2085,15 @@
           "date": "2026-11-22",
           "stage": "S3",
           "note": "demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the p"
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "owner PC check passed"
         }
       ],
-      "open_issues": [
-        "Not yet compiled/verified on owner PC.",
-        "Unrealized P&L only for the pair open in the window."
-      ],
-      "next_step": "Owner check; own orders drawn on book and chart"
+      "open_issues": [],
+      "next_step": "Positions opened by strategies get their source shown"
     },
     {
       "id": "order-presets",
@@ -2093,7 +2111,7 @@
       "master_sections": [
         "5"
       ],
-      "stage": "S1",
+      "stage": "S4",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "Saved presets: side, type, price or offset, fixed size or balance %, SL, TP, cancel rules, optional strategy link; hotkey bindings.",
@@ -2118,20 +2136,24 @@
       ],
       "prompt_path": "docs/blocks/order-presets/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-23: order size presets (4, editable in Settings → Trading) + custom amount in the trade bar, TP/SL % defaults; owner PC (dev build, npm run app) verified (owner uses 100/150/300/600)"
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "implemented and verified on owner PC"
         }
       ],
-      "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
-      ],
-      "next_step": "Wait for M2; then S2"
+      "open_issues": [],
+      "next_step": "Per-strategy size presets"
     },
     {
       "id": "chart-order-entry",
@@ -2149,10 +2171,8 @@
       "master_sections": [
         "5"
       ],
-      "stage": "S3",
-      "flags": [
-        "needs-review"
-      ],
+      "stage": "S4",
+      "flags": [],
       "max_stage": "S6",
       "responsibility": "Context menu, hotkeys and presets on the chart; preview of fees, slippage, price and size; draggable order lines; reflects real results including fills during edits.",
       "contract": [
@@ -2180,9 +2200,10 @@
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-22: owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy, Shift+double click sell (limit at the clicked price or market, per trading bar), Alt+click / Alt+right click move the nearest own buy / sell order, Alt+C cancel all of the pair, Alt+P panic (cancel + sell all at market), Ctrl+Shift+/ hints; all rebindable in Settings → Hotkeys (conflict warning, reset). Works on candle chart, tick tape and order book; own orders and position drawn as lines, own levels marked in the book. Engine move_order/panic + 2 Rust tests; TS hotkey tests; smoke places/moves/cancels from book and chart, rebinds a key.",
         "2026-11-22: owner PC test: steps 1,4,5,6,8,9 work. Fixes from his notes: drag own order lines with the left button (past the market price → fills at once, as a crossing limit), chart actions may be bound to plain keys (act at the price under the cursor on chart/tape/book), chart type remembered per pair. Smoke covers drag, key binding, per-pair mode.",
-        "2026-11-22: TP / SL: % in the trading bar for new buys, lines per position (entry, TP, SL) draggable on candles and tape, hotkeys Ctrl+right click (move TP) and Ctrl+Alt+right click (move SL) to the clicked price; fix: hotkeys keep working after clicking a checkbox or button."
+        "2026-11-22: TP / SL: % in the trading bar for new buys, lines per position (entry, TP, SL) draggable on candles and tape, hotkeys Ctrl+right click (move TP) and Ctrl+Alt+right click (move SL) to the clicked price; fix: hotkeys keep working after clicking a checkbox or button.",
+        "2026-11-23: owner PC (dev build, npm run app) verified: Ctrl/Shift+dblclick buy/sell, Alt+click move, Ctrl/Ctrl+Alt+right-click TP/SL, line drag, rebinding, keys at cursor price"
       ],
-      "last_change": "2026-11-22",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -2193,13 +2214,17 @@
           "date": "2026-11-22",
           "stage": "S3",
           "note": "owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy,"
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "owner PC check passed"
         }
       ],
       "open_issues": [
-        "Owner wants positions kept separately per order (merge optional) for grid exits and strategies — planned together with TP/SL (next step).",
-        "TP/SL brackets."
+        "Futures and real account not yet (M4)."
       ],
-      "next_step": "Owner check; then TP/SL"
+      "next_step": "Strategy markers on the chart (M2/M3)"
     },
     {
       "id": "emergency-controls",
@@ -2216,7 +2241,7 @@
         "5",
         "10.6"
       ],
-      "stage": "S1",
+      "stage": "S4",
       "flags": [],
       "max_stage": "S7",
       "responsibility": "Global hotkey and permanent controls: pause new automated orders, cancel working orders, close positions; each shows target account and market and is confirmed separately.",
@@ -2244,20 +2269,27 @@
       ],
       "prompt_path": "docs/blocks/emergency-controls/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-23: Panic (Alt+P) cancels the pair's orders and sells at market; cancel all (Alt+C); owner PC (dev build, npm run app) verified 2026-11-22"
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "demo panic + cancel all verified on owner PC"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Live (S7) with the real account in M4.",
+        "Global kill switch for strategies comes with strategy runtime."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Kill switch for running strategies"
     },
     {
       "id": "activity-log",
@@ -2275,10 +2307,8 @@
         "4.6",
         "6"
       ],
-      "stage": "S3",
-      "flags": [
-        "needs-review"
-      ],
+      "stage": "S4",
+      "flags": [],
       "max_stage": "S6",
       "responsibility": "User-facing chronological log of orders, risk decisions, strategy actions, connection events and errors, with original provider error codes in details.",
       "contract": [
@@ -2303,9 +2333,11 @@
       "prompt_path": "docs/blocks/activity-log/PROMPT.md",
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
-        "2026-11-22: engine log (last 500, saved with the account): placed, filled, cancelled, moved, rejected with reason, TP, SL, panic, close, split, merge, TP/SL change, risk change, reset; bottom tab Log with localized events and reasons."
+        "2026-11-22: engine log (last 500, saved with the account): placed, filled, cancelled, moved, rejected with reason, TP, SL, panic, close, split, merge, TP/SL change, risk change, reset; bottom tab Log with localized events and reasons.",
+        "2026-11-23: journal files: events/<local day>.csv, positions-closed.csv, positions-open.csv; column source (manual now; strategy:<name> / scanner later); shown in Settings → Market data",
+        "2026-11-23: owner PC (dev build, npm run app) verified: journal files written, refusals and TP/SL rows present"
       ],
-      "last_change": "2026-11-22",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
@@ -2316,13 +2348,17 @@
           "date": "2026-11-22",
           "stage": "S3",
           "note": "engine log (last 500, saved with the account): placed, filled, cancelled, moved, rejected with reason, TP, SL, panic, cl"
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "owner PC check passed; journal files"
         }
       ],
       "open_issues": [
-        "Not yet compiled/verified on owner PC.",
-        "Connection events are not in the log yet (diagnostics has them)."
+        "Alerts and strategy actions will write to the same journal (source column)."
       ],
-      "next_step": "Owner check"
+      "next_step": "Strategy and scanner events"
     },
     {
       "id": "wallet-signing",
@@ -2630,7 +2666,7 @@
       "master_sections": [
         "7"
       ],
-      "stage": "S1",
+      "stage": "S4",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "Plays recorded data through the normal ingestion path with speed, pause and step; chart, book, trades and execution stay in sync.",
@@ -2655,20 +2691,30 @@
       ],
       "prompt_path": "docs/blocks/replay/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-23: market-ingestion replay: streaming ReplayReader merges trades and book rows by time; day_range from file ends (test drives a MarketSession)",
+        "2026-11-23: app: replay_days/start/control/status/stop; live feed stops, replay task feeds a fresh session at ×1…×500 with pause and seek (rewind re-reads the day); emitter shared with the live feed (replay clock, epoch marker so the window starts its series over); separate 10 000 USD replay account with the owner's risk limits",
+        "2026-11-23: UI: ⏪ Replay button, day list (pair, UTC day, trade/book size), replay bar (time, pause, speed, seek, leave); smoke en/ru/es PASS",
+        "2026-11-23: owner PC (dev build, npm run app) verified 2026-11-23: \"все работает\""
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-23",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-23",
+          "stage": "S4",
+          "note": "implemented and verified on owner PC"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Days recorded before 2026-11-23 have no book: orders in their replay do not fill.",
+        "Longer candle intervals in replay have no venue history (1-minute candles from the recording)."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Use the same reader for backtests"
     },
     {
       "id": "strategy-authoring",

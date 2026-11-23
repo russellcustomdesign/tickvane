@@ -15,3 +15,9 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-22
 - background watch: one WebSocket with market_trades for every pair that has demo orders or positions and is not open in the window — resting limits fill, TP/SL trigger and close at market against a public REST book (rest::product_book_url / parse_product_book), live prices (marks) for P&L of every position, closing any position from the Positions tab; trade ids de-duplicated between the two feeds.
+
+## 2026-11-23
+- trading journal: every log event once (new pos_opened / pos_closed), closed positions with P&L and holding time, open positions — CSV in %APPDATA%\Tickvane\journal; counters persisted (test journal_gets_every_event_once…)
+- log times of actions without a time argument (cancel, TP/SL, split, merge, reset) use the wall clock (was: time of the previous entry); test actions_without_a_time_argument…
+- sandbox flag: replay account never saved or journaled
+- owner PC (dev build, npm run app) verified 2026-11-22/23: chart hotkey trading, separate positions, TP/SL incl. a stop on a pair not open in the window, split, panic, risk refusals with log + journal — "все работает". Tests 18/18.
