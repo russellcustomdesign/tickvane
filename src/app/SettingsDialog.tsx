@@ -22,9 +22,10 @@ interface Props {
   onRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
   initialTab?: string;
+  keepDays?: number; onKeepDays?: (days: number) => void;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, initialTab }: Props) {
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, initialTab, keepDays = 30, onKeepDays }: Props) {
   const r = demo?.risk;
   const [maxOrder, setMaxOrder] = useState(r?.max_order_quote ?? "");
   const [maxLoss, setMaxLoss] = useState(r?.max_daily_loss ?? "");
@@ -121,6 +122,10 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
               <div className="form">
                 <label className="check"><input type="checkbox" checked={recordOn} onChange={(e) => onRecord(e.target.checked)} /> {t("record.on")}</label>
                 <p className="muted small">{t("record.help")}</p>
+                <label>{t("record.keep_days")}
+                  <input inputMode="numeric" name="keep-days" defaultValue={String(keepDays)} key={`keep${keepDays}`}
+                    onBlur={(e) => { const v = +e.target.value.replace(/\D/g, ""); if (Number.isInteger(v) && v >= 0 && v <= 3650 && e.target.value.trim() !== "") onKeepDays?.(v); else e.target.value = String(keepDays); }} />
+                </label>
                 {rec && <p className="small">{t("record.size", { mb: (rec.bytes / 1_048_576).toFixed(1) })}<br /><span className="muted mono">{rec.dir}</span></p>}
                 <h4>{t("journal.title")}</h4>
                 <p className="muted small">{t("journal.help")}</p>

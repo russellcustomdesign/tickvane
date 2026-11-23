@@ -56,6 +56,14 @@ export async function invoke(cmd, args) {
   if (cmd === "demo_cancel") { demo.open = demo.open.filter((o) => o.id !== args.id); return demoJson(); }
   if (cmd === "demo_cancel_all") { demo.open.forEach((o) => demo.closed.unshift(ord(o, "cancelled"))); demo.open = []; return demoJson(); }
   if (cmd === "demo_reset") { Object.assign(demo, { usd: 10000, btc: 0, open: [], fills: [], closed: [], pos: [], posClosed: [] }); return demoJson(); }
+  // replay (the real one plays files; here only the controls and the replay flag of snapshots)
+  const resnap = (replay) => { window.__epoch = (window.__epoch ?? 1) + 1; if (window.__snapCb && window.__baseSnap) setTimeout(() => window.__snapCb({ payload: JSON.stringify({ ...window.__baseSnap, epoch: window.__epoch, replay, candles_full: true }) }), 10); };
+  if (cmd === "replay_days") return JSON.stringify([{ product: "BTC-USD", day: "2026-11-23", trade_bytes: 5_400_000, book_bytes: 21_000_000 }, { product: "ETH-USD", day: "2026-11-22", trade_bytes: 3_100_000, book_bytes: 0 }]);
+  if (cmd === "replay_start") { window.__replay = { active: true, product: args.product, day: args.day, start: 1795392000000, end: 1795478399000, clock: 1795392000000, speed: 1, paused: false, finished: false, has_book: args.product === "BTC-USD" }; resnap(true); return JSON.stringify(window.__replay); }
+  if (cmd === "replay_status") return JSON.stringify(window.__replay ?? { active: false });
+  if (cmd === "replay_control") { const r = window.__replay; if (!r) throw "busy"; if (args.speed !== null) r.speed = args.speed; if (args.paused !== null) r.paused = args.paused; if (args.seekMs !== null) r.clock = args.seekMs; return JSON.stringify(r); }
+  if (cmd === "replay_stop") { window.__replay = null; return null; }
+  if (cmd === "start_feed") { if (window.__replay) window.__replay = null; resnap(false); return null; }
   if (cmd === "set_chart_mode" && window.__snapCb && window.__baseSnap) {
     const mode = args.mode, base = window.__baseSnap;
     let extra = { chart_mode: mode, candles: base.candles, bar_times: [], ticks: [] };

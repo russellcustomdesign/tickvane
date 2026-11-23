@@ -1,17 +1,33 @@
-// Market recording (block stream-capture, first step): public trades of the open pair and of pairs watched in
-// the background, written to %APPDATA%\Tickvane\recordings\<PAIR>\<YYYY-MM-DD>.csv when switched on.
+// Market recording (block stream-capture): when switched on, public trades of the open pair and of pairs watched
+// in the background go to %APPDATA%\Tickvane\recordings\<PAIR>\<YYYY-MM-DD>.csv, and the order book of the open
+// pair (top 25 levels per side, sampled twice a second, full snapshot every minute) to <YYYY-MM-DD>.book.csv.
+// Days older than the chosen number of days are deleted (checked hourly).
 use domain_types::{Side, TradeEvent};
-use std::sync::atomic::{AtomicBool, Ordering};
+use market_ingestion::replay::BookSampler;
+use market_ingestion::MarketSession;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Mutex;
 use storage_audit::TradeRecorder;
 use tauri::{AppHandle, Manager, State};
 
-pub struct RecState { rec: Mutex<Option<TradeRecorder>>, on: AtomicBool }
+const BOOK_DEPTH: usize = 25;
+const BOOK_EVERY_MS: i64 = 500;
+const BOOK_FULL_MS: i64 = 60_000;
+
+pub struct RecState {
+    rec: Mutex<Option<TradeRecorder>>,
+    on: AtomicBool,
+    /// per pair: (last sample time, sampler)
+    samplers: Mutex<HashMap<String, (i64, BookSampler)>>,
+    keep_days: AtomicU32,
+    last_prune: AtomicI64,
+}
 
 impl RecState {
     pub fn new(app: &AppHandle) -> RecState {
         let rec = app.path().config_dir().ok().map(|d| TradeRecorder::new(d.join("Tickvane").join("recordings")));
-        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false) }
+        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0) }
     }
 }
 
@@ -26,10 +42,47 @@ pub fn trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
         let _ = r.write(product, (t.ts_exchange / 1_000_000) as i64, &t.trade_id, &t.price.to_string(), &t.size.to_string(), side);
     }
     let _ = r.flush();
+    let now = crate::feed::now_ms();
+    if now - st.last_prune.load(Ordering::Relaxed) > 3_600_000 {
+        st.last_prune.store(now, Ordering::Relaxed);
+        let _ = r.prune(st.keep_days.load(Ordering::Relaxed), now);
+    }
 }
 
+/// Called by the live emitter every 100 ms: samples the open pair's book (see BOOK_EVERY_MS).
+pub fn book(app: &AppHandle, product: &str, session: &MarketSession, now_ms: i64) {
+    let Some(st) = app.try_state::<RecState>() else { return };
+    if !st.on.load(Ordering::Relaxed) || !session.book_synced() { return; }
+    let rows = {
+        let Ok(mut m) = st.samplers.lock() else { return };
+        let (last, sampler) = m.entry(product.to_string()).or_insert_with(|| (0, BookSampler::new(BOOK_DEPTH, BOOK_FULL_MS)));
+        if now_ms - *last < BOOK_EVERY_MS { return; }
+        *last = now_ms;
+        let (asks, bids) = session.book_levels(BOOK_DEPTH);
+        sampler.sample(&asks, &bids, now_ms)
+    };
+    if rows.is_empty() { return; }
+    let Ok(mut g) = st.rec.lock() else { return };
+    if let Some(r) = g.as_mut() { let _ = r.write_book(product, now_ms, &rows); let _ = r.flush(); };
+}
+
+/// Recording on / off and how many days to keep (0 = keep everything).
 #[tauri::command]
-pub fn record_set(st: State<'_, RecState>, on: bool) { st.on.store(on, Ordering::Relaxed); }
+pub fn record_set(st: State<'_, RecState>, on: bool, keep_days: Option<u32>) {
+    // a new run starts with a full book snapshot
+    if on && !st.on.load(Ordering::Relaxed) { if let Ok(mut m) = st.samplers.lock() { m.clear(); } }
+    st.on.store(on, Ordering::Relaxed);
+    if let Some(k) = keep_days { st.keep_days.store(k.min(3650), Ordering::Relaxed); st.last_prune.store(0, Ordering::Relaxed); }
+}
+
+/// Folder of the recordings (replay reads from here).
+pub fn dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let st = app.try_state::<RecState>()?;
+    let g = st.rec.lock().ok()?;
+    let out = g.as_ref().map(|r| r.dir().to_path_buf());
+    drop(g);
+    out
+}
 
 /// {"on": bool, "bytes": n, "dir": "...", "journal_bytes": n, "journal_dir": "..."} (the journal is always written)
 #[tauri::command]

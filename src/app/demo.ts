@@ -71,6 +71,21 @@ export function balanceOf(s: DemoState | null, asset: string): { total: string; 
 export { errorCode, floorTo, sizeForPercent } from "./demo-logic.ts";
 
 export const recordApi = {
-  set: (on: boolean) => invoke<void>("record_set", { on }),
+  set: (on: boolean, keepDays?: number) => invoke<void>("record_set", { on, keepDays: keepDays ?? null }),
   info: () => invoke<string>("record_info").then((r) => JSON.parse(r) as { on: boolean; bytes: number; dir: string; journal_bytes?: number; journal_dir?: string }),
+};
+
+export interface RecordedDay { product: string; day: string; trade_bytes: number; book_bytes: number }
+export interface ReplayStatus { active: boolean; product?: string; day?: string; start?: number; end?: number; clock?: number; speed?: number; paused?: boolean; finished?: boolean; has_book?: boolean }
+export const REPLAY_SPEEDS = [1, 2, 5, 20, 100, 500];
+
+export const replayApi = {
+  days: () => invoke<string>("replay_days").then((r) => JSON.parse(r) as RecordedDay[]),
+  start: (product: string, day: string) => invoke<string>("replay_start", { product, day }).then((r) => JSON.parse(r) as ReplayStatus),
+  control: (c: { speed?: number; paused?: boolean; seekMs?: number }) =>
+    invoke<string>("replay_control", { speed: c.speed ?? null, paused: c.paused ?? null, seekMs: c.seekMs ?? null }).then((r) => JSON.parse(r) as ReplayStatus),
+  status: () => invoke<string>("replay_status").then((r) => JSON.parse(r) as ReplayStatus),
+  stop: () => invoke<void>("replay_stop"),
+  /** back to the live feed of the pair open in the window */
+  live: (product: string) => invoke<void>("start_feed", { product }),
 };

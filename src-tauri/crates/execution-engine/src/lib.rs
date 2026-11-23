@@ -194,6 +194,8 @@ pub struct Engine {
     pending_closed: Vec<ClosedPosition>,
     /// wall clock of the current action (ms), for log times of actions that take no time argument
     clock: i64,
+    /// replay account: never saved, never journaled
+    pub sandbox: bool,
 }
 
 /// What happened since the journal files were last written.
@@ -218,7 +220,7 @@ impl Engine {
         balances.insert(quote.to_string(), start);
         Engine { fees, start_balance: (quote.to_string(), start), balances, lots: BTreeMap::new(), open: vec![], closed: vec![], fills: vec![], next_id: 1,
             positions: vec![], closed_positions: vec![], next_pos: 1, merge_positions: false, risk: RiskLimits::default(), log: vec![], marks: BTreeMap::new(), last_manual: None, version: 0,
-            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0 }
+            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0, sandbox: false }
     }
     /// Demo account as delivered: 10 000 USD, Coinbase US entry-tier fees.
     pub fn default_demo() -> Engine { Engine::new("USD", d("10000"), Fees::coinbase_us_entry()) }
@@ -228,8 +230,9 @@ impl Engine {
         let (ts, clock) = (self.now_or(0), self.clock);
         let (v, merge, risk, log) = (self.version, self.merge_positions, self.risk.clone(), std::mem::take(&mut self.log));
         let (total, journaled, pending) = (self.log_total, self.journaled, std::mem::take(&mut self.pending_closed));
+        let sandbox = self.sandbox;
         *self = Engine::new(&q, s, self.fees);
-        self.clock = clock;
+        (self.clock, self.sandbox) = (clock, sandbox);
         self.merge_positions = merge;
         self.risk = risk;
         (self.log, self.log_total, self.journaled, self.pending_closed) = (log, total, journaled, pending);
@@ -712,7 +715,7 @@ impl Engine {
         positions: (Vec<Position>, Vec<ClosedPosition>, u64, bool), risk: RiskLimits, log: Vec<LogEntry>) -> Engine {
         let (positions, closed_positions, next_pos, merge_positions) = positions;
         Engine { fees, start_balance: start, balances, lots, open, closed, fills, next_id, positions, closed_positions, next_pos, merge_positions, risk, log, marks: BTreeMap::new(), last_manual: None, version: 0,
-            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0 }
+            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0, sandbox: false }
     }
     pub(crate) fn next_pos(&self) -> u64 { self.next_pos }
     pub(crate) fn next_id(&self) -> u64 { self.next_id }

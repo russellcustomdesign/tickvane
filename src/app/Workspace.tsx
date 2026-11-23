@@ -10,7 +10,9 @@ import { Trades } from "./Trades.tsx";
 import { setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus } from "./feed.ts";
 import { TickTape } from "./TickTape.tsx";
 import { DemoTabs } from "./DemoTabs.tsx";
-import { demoApi, useDemo, type DemoState } from "./demo.ts";
+import { demoApi, replayApi, useDemo, type DemoState, type ReplayStatus } from "./demo.ts";
+import { ReplayDialog } from "./ReplayDialog.tsx";
+import { ReplayBar } from "./ReplayBar.tsx";
 import { errorCode } from "./demo-logic.ts";
 import { PairTabs } from "./PairTabs.tsx";
 import { TradeBar } from "./TradeBar.tsx";
@@ -51,6 +53,7 @@ export interface TradePrefs {
   chartModes: Record<string, string>; onChartMode: (pair: string, mode: string) => void;
   tpsl: TpSl; onTpsl: (v: TpSl) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
+  recordKeepDays: number; onRecordKeepDays: (days: number) => void;
 }
 
 const NO_PREFS: TradePrefs = {
@@ -58,7 +61,7 @@ const NO_PREFS: TradePrefs = {
   orderType: "limit", onOrderType: () => undefined, bindings: DEFAULT_BINDINGS, onBindings: () => undefined,
   chartModes: {}, onChartMode: () => undefined,
   tpsl: DEFAULT_TPSL, onTpsl: () => undefined,
-  recordOn: false, onRecord: () => undefined,
+  recordOn: false, onRecord: () => undefined, recordKeepDays: 30, onRecordKeepDays: () => undefined,
 };
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
@@ -176,6 +179,38 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
     demoApi.panic(product, info.base_inc, info.quote_inc).then((s) => done(s, t("trade.panic_done", { pair: product }))).catch(fail);
   };
+  // ---- replay of a recorded day (separate replay account while it plays)
+  const [replay, setReplay] = useState<ReplayStatus | null>(null);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [pendingReplay, setPendingReplay] = useState<{ product: string; day: string } | null>(null);
+  const replayOn = !!replay?.active;
+  useEffect(() => { replayApi.status().then((s) => setReplay(s.active ? s : null)).catch(() => undefined); }, []);
+  useEffect(() => {
+    if (!replayOn) return;
+    const id = setInterval(() => { replayApi.status().then((s) => setReplay(s.active ? s : null)).catch(() => undefined); }, 300);
+    return () => clearInterval(id);
+  }, [replayOn]);
+  const startReplay = (p: string, day: string) => {
+    replayApi.start(p, day).then((s) => { setReplay(s); demo.refresh(); }).catch((e) => flash(false, t(`replay.err.${errorCode(e)}`)));
+  };
+  const pickReplay = (p: string, day: string) => {
+    setReplayOpen(false);
+    if (p === product && !replayOn) { startReplay(p, day); return; }
+    // another pair (or a running replay): open the pair first, start once its live feed is up
+    setPendingReplay({ product: p, day });
+    if (p !== product) onProduct(p);
+    else if (replayOn) void replayApi.stop().then(() => replayApi.live(p)).then(() => setReplay(null));
+  };
+  useEffect(() => {
+    if (!pendingReplay || pendingReplay.product !== product || !snap || snap.replay) return;
+    const { day } = pendingReplay;
+    setPendingReplay(null);
+    startReplay(product, day);
+  }, [pendingReplay, product, snap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const controlReplay = (c: { speed?: number; paused?: boolean; seekMs?: number }) => { replayApi.control(c).then((s) => setReplay(s.active ? s : null)).catch(() => undefined); };
+  const exitReplay = () => {
+    void replayApi.stop().then(() => replayApi.live(product)).then(() => { setReplay(null); demo.refresh(); flash(true, t("replay.left")); }).catch(fail);
+  };
   const onChartMouse: ChartMouse = (trigger, e, px) => {
     const a = findAction(prefs.bindings, mouseBinding(e, trigger));
     if (!a || !MOUSE_ACTIONS.has(a)) return false;
@@ -277,11 +312,25 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <LogoMark size={24} />
         <button type="button" className="ghost" onClick={onBack}>← {t("workspace.back")}</button>
         <span className="venue-name">{venue === "coinbase" ? "Coinbase Advanced" : venue}</span>
-        <span className="chip chip-market">{t("market.spot")}</span>
-        <span className="chip chip-demo" title={t("app.mode.demo")}>● {t("app.mode.demo")}</span>
-        <span className="chip chip-muted">{t("app.mode.manual")}</span>
+        {/* market / account / trading type: only spot, demo and manual exist yet; the rest is shown as coming */}
+        <select className="mode-select mode-market" value="spot" aria-label={t("mode.market")} title={t("mode.market")} onChange={() => undefined}>
+          <option value="spot">{t("market.spot")}</option>
+          <option value="futures" disabled>{t("mode.futures")} · {t("mode.soon")}</option>
+        </select>
+        <select className="mode-select mode-account" value="demo" aria-label={t("mode.account")} title={t("mode.account")} onChange={() => undefined}>
+          <option value="demo">● {t("app.mode.demo")}</option>
+          <option value="real" disabled>{t("mode.real")} · {t("mode.soon")}</option>
+        </select>
+        <select className="mode-select mode-trading" value="manual" aria-label={t("mode.trading")} title={t("mode.trading_hint")} onChange={() => undefined}>
+          <option value="manual">{t("mode.manual")}</option>
+          <option value="manual_strategies" disabled>{t("mode.manual_strategies")} · {t("mode.soon")}</option>
+          <option value="algo" disabled>{t("mode.algo")} · {t("mode.soon")}</option>
+          <option value="algo_ai" disabled>{t("mode.algo_ai")} · {t("mode.soon")}</option>
+        </select>
+        {replayOn && <span className="chip chip-replay">⏪ {t("replay.badge")}</span>}
+        <button type="button" className="ghost small replay-open" onClick={() => setReplayOpen(true)} title={t("replay.help")}>⏪ {t("replay.button")}</button>
         <span className="spacer" />
-        <span className="meta">{t("app.source.label", { source: t("app.source.live") })}</span>
+        <span className="meta">{t("app.source.label", { source: replayOn ? t("replay.source") : t("app.source.live") })}</span>
         <span className={`meta fresh-${fresh?.state ?? "no_data"}`}>{freshText}</span>
       </header>
 
@@ -297,6 +346,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       <TradeBar quote={quote} presets={prefs.presets} size={prefs.orderSize} onSize={prefs.onOrderSize} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
         onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} onDismiss={() => setMsg(null)} onOpenRisk={() => { setSettingsTab("risk"); setSettingsOpen(true); setMsg(null); }}
         tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} lossBlocked={!!demo.state?.loss_blocked} realizedToday={demo.state?.realized_today ?? null} startAsset={demo.state?.start.asset ?? "USD"} />
+      {replayOn && replay && <ReplayBar status={replay} timeZone={timeZone} onControl={controlReplay} onExit={exitReplay} />}
 
       <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
         <Splitter orientation="vertical" className="split-book" direction={-1} value={fit.bookW} min={LIMITS.bookMin} max={bookMax}
@@ -352,13 +402,14 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           onSplit={(n) => splitPos(splitTarget.id, n)} onClose={() => setSplitAt(null)}
           onClosePosition={splitTarget.product === product ? () => closePosition(splitTarget.id) : undefined} />
       )}
+      {replayOpen && <ReplayDialog onClose={() => setReplayOpen(false)} onPick={pickReplay} />}
       {settingsOpen && (
         <SettingsDialog initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
           presets={prefs.presets} onPresets={prefs.onPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}
           demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)}
           onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)}
           timeZone={timeZone} onRisk={(r) => void demoApi.setRisk(r).then((s) => done(s, t("risk.saved"))).catch(fail)}
-          recordOn={prefs.recordOn} onRecord={prefs.onRecord} />
+          recordOn={prefs.recordOn} onRecord={prefs.onRecord} keepDays={prefs.recordKeepDays} onKeepDays={prefs.onRecordKeepDays} />
       )}
     </div>
   );

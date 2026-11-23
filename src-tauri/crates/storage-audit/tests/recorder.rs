@@ -25,3 +25,23 @@ fn one_file_per_pair_and_day_with_header() {
     assert!(dir.join("ETH-USD").join("2026-11-23.csv").exists());
     assert!(r.size_on_disk() > 100);
 }
+
+#[test]
+fn book_rows_go_to_their_own_file_and_old_days_are_pruned() {
+    let dir = std::env::temp_dir().join(format!("tickvane-rec-book-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut r = TradeRecorder::new(&dir);
+    let day1 = 1_795_000_000_000; // 2026-11-18 UTC
+    let day2 = day1 + 5 * 86_400_000;
+    r.write("BTC-USD", day1, "1", "100", "1", "buy").unwrap();
+    r.write_book("BTC-USD", day1, &["S,bid,99,2".into(), "S,ask,101,3".into()]).unwrap();
+    r.write_book("BTC-USD", day2, &["U,bid,99,0".into()]).unwrap();
+    r.flush().unwrap();
+    let book1 = std::fs::read_to_string(dir.join("BTC-USD/2026-11-18.book.csv")).unwrap();
+    assert_eq!(book1, format!("{}\n{day1},S,bid,99,2\n{day1},S,ask,101,3\n", storage_audit::recorder::BOOK_HEADER));
+    let days = r.days();
+    assert_eq!(days.iter().map(|d| (d.day.as_str(), d.trade_bytes > 0, d.book_bytes > 0)).collect::<Vec<_>>(), [("2026-11-23", false, true), ("2026-11-18", true, true)]);
+    assert_eq!(r.prune(3, day2).unwrap(), 2);
+    assert_eq!(r.days().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

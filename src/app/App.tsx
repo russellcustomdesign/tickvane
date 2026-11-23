@@ -49,10 +49,12 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [bindings, setBindings] = useState<Bindings>(() => withDefaults(settings.get<Bindings>("ui.hotkeys")));
   const [tpsl, setTpsl] = useState<TpSl>(() => settings.get<TpSl>("ui.tpsl"));
   const [recordOn, setRecordOn] = useState<boolean>(() => settings.get<boolean>("ui.recordOn"));
-  useEffect(() => { recordApi.set(recordOn).catch(() => undefined); }, [recordOn]);
+  const [recordKeep, setRecordKeep] = useState<number>(() => settings.get<number>("ui.recordKeepDays"));
+  useEffect(() => { recordApi.set(recordOn, recordKeep).catch(() => undefined); }, [recordOn, recordKeep]);
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
   const prefs: TradePrefs = {
     recordOn, onRecord: (v) => { setRecordOn(v); void settings.set("ui.recordOn", v); },
+    recordKeepDays: recordKeep, onRecordKeepDays: (v) => { setRecordKeep(v); void settings.set("ui.recordKeepDays", v); },
     tpsl, onTpsl: (v) => { setTpsl(v); void settings.set("ui.tpsl", v); },
     chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
     tabs, onCloseTab: closePair,

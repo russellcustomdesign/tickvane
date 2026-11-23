@@ -11,6 +11,9 @@ export type WireTrade = [id: string, tsMs: number, price: string, size: string, 
 
 export interface WireSnapshot {
   v: 1;
+  /** data run of the window (changes on a new feed, replay start, replay rewind) and whether it is a replay */
+  epoch?: number;
+  replay?: boolean;
   instrument: string;
   source: string;
   integrity: string;
@@ -61,12 +64,13 @@ export function useMarketFeed(product: string | null): FeedState {
   const ticksRef = useRef<WireTick[]>([]);
   const timesRef = useRef<Map<number, number>>(new Map());
   const modeRef = useRef("candles");
+  const epochRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!product) return;
     let cancelled = false;
     const unlisten: UnlistenFn[] = [];
-    candlesRef.current = []; ticksRef.current = []; timesRef.current = new Map(); modeRef.current = "candles";
+    candlesRef.current = []; ticksRef.current = []; timesRef.current = new Map(); modeRef.current = "candles"; epochRef.current = undefined;
     setState(empty());
 
     (async () => {
@@ -75,6 +79,11 @@ export function useMarketFeed(product: string | null): FeedState {
         let s: WireSnapshot;
         try { s = JSON.parse(e.payload) as WireSnapshot; } catch { return; }
         if (!s.instrument.endsWith(":" + product)) return;
+        if (s.epoch !== undefined && s.epoch !== epochRef.current) {
+          // live ↔ replay or a rewind: the old series does not belong to the new run
+          epochRef.current = s.epoch;
+          candlesRef.current = []; ticksRef.current = []; timesRef.current = new Map();
+        }
         const full = s.candles_full;
         const mode = s.chart_mode ?? "candles";
         if (mode !== modeRef.current && !full) {

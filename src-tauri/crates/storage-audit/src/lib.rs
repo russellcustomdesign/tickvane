@@ -13,7 +13,7 @@ pub use audit::{verify_lines, AuditError, AuditLog, AuditRecord, AuditSink, File
 pub use migrate::{migrate, validate, MigrateError, Migration, SqlExec};
 pub use redact::{redact, MASK};
 pub use journal_files::JournalFiles;
-pub use recorder::TradeRecorder;
+pub use recorder::{RecordedDay, TradeRecorder};
 pub use settings_file::SettingsFile;
 pub use sha256::{sha256_hex, Sha256};
 

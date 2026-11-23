@@ -3,6 +3,7 @@
 
 pub mod bars;
 pub mod book;
+pub mod replay;
 pub mod session;
 pub mod stream;
 pub mod wire;

@@ -257,13 +257,32 @@ with sync_playwright() as p:
         if screens: pg.screenshot(path=f"{screens}/log-{loc}.png")
         pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.fill(".modal input[name=max-order]", ""); pg.click(".modal button.primary"); pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         demo_ok = demo_ok and risk_ok and rec_ok
+        # header: market / account / trading type selectors (only spot, demo, manual available yet)
+        sel_ok = pg.locator(".topbar select.mode-select").count() == 3 and pg.locator(".topbar select.mode-trading option").count() == 4 \
+            and pg.locator(".topbar select.mode-select option:disabled").count() == 5
+        # replay: pick a recorded day, the bar shows, speed changes, leaving starts the live feed again
+        pg.click(".topbar .replay-open"); pg.wait_for_selector(".replay-dialog tr.replay-day", timeout=2000)
+        replay_ok = pg.locator(".replay-dialog tr.replay-day").count() == 2
+        if screens: pg.screenshot(path=f"{screens}/replay-dialog-{loc}.png")
+        pg.click(".replay-dialog tr.replay-day >> nth=0 >> button.primary")
+        try:
+            pg.wait_for_selector(".replay-bar", timeout=2000)
+            pg.click(".replay-bar .presets button >> nth=4"); pg.wait_for_timeout(400)
+            replay_ok = replay_ok and pg.evaluate("window.__replay && window.__replay.speed") == 100 and pg.locator(".topbar .chip-replay").count() == 1
+            if screens: pg.screenshot(path=f"{screens}/replay-bar-{loc}.png")
+            pg.click(".replay-bar button.primary"); pg.wait_for_timeout(400)
+            calls = [c for c, _ in pg.evaluate("window.__invokes")]
+            replay_ok = replay_ok and pg.locator(".replay-bar").count() == 0 and calls[-3:].count("start_feed") >= 1 or (replay_ok and pg.locator(".replay-bar").count() == 0 and "start_feed" in calls[calls.index("replay_stop"):])
+        except Exception as ex:
+            replay_ok = False; print("replay debug", loc, ex, flush=True)
+        demo_ok = demo_ok and sel_ok and replay_ok
         tab("trades")
         clipped += pg.evaluate(CLIP_JS)
         invokes = pg.evaluate("window.__invokes")
         if screens: pg.screenshot(path=f"{screens}/workspace-{loc}.png")
         crash = pg.locator(".crash").count()
         r = {"page_errors": errs, "crash_boxes": crash, "clipped": sorted(set(clipped)), "eth_results": found, "dom_rows_of_804": dom_rows, "last_pair_reachable": last_visible == 1, "meta": meta, "sort_ok": sort_ok, "sorted_first": [by_change, by_change_asc, by_volume, by_price],
-             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "pos_ok": pos_ok, "risk_ok": risk_ok, "rec_ok": rec_ok, "key_ok": key_ok, "mode_ok": mode_ok,
+             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "pos_ok": pos_ok, "risk_ok": risk_ok, "rec_ok": rec_ok, "sel_ok": sel_ok, "replay_ok": replay_ok, "key_ok": key_ok, "mode_ok": mode_ok,
              "mode_calls": [a["mode"] for c, a in pg.evaluate("window.__invokes") if c == "set_chart_mode"]}
         results[loc] = r
         if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or not demo_ok or "ticks" not in r["mode_calls"] or "candles:86400" not in r["mode_calls"]:

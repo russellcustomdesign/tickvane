@@ -17,6 +17,8 @@ fn wanted(app: &AppHandle) -> BTreeSet<String> {
     }
     let mut all: Vec<String> = vec![];
     if let Some(d) = app.try_state::<DemoState>() {
+        // while a recording plays, the window shows old data: the demo account's pairs are all watched here
+        if d.in_replay.load(std::sync::atomic::Ordering::SeqCst) { open_pair = None; }
         if let Ok(e) = d.engine.lock() { all = e.active_products(); }
     }
     all.into_iter().filter(|p| Some(p) != open_pair.as_ref()).collect()

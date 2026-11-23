@@ -23,18 +23,23 @@ const HISTORY_CANDLES: u32 = 300;
 
 #[derive(Default)]
 pub struct FeedState {
-    generation: Arc<AtomicU64>,
+    pub(crate) generation: Arc<AtomicU64>,
     /// Order book price grouping chosen in the UI (None = raw levels).
-    step: Arc<Mutex<Option<Decimal>>>,
+    pub(crate) step: Arc<Mutex<Option<Decimal>>>,
     /// What the chart shows: 1-minute candles, tick line or N-trade bars.
-    mode: Arc<Mutex<Option<wire::ChartMode>>>,
+    pub(crate) mode: Arc<Mutex<Option<wire::ChartMode>>>,
     /// Send the whole series on the next emit (history loaded, chart mode changed).
-    send_full: Arc<AtomicBool>,
+    pub(crate) send_full: Arc<AtomicBool>,
+    /// Bumped when the window's data starts over (new feed, replay start, replay rewind): the UI drops its series.
+    pub(crate) epoch: Arc<AtomicU64>,
     /// The open product and its live session (demo orders read the book from here).
     pub current: Arc<Mutex<Option<(String, Arc<Mutex<MarketSession>>)>>>,
 }
 
-fn now_ms() -> i64 {
+/// Where the emitter takes "now" from: the wall clock (live) or the replay clock.
+pub(crate) type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -64,6 +69,8 @@ pub fn venues() -> String {
 #[tauri::command]
 pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) -> Result<(), String> {
     let key = InstrumentKey::spot(cb::VENUE, &product).map_err(|e| format!("bad product id: {e:?}"))?;
+    crate::replay::leave(&app);
+    state.epoch.fetch_add(1, Ordering::SeqCst);
     let gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let current = state.generation.clone();
     if let Ok(mut st) = state.step.lock() { *st = None; }
@@ -85,7 +92,8 @@ pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) 
     tauri::async_runtime::spawn(book_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
     tauri::async_runtime::spawn(trades_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
     tauri::async_runtime::spawn(tf_loader(app.clone(), session.clone(), product.clone(), gen, current.clone(), mode.clone(), send_full.clone()));
-    tauri::async_runtime::spawn(emitter(app, session, key.to_string(), product.clone(), gen, current, send_full, step, mode));
+    let clock: Clock = Arc::new(now_ms);
+    tauri::async_runtime::spawn(emitter(app, session, key.to_string(), product.clone(), gen, current, send_full, step, mode, clock, state.epoch.clone(), true));
     Ok(())
 }
 
@@ -289,13 +297,15 @@ async fn run_connection(
 const BOOK_DEPTH: usize = 100;
 
 #[allow(clippy::too_many_arguments)]
-async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument: String, product: String, gen: u64, current: Arc<AtomicU64>, send_full: Arc<AtomicBool>, step: Arc<Mutex<Option<Decimal>>>, mode: Arc<Mutex<Option<wire::ChartMode>>>) {
+pub(crate) async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument: String, product: String, gen: u64, current: Arc<AtomicU64>, send_full: Arc<AtomicBool>, step: Arc<Mutex<Option<Decimal>>>, mode: Arc<Mutex<Option<wire::ChartMode>>>,
+    clock: Clock, epoch: Arc<AtomicU64>, live: bool) {
+    // `live` = real market data (recorded when recording is on); false while a recording plays
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut n: u64 = 0;
     let mut shown_mode: Option<wire::ChartMode> = None;
     while current.load(Ordering::SeqCst) == gen {
         tick.tick().await;
-        let now = now_ms();
+        let now = clock();
         let group = step.lock().map(|g| *g).unwrap_or(None);
         let chart = mode.lock().map(|m| *m).unwrap_or(None).unwrap_or(wire::ChartMode::Candles);
         let payload = match session.lock() {
@@ -305,8 +315,9 @@ async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument:
                 let fresh = s.take_new_trades();
                 if !fresh.is_empty() {
                     crate::demo::on_trades(&app, &product, &fresh, &s);
-                    crate::record::trades(&app, &product, &fresh);
+                    if live { crate::record::trades(&app, &product, &fresh); }
                 }
+                if live { crate::record::book(&app, &product, &s, now); }
                 let snap = s.snapshot_with_step(BOOK_DEPTH, group, now, STALE_AFTER_MS, 500);
                 // all candles every 5 s or when history just arrived; last 2 otherwise
                 let full = n % 50 == 0 || send_full.swap(false, Ordering::SeqCst);
@@ -318,7 +329,12 @@ async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument:
                 let ticks_max = if switched { market_ingestion::session::TICK_RING } else { wire::TICKS_SENT };
                 let json = wire::snapshot_json_mode_max(&instrument, SOURCE, &s, &snap, chart, tail, ticks_max);
                 // deep book for the tape's profile, about 3 times a second
-                if chart == wire::ChartMode::Ticks && (n % 3 == 0 || switched) { wire::with_depth(json, &s) } else { json }
+                let json = if chart == wire::ChartMode::Ticks && (n % 3 == 0 || switched) { wire::with_depth(json, &s) } else { json };
+                // which data run this is (the UI starts its series over when it changes) and whether it is a replay
+                match json.strip_prefix('{') {
+                    Some(rest) => format!("{{\"epoch\":{},\"replay\":{},{rest}", epoch.load(Ordering::SeqCst), !live),
+                    None => json,
+                }
             }
             Err(_) => continue,
         };
