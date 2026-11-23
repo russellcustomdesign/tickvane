@@ -14,6 +14,8 @@ pub fn save(e: &Engine) -> String {
     out.push(format!("next\t{}", e.next_id()));
     out.push(format!("nextpos\t{}", e.next_pos()));
     out.push(format!("merge\t{}", if e.merge_positions { 1 } else { 0 }));
+    let r = &e.risk;
+    out.push(format!("risk\t{}\t{}\t{}\t{}\t{}", opt(&r.max_order_quote), opt(&r.max_daily_loss), r.max_positions.map(|x| x.to_string()).unwrap_or_else(|| "-".into()), r.dup_ms, r.day_offset_min));
     for (a, v) in e.raw_balances() { out.push(format!("bal\t{a}\t{v}")); }
     for (p, l) in e.raw_lots() { out.push(format!("lot\t{p}\t{}\t{}\t{}", l.qty, l.cost, l.realized)); }
     let order = |tag: &str, o: &Order| {
@@ -25,6 +27,7 @@ pub fn save(e: &Engine) -> String {
     for o in e.closed_orders() { out.push(order("closed", o)); }
     for f in e.fills() { out.push(format!("fill\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", f.order_id, f.product, f.side.as_str(), f.price, f.size, f.fee, f.liquidity.as_str(), f.ts_ms)); }
     for p in e.positions() { out.push(format!("pos\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.cost, p.notional, p.opened_ms, opt(&p.tp), opt(&p.sl), p.realized)); }
+    for l in e.log().iter().rev().take(300).collect::<Vec<_>>().into_iter().rev() { out.push(format!("log\t{}\t{}\t{}\t{}", l.ts, txt(&l.kind), txt(&l.product), txt(&l.detail))); }
     for p in e.closed_positions() { out.push(format!("posclosed\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.entry, p.exit, p.realized, p.opened_ms, p.closed_ms, txt(&p.reason))); }
     out.join("\n") + "\n"
 }
@@ -42,6 +45,8 @@ pub fn load(text: &str) -> Result<Engine, String> {
     let (mut bal, mut lots) = (BTreeMap::new(), BTreeMap::new());
     let (mut open, mut closed, mut fills) = (vec![], vec![], vec![]);
     let (mut positions, mut closed_pos) = (vec![], vec![]);
+    let mut risk = RiskLimits::default();
+    let mut log = vec![];
     for line in lines {
         let f: Vec<&str> = line.split('\t').collect();
         match f.as_slice() {
@@ -50,6 +55,9 @@ pub fn load(text: &str) -> Result<Engine, String> {
             ["next", n] => next = int(n)? as u64,
             ["nextpos", n] => next_pos = int(n)? as u64,
             ["merge", m] => merge = *m == "1",
+            ["risk", mo, ml, mp, dup, off] => risk = RiskLimits { max_order_quote: odec(mo)?, max_daily_loss: odec(ml)?,
+                max_positions: if *mp == "-" { None } else { Some(int(mp)? as u32) }, dup_ms: int(dup)?, day_offset_min: int(off)? as i32 },
+            ["log", ts, kind, product, detail] => log.push(LogEntry { ts: int(ts)?, kind: text_of(kind), product: text_of(product), detail: text_of(detail) }),
             ["bal", a, v] => { bal.insert(a.to_string(), dec(v)?); }
             ["lot", p, q, c, r] => { lots.insert(p.to_string(), Lot { qty: dec(q)?, cost: dec(c)?, realized: dec(r)? }); }
             [tag @ ("open" | "closed"), id, product, side, kind, price, size, filled, notional, fee, status, created, queue, rest @ ..] => {
@@ -83,5 +91,5 @@ pub fn load(text: &str) -> Result<Engine, String> {
             }
         }
     }
-    Ok(Engine::restore(fees, start, bal, lots, open, closed, fills, next, (positions, closed_pos, next_pos, merge)))
+    Ok(Engine::restore(fees, start, bal, lots, open, closed, fills, next, (positions, closed_pos, next_pos, merge), risk, log))
 }

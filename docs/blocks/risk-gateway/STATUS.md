@@ -1,8 +1,11 @@
 # Status: `risk-gateway`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
-- Docs checked (URL + date): not yet
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-22: demo risk limits in the engine for manual orders: largest order (quote), daily loss limit from local midnight (blocks new buys, exits allowed), most open positions, double-click guard (same order within N ms); Settings → Risk; trade bar shows today's realized result and a block chip. Tests risk_limits_refuse_manual_orders_but_never_exits, day_starts_at_local_midnight.
+- Open issues:
+  - Not yet compiled/verified on owner PC.
+  - Applies to the demo engine; the real-account path (M4) must call the same checks.
+- Next step: Owner check; reuse for real orders in M4

@@ -163,3 +163,33 @@ pub fn products_json(ps: &[ProductInfo]) -> String {
         od(&p.price), od(&p.change_24h_pct), od(&p.volume_24h), od(&p.quote_increment), od(&p.base_increment))).collect();
     format!("[{}]", items.join(","))
 }
+
+/// Public order book snapshot (REST): used to fill market exits of pairs that are not open in the window.
+pub fn product_book_url(product_id: &str, limit: u32) -> String {
+    format!("{REST_BASE}/market/product_book?product_id={product_id}&limit={}", limit.clamp(1, 1000))
+}
+
+/// (bids best first, asks best first) as (price, size).
+pub type BookSides = (Vec<(Decimal, Decimal)>, Vec<(Decimal, Decimal)>);
+
+pub fn parse_product_book(body: &str) -> Result<BookSides, VenueError> {
+    let j = json::parse(body).map_err(|e| bad(&format!("json at {}: {}", e.pos, e.msg)))?;
+    if let Some(msg) = j.get("message").and_then(Json::str) {
+        return Err(VenueError::new(ErrorCode::InvalidRequest, VENUE).with_provider(j.get("error").and_then(Json::str).unwrap_or("ERROR"), msg));
+    }
+    let book = j.get("pricebook").ok_or_else(|| bad("missing pricebook"))?;
+    let side = |k: &str| -> Result<Vec<(Decimal, Decimal)>, VenueError> {
+        let mut v = vec![];
+        for l in book.get(k).and_then(Json::arr).unwrap_or(&[]) {
+            let p = l.get("price").and_then(Json::str).and_then(|x| Decimal::parse(x).ok()).ok_or_else(|| bad("bad price"))?;
+            let q = l.get("size").and_then(Json::str).and_then(|x| Decimal::parse(x).ok()).ok_or_else(|| bad("bad size"))?;
+            v.push((p, q));
+        }
+        Ok(v)
+    };
+    let mut bids = side("bids")?;
+    let mut asks = side("asks")?;
+    bids.sort_by_key(|l| std::cmp::Reverse(l.0));
+    asks.sort_by_key(|l| l.0);
+    Ok((bids, asks))
+}

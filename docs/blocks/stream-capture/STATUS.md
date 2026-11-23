@@ -1,8 +1,12 @@
 # Status: `stream-capture`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
-- Docs checked (URL + date): not yet
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-22: first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\Tickvane\recordings\<PAIR>\<YYYY-MM-DD>.csv (UTC days), switch in Settings → Market data with size on disk (storage-audit recorder, 2 tests).
+- Open issues:
+  - Not yet compiled/verified on owner PC.
+  - Order book is not recorded yet (needed for realistic replay of limit fills).
+  - No retention/cleanup yet.
+- Next step: Book snapshots; replay reader

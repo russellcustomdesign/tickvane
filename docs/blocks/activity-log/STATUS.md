@@ -1,8 +1,11 @@
 # Status: `activity-log`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
-- Docs checked (URL + date): not yet
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-22: engine log (last 500, saved with the account): placed, filled, cancelled, moved, rejected with reason, TP, SL, panic, close, split, merge, TP/SL change, risk change, reset; bottom tab Log with localized events and reasons.
+- Open issues:
+  - Not yet compiled/verified on owner PC.
+  - Connection events are not in the log yet (diagnostics has them).
+- Next step: Owner check

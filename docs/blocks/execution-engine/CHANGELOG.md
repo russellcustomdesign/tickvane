@@ -12,3 +12,6 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-22
 - split a position into 2–20 equal parts (same entry and TP/SL, cost shared, sizes on the base increment) to close it piece by piece; test split_a_position_into_parts_and_close_one_part.
+
+## 2026-11-22
+- background watch: one WebSocket with market_trades for every pair that has demo orders or positions and is not open in the window — resting limits fill, TP/SL trigger and close at market against a public REST book (rest::product_book_url / parse_product_book), live prices (marks) for P&L of every position, closing any position from the Positions tab; trade ids de-duplicated between the two feeds.

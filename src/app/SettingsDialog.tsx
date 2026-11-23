@@ -6,8 +6,10 @@ import { ACTIONS, MOUSE_ACTIONS, DEFAULT_BINDINGS, bindingLabel, conflicts, keyB
 import type { ThemeSetting } from "./theme.ts";
 import type { DemoState } from "./demo.ts";
 import { fmtMoney } from "./demo-logic.ts";
+import { recordApi } from "./demo.ts";
+import { tzOffsetMs } from "./sessions.ts";
 
-type Tab = "general" | "trading" | "hotkeys" | "demo";
+type Tab = "general" | "trading" | "risk" | "hotkeys" | "data" | "demo";
 
 interface Props {
   onClose: () => void;
@@ -16,9 +18,23 @@ interface Props {
   bindings: Bindings; onBindings: (b: Bindings) => void;
   demo: DemoState | null; onDemoReset: () => void;
   onMergeMode: (on: boolean) => void;
+  timeZone: string;
+  onRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => void;
+  recordOn: boolean; onRecord: (on: boolean) => void;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode }: Props) {
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord }: Props) {
+  const r = demo?.risk;
+  const [maxOrder, setMaxOrder] = useState(r?.max_order_quote ?? "");
+  const [maxLoss, setMaxLoss] = useState(r?.max_daily_loss ?? "");
+  const [maxPos, setMaxPos] = useState(r?.max_positions ? String(r.max_positions) : "");
+  const [dup, setDup] = useState(String(r?.dup_ms ?? 700));
+  const [rec, setRec] = useState<{ bytes: number; dir: string } | null>(null);
+  useEffect(() => { recordApi.info().then(setRec).catch(() => setRec(null)); }, [recordOn]);
+  const saveRisk = () => onRisk({
+    maxOrder: maxOrder.trim().replace(",", "."), maxLoss: maxLoss.trim().replace(",", "."), maxPositions: Math.max(0, Math.floor(+maxPos || 0)),
+    dupMs: Math.max(0, Math.floor(+dup || 0)), dayOffsetMin: Math.round(tzOffsetMs(Date.now(), timeZone) / 60_000),
+  });
   const { t, locale, setLocale } = useI18n();
   const [tab, setTab] = useState<Tab>("general");
   const [capture, setCapture] = useState<HotkeyAction | null>(null);
@@ -57,7 +73,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
     else setDraftPresets(presets.map(String));
   };
 
-  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["hotkeys", t("hotkeys.title")], ["demo", t("settings.tab.demo")]];
+  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["data", t("settings.tab.data")], ["demo", t("settings.tab.demo")]];
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
@@ -88,6 +104,23 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                   {draftPresets.map((v, i) => <input key={i} inputMode="decimal" aria-label={t("settings.preset", { n: i + 1 })} value={v}
                     onChange={(e) => setDraftPresets((d) => d.map((x, j) => (j === i ? e.target.value : x)))} onBlur={savePresets} />)}
                 </div>
+              </div>
+            )}
+            {tab === "risk" && (
+              <div className="form">
+                <p className="muted small">{t("risk.help")}</p>
+                <label>{t("risk.max_order", { asset: demo?.start.asset ?? "USD" })}<input inputMode="decimal" name="max-order" value={maxOrder} placeholder={t("risk.off")} onChange={(e) => setMaxOrder(e.target.value)} /></label>
+                <label>{t("risk.max_loss", { asset: demo?.start.asset ?? "USD" })}<input inputMode="decimal" name="max-loss" value={maxLoss} placeholder={t("risk.off")} onChange={(e) => setMaxLoss(e.target.value)} /></label>
+                <label>{t("risk.max_positions")}<input inputMode="numeric" name="max-positions" value={maxPos} placeholder={t("risk.off")} onChange={(e) => setMaxPos(e.target.value.replace(/\D/g, ""))} /></label>
+                <label>{t("risk.dup_ms")}<input inputMode="numeric" name="dup-ms" value={dup} onChange={(e) => setDup(e.target.value.replace(/\D/g, ""))} /></label>
+                <div className="row"><button type="button" className="primary" onClick={saveRisk}>{t("risk.save")}</button></div>
+              </div>
+            )}
+            {tab === "data" && (
+              <div className="form">
+                <label className="check"><input type="checkbox" checked={recordOn} onChange={(e) => onRecord(e.target.checked)} /> {t("record.on")}</label>
+                <p className="muted small">{t("record.help")}</p>
+                {rec && <p className="small">{t("record.size", { mb: (rec.bytes / 1_048_576).toFixed(1) })}<br /><span className="muted mono">{rec.dir}</span></p>}
               </div>
             )}
             {tab === "hotkeys" && (

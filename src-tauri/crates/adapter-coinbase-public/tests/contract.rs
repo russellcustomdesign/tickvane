@@ -275,3 +275,14 @@ fn chart_mode_wire_is_valid_for_every_mode() {
     assert!(adapter_coinbase_public::rest::CHART_INTERVALS.iter().all(|i| adapter_coinbase_public::rest::granularity_for(*i).is_some()));
     assert_eq!(adapter_coinbase_public::rest::granularity_for(43_200).map(|(g, k)| (g.seconds(), k)), Some((21_600, 2)));
 }
+
+#[test]
+fn rest_product_book_parses_and_sorts() {
+    use adapter_coinbase_public::rest::{parse_product_book, product_book_url};
+    let body = r#"{"pricebook":{"product_id":"ETH-USD","bids":[{"price":"2999.5","size":"1.2"},{"price":"3000.1","size":"0.5"}],"asks":[{"price":"3001","size":"2"},{"price":"3000.2","size":"0.1"}],"time":"2026-11-22T12:00:00Z"}}"#;
+    let (bids, asks) = parse_product_book(body).unwrap();
+    assert_eq!(bids[0].0, domain_types::Decimal::parse("3000.1").unwrap());
+    assert_eq!(asks[0].0, domain_types::Decimal::parse("3000.2").unwrap());
+    assert!(parse_product_book(r#"{"error":"NOT_FOUND","message":"no product"}"#).is_err());
+    assert!(product_book_url("ETH-USD", 5000).ends_with("product_id=ETH-USD&limit=1000"));
+}

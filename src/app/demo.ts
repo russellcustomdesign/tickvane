@@ -17,7 +17,15 @@ export interface DemoState {
   open_positions?: DemoPosition[];
   closed_positions?: DemoClosedPosition[];
   merge_positions?: boolean;
+  log?: DemoLog[];
+  /** last trade price per pair (also pairs watched in the background) */
+  marks?: Record<string, string>;
+  risk?: DemoRisk;
+  realized_today?: string;
+  loss_blocked?: boolean;
 }
+export interface DemoLog { ts: number; kind: string; product: string; detail: string }
+export interface DemoRisk { max_order_quote: string | null; max_daily_loss: string | null; max_positions: number | null; dup_ms: number; day_offset_min: number }
 export interface DemoPosition { id: number; product: string; qty: string; cost: string; entry: string | null; tp: string | null; sl: string | null; realized: string; opened: number }
 export interface DemoClosedPosition { id: number; product: string; qty: string; entry: string; exit: string; realized: string; opened: number; closed: number; reason: string }
 export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null }
@@ -36,6 +44,7 @@ export const demoApi = {
   setTpSl: (id: number, tp?: string, sl?: string) => invoke<string>("demo_set_tpsl", { id, tp: tp ?? null, sl: sl ?? null }).then(parse),
   split: (id: number, parts: number, baseInc: string) => invoke<string>("demo_split", { id, parts, baseInc }).then(parse),
   merge: (ids: number[]) => invoke<string>("demo_merge", { ids }).then(parse),
+  setRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => invoke<string>("demo_set_risk", { ...r }).then(parse),
   setMerge: (on: boolean) => invoke<string>("demo_set_merge", { on }).then(parse),
   panic: (product: string, baseInc: string, quoteInc: string) => invoke<string>("demo_panic", { product, baseInc, quoteInc }).then(parse),
 };
@@ -60,3 +69,8 @@ export function balanceOf(s: DemoState | null, asset: string): { total: string; 
 }
 
 export { errorCode, floorTo, sizeForPercent } from "./demo-logic.ts";
+
+export const recordApi = {
+  set: (on: boolean) => invoke<void>("record_set", { on }),
+  info: () => invoke<string>("record_info").then((r) => JSON.parse(r) as { on: boolean; bytes: number; dir: string }),
+};

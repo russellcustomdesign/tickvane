@@ -303,7 +303,10 @@ async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument:
                 s.tick(now as i128 * 1_000_000);
                 // public trades → resting demo limit orders of this product
                 let fresh = s.take_new_trades();
-                if !fresh.is_empty() { crate::demo::on_trades(&app, &product, &fresh, &s); }
+                if !fresh.is_empty() {
+                    crate::demo::on_trades(&app, &product, &fresh, &s);
+                    crate::record::trades(&app, &product, &fresh);
+                }
                 let snap = s.snapshot_with_step(BOOK_DEPTH, group, now, STALE_AFTER_MS, 500);
                 // all candles every 5 s or when history just arrived; last 2 otherwise
                 let full = n % 50 == 0 || send_full.swap(false, Ordering::SeqCst);

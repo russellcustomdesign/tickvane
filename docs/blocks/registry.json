@@ -1736,8 +1736,10 @@
       "master_sections": [
         "7"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "Record live trades, L2 and candles to Parquet with provenance; retention limits; capture health.",
       "contract": [
@@ -1761,20 +1763,28 @@
       ],
       "prompt_path": "docs/blocks/stream-capture/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-22: first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\\Tickvane\\recordings\\<PAIR>\\<YYYY-MM-DD>.csv (UTC days), switch in Settings → Market data with size on disk (storage-audit recorder, 2 tests)."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-22",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\\Tickvane\\recordi"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet compiled/verified on owner PC.",
+        "Order book is not recorded yet (needed for realistic replay of limit fills).",
+        "No retention/cleanup yet."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Book snapshots; replay reader"
     },
     {
       "id": "dataset-catalog",
@@ -1853,8 +1863,10 @@
       "master_sections": [
         "5"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S7",
       "responsibility": "Mandatory pre-trade checks for every manual and automatic intent: order size, position size, combined exposure, leverage, daily loss, spread, quote freshness, Live activation, strategy and account limits.",
       "contract": [
@@ -1883,20 +1895,27 @@
       ],
       "prompt_path": "docs/blocks/risk-gateway/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-22: demo risk limits in the engine for manual orders: largest order (quote), daily loss limit from local midnight (blocks new buys, exits allowed), most open positions, double-click guard (same order within N ms); Settings → Risk; trade bar shows today's realized result and a block chip. Tests risk_limits_refuse_manual_orders_but_never_exits, day_starts_at_local_midnight."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-22",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "demo risk limits in the engine for manual orders: largest order (quote), daily loss limit from local midnight (blocks ne"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet compiled/verified on owner PC.",
+        "Applies to the demo engine; the real-account path (M4) must call the same checks."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check; reuse for real orders in M4"
     },
     {
       "id": "execution-engine",
@@ -1963,7 +1982,8 @@
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\\Tickvane\\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7.",
         "2026-11-22: separate positions (owner decision): each buy order opens its own position (entry, cost, TP/SL, realized); optional merge mode and merge on demand; sells close the targeted position, otherwise oldest first; TP/SL as % from the order or set by price; triggers close at market on the next trade through the level (reason tp/sl/close/panic); closed-position history; account file keeps positions, old files migrate one position per pair. Tests 13/13.",
-        "2026-11-22: owner request — split a position into 2–20 equal parts (same entry and TP/SL, cost shared, sizes on the base increment) to close it piece by piece; test split_a_position_into_parts_and_close_one_part."
+        "2026-11-22: owner request — split a position into 2–20 equal parts (same entry and TP/SL, cost shared, sizes on the base increment) to close it piece by piece; test split_a_position_into_parts_and_close_one_part.",
+        "2026-11-22: background watch: one WebSocket with market_trades for every pair that has demo orders or positions and is not open in the window — resting limits fill, TP/SL trigger and close at market against a public REST book (rest::product_book_url / parse_product_book), live prices (marks) for P&L of every position, closing any position from the Positions tab; trade ids de-duplicated between the two feeds."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1980,8 +2000,7 @@
       ],
       "open_issues": [
         "Not yet compiled/verified on owner PC.",
-        "TP/SL exits are market orders (taker), not resting limits.",
-        "TP/SL trigger only while the pair is open in the window (one live feed)."
+        "TP/SL exits are market orders (taker)."
       ],
       "next_step": "Owner check; then show own orders on book/chart (M2 step 3) and risk gateway (step 4)"
     },
@@ -2256,8 +2275,10 @@
         "4.6",
         "6"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "User-facing chronological log of orders, risk decisions, strategy actions, connection events and errors, with original provider error codes in details.",
       "contract": [
@@ -2281,20 +2302,27 @@
       ],
       "prompt_path": "docs/blocks/activity-log/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-22: engine log (last 500, saved with the account): placed, filled, cancelled, moved, rejected with reason, TP, SL, panic, close, split, merge, TP/SL change, risk change, reset; bottom tab Log with localized events and reasons."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-22",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "engine log (last 500, saved with the account): placed, filled, cancelled, moved, rejected with reason, TP, SL, panic, cl"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet compiled/verified on owner PC.",
+        "Connection events are not in the log yet (diagnostics has them)."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check"
     },
     {
       "id": "wallet-signing",

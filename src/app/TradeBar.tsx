@@ -17,9 +17,12 @@ interface Props {
   message: { ok: boolean; text: string } | null;
   tpsl: TpSl;
   onTpsl: (v: TpSl) => void;
+  lossBlocked?: boolean;
+  realizedToday?: string | null;
+  startAsset?: string;
 }
 
-export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl }: Props) {
+export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl, lossBlocked = false, realizedToday = null, startAsset = "USD" }: Props) {
   const { t, locale } = useI18n();
   const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   return (
@@ -45,8 +48,12 @@ export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType,
           onBlur={(e) => { const v = +e.target.value.replace(",", "."); if (v > 0 && v < 100) onTpsl({ ...tpsl, sl: v }); else e.target.value = String(tpsl.sl); }} />
       </label>
       <button type="button" className="ghost small" onClick={onHints} title={t("hotkeys.title")}>⌨ {t("trade.hints")}</button>
-      {message && <span role="status" className={`small ${message.ok ? "ok" : "bad"}`}>{message.text}</span>}
+      {message && <span role="status" className={`small tb-msg ${message.ok ? "ok" : "bad"}`} title={message.text}>{message.text}</span>}
       <span className="spacer" />
+      {realizedToday !== null && (
+        <span className="small today" title={t("risk.today_hint")}>{t("risk.today")}: <b className={+realizedToday > 0 ? "up" : +realizedToday < 0 ? "down" : ""}>{+realizedToday > 0 ? "+" : ""}{nf.format(+realizedToday)} {startAsset}</b></span>
+      )}
+      {lossBlocked && <span className="chip chip-blocked" role="status">⛔ {t("risk.blocked")}</span>}
       <button type="button" className="ghost small" onClick={onCancelAll} disabled={openOrders === 0}>{t("demo.cancel_all")}{openOrders > 0 ? ` (${openOrders})` : ""}</button>
       <button type="button" className="panic" onClick={onPanic} title={t("trade.panic_hint")}>⚠ {t("trade.panic")}</button>
     </div>

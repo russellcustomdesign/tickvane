@@ -7,13 +7,16 @@ fn req(side: OrderSide, kind: OrderKind, size: &str) -> OrderRequest {
     OrderRequest::new("BTC-USD", side, kind, d(size), d("0.00000001"), d("0.01"))
 }
 type Levels = Vec<(Decimal, Decimal)>;
+/// Demo account without the double-click guard (tests place identical orders at the same instant).
+fn demo() -> Engine { let mut e = Engine::default_demo(); e.risk.dup_ms = 0; e }
+
 fn book() -> (Levels, Levels) {
     (lv(&[("100.00", "1"), ("101.00", "2"), ("102.00", "5")]), lv(&[("99.00", "1"), ("98.00", "2"), ("97.00", "5")]))
 }
 
 #[test]
 fn market_buy_walks_the_book_and_pays_taker_fee() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     let id = e.place(&req(OrderSide::Buy, OrderKind::Market, "2"), &a, &b, 1).unwrap();
     let o = e.closed_orders().iter().find(|o| o.id == id).unwrap();
@@ -27,7 +30,7 @@ fn market_buy_walks_the_book_and_pays_taker_fee() {
 
 #[test]
 fn market_order_beyond_the_shown_book_fills_what_it_can() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     let id = e.place(&req(OrderSide::Buy, OrderKind::Market, "20"), &a, &b, 1).unwrap();
     let o = e.closed_orders().iter().find(|o| o.id == id).unwrap();
@@ -37,7 +40,7 @@ fn market_order_beyond_the_shown_book_fills_what_it_can() {
 
 #[test]
 fn rejects_without_funds_or_size() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     assert_eq!(e.place(&req(OrderSide::Sell, OrderKind::Market, "1"), &a, &b, 1), Err(Reject::InsufficientFunds), "no BTC yet");
     assert_eq!(e.place(&req(OrderSide::Buy, OrderKind::Limit(d("100")), "1000"), &a, &b, 1), Err(Reject::InsufficientFunds));
@@ -48,7 +51,7 @@ fn rejects_without_funds_or_size() {
 
 #[test]
 fn resting_limit_holds_funds_waits_for_its_queue_and_fills_as_maker() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     // buy 1 at 98 (there is already 2 at 98 in the book ahead of us)
     let id = e.place(&req(OrderSide::Buy, OrderKind::Limit(d("98")), "1"), &a, &b, 1).unwrap();
@@ -69,7 +72,7 @@ fn resting_limit_holds_funds_waits_for_its_queue_and_fills_as_maker() {
 
 #[test]
 fn crossing_limit_fills_part_now_and_rests_the_rest() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     e.place(&req(OrderSide::Buy, OrderKind::Limit(d("101")), "4"), &a, &b, 1).unwrap();
     let o = &e.open_orders()[0];
@@ -79,7 +82,7 @@ fn crossing_limit_fills_part_now_and_rests_the_rest() {
 
 #[test]
 fn sell_realizes_profit_at_average_cost_and_cancel_releases_hold() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1).unwrap(); // cost 100 + 0.9
     let sid = e.place(&req(OrderSide::Sell, OrderKind::Limit(d("110")), "1"), &a, &b, 2).unwrap();
@@ -95,7 +98,7 @@ fn sell_realizes_profit_at_average_cost_and_cancel_releases_hold() {
 
 #[test]
 fn account_survives_save_and_load_and_reset_restores_start() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1).unwrap();
     e.place(&req(OrderSide::Buy, OrderKind::Limit(d("97")), "0.5"), &a, &b, 2).unwrap();
@@ -113,7 +116,7 @@ fn account_survives_save_and_load_and_reset_restores_start() {
 
 #[test]
 fn move_order_requeues_and_keeps_the_old_one_when_the_new_price_fails() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     let id = e.place(&req(OrderSide::Buy, OrderKind::Limit(d("98")), "1"), &a, &b, 1).unwrap();
     let inc = (d("0.00000001"), d("0.01"));
@@ -130,7 +133,7 @@ fn move_order_requeues_and_keeps_the_old_one_when_the_new_price_fails() {
 
 #[test]
 fn panic_cancels_orders_and_sells_everything() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     e.place(&req(OrderSide::Buy, OrderKind::Market, "1.5"), &a, &b, 1).unwrap();
     e.place(&req(OrderSide::Buy, OrderKind::Limit(d("90")), "1"), &a, &b, 2).unwrap();
@@ -143,7 +146,7 @@ fn panic_cancels_orders_and_sells_everything() {
 
 #[test]
 fn every_buy_order_is_its_own_position_unless_merging() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1).unwrap(); // @100
     e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &lv(&[("110", "5")]), &b, 2).unwrap(); // @110
@@ -165,7 +168,7 @@ fn every_buy_order_is_its_own_position_unless_merging() {
 
 #[test]
 fn merge_on_demand_and_plain_sells_close_oldest_first() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     for _ in 0..3 { e.place(&req(OrderSide::Buy, OrderKind::Market, "0.5"), &a, &b, 1).unwrap(); }
     let ids: Vec<u64> = e.positions().iter().map(|p| p.id).collect();
@@ -182,7 +185,7 @@ fn merge_on_demand_and_plain_sells_close_oldest_first() {
 
 #[test]
 fn tp_and_sl_from_the_order_and_triggers_close_at_market() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     let mut r = req(OrderSide::Buy, OrderKind::Market, "1");
     r.tp_pct = Some(d("0.05")); r.sl_pct = Some(d("0.02"));
@@ -202,7 +205,7 @@ fn tp_and_sl_from_the_order_and_triggers_close_at_market() {
 
 #[test]
 fn positions_survive_save_and_load_and_old_files_get_one_position_per_pair() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     let mut r = req(OrderSide::Buy, OrderKind::Market, "1"); r.tp_pct = Some(d("0.1"));
     e.place(&r, &a, &b, 1).unwrap();
@@ -217,12 +220,12 @@ fn positions_survive_save_and_load_and_old_files_get_one_position_per_pair() {
     let o = persist::load(old).unwrap();
     assert_eq!((o.positions().len(), o.positions()[0].qty), (1, d("1")));
     let j = state_json(&e);
-    assert!(j.contains("\"open_positions\":[{\"id\":1") && j.ends_with("\"merge_positions\":true}"), "{}", &j[j.len() - 80..]);
+    assert!(j.contains("\"open_positions\":[{\"id\":1") && j.contains("\"merge_positions\":true,"), "{}", &j[j.len() - 80..]);
 }
 
 #[test]
 fn split_a_position_into_parts_and_close_one_part() {
-    let mut e = Engine::default_demo();
+    let mut e = demo();
     let (a, b) = book();
     let mut r = req(OrderSide::Buy, OrderKind::Market, "1");
     r.tp_pct = Some(d("0.1"));
@@ -242,4 +245,40 @@ fn split_a_position_into_parts_and_close_one_part() {
     assert_eq!(e.split(id, 1, d("0.0001")), Err(Reject::SizeTooSmall));
     assert_eq!(e.split(id, 20, d("1")), Err(Reject::SizeTooSmall), "parts smaller than the increment");
     assert_eq!(e.split(999, 2, d("0.0001")), Err(Reject::UnknownPosition));
+}
+
+#[test]
+fn risk_limits_refuse_manual_orders_but_never_exits() {
+    let mut e = Engine::default_demo(); // double-click guard on (700 ms)
+    let (a, b) = book();
+    e.risk.max_order_quote = Some(d("150"));
+    assert_eq!(e.place(&req(OrderSide::Buy, OrderKind::Market, "2"), &a, &b, 1_000), Err(Reject::RiskOrderSize), "2 × 100 > 150");
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 2_000).unwrap();
+    assert_eq!(e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 2_300), Err(Reject::RiskDuplicate), "same order 300 ms later");
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 3_000).unwrap();
+    e.risk.max_positions = Some(2);
+    assert_eq!(e.place(&req(OrderSide::Buy, OrderKind::Limit(d("90")), "1"), &a, &b, 4_000), Err(Reject::RiskPositions));
+    // daily loss: close both at a loss of about 20 each, limit 30 → new buys refused today, exits still work
+    e.risk.max_daily_loss = Some(d("30"));
+    let ids: Vec<u64> = e.positions().iter().map(|p| p.id).collect();
+    let low = lv(&[("80", "10")]);
+    e.close_position(ids[0], d("0.00000001"), d("0.01"), &low, 5_000, "close").unwrap();
+    assert!(!e.loss_blocked(5_000));
+    e.close_position(ids[1], d("0.00000001"), d("0.01"), &low, 6_000, "close").unwrap();
+    assert!(e.loss_blocked(6_000));
+    assert_eq!(e.place(&req(OrderSide::Buy, OrderKind::Market, "0.1"), &a, &b, 7_000), Err(Reject::RiskDailyLoss));
+    assert!(!e.loss_blocked(6_000 + 86_400_000), "a new day");
+    // the log has the story
+    let kinds: Vec<&str> = e.log().iter().map(|l| l.kind.as_str()).collect();
+    assert!(kinds.contains(&"rejected") && kinds.contains(&"placed") && kinds.contains(&"close"), "{kinds:?}");
+    let back = persist::load(&persist::save(&e)).unwrap();
+    assert_eq!((back.risk.clone(), back.log().len()), (e.risk.clone(), e.log().len()));
+}
+
+#[test]
+fn day_starts_at_local_midnight() {
+    let mut e = demo();
+    e.risk.day_offset_min = -300; // New York in winter
+    // 2026-11-23 03:00 UTC = 22:00 New York on the 22nd → day started 2026-11-22 05:00 UTC
+    assert_eq!(e.day_start(1_795_402_800_000), 1_795_323_600_000);
 }

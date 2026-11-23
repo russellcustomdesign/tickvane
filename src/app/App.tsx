@@ -11,6 +11,7 @@ import { Workspace, type TradePrefs } from "./Workspace.tsx";
 import { addTab, closeTab } from "./trading.ts";
 import { withDefaults, type Bindings } from "./hotkeys.ts";
 import type { TpSl } from "./trading.ts";
+import { recordApi } from "./demo.ts";
 import { toggleFavorite } from "./search.ts";
 
 export function App({ settings }: { settings: SettingsStore }) {
@@ -47,8 +48,11 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [orderType, setOrderType] = useState<"limit" | "market">(() => settings.get<"limit" | "market">("ui.orderType"));
   const [bindings, setBindings] = useState<Bindings>(() => withDefaults(settings.get<Bindings>("ui.hotkeys")));
   const [tpsl, setTpsl] = useState<TpSl>(() => settings.get<TpSl>("ui.tpsl"));
+  const [recordOn, setRecordOn] = useState<boolean>(() => settings.get<boolean>("ui.recordOn"));
+  useEffect(() => { recordApi.set(recordOn).catch(() => undefined); }, [recordOn]);
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
   const prefs: TradePrefs = {
+    recordOn, onRecord: (v) => { setRecordOn(v); void settings.set("ui.recordOn", v); },
     tpsl, onTpsl: (v) => { setTpsl(v); void settings.set("ui.tpsl", v); },
     chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
     tabs, onCloseTab: closePair,

@@ -29,7 +29,7 @@ interface Props {
   onOpenPair: (product: string) => void;
 }
 
-type Tab = "balance" | "positions" | "orders" | "closed" | "alerts" | "reports" | "trades";
+type Tab = "balance" | "positions" | "orders" | "closed" | "alerts" | "reports" | "log" | "trades";
 
 export function DemoTabs({ state, onState, product, mark, timeZone, trades, onError, onClosePosition, onOpenPair, onSetTpSl, onMerge, onSplit }: Props) {
   const { t, locale } = useI18n();
@@ -43,7 +43,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
   const open = state?.open ?? [];
   const tabs: [Tab, string][] = [
     ["balance", t("demo.tab.balance")], ["positions", t("demo.tab.positions", { count: positions.length })], ["orders", t("demo.tab.orders", { count: open.length })], ["closed", t("demo.tab.closed")],
-    ["alerts", t("demo.tab.alerts")], ["reports", t("demo.tab.reports")], ["trades", t("demo.tab.trades")],
+    ["alerts", t("demo.tab.alerts")], ["reports", t("demo.tab.reports")], ["log", t("demo.tab.log")], ["trades", t("demo.tab.trades")],
   ];
   const run = (p: Promise<DemoState>) => { p.then(onState).catch((e) => onError(typeof e === "string" ? e : "unknown")); };
   const side = (s: "buy" | "sell") => <span className={s === "buy" ? "up" : "down"}>{t(s === "buy" ? "demo.buy" : "demo.sell")}</span>;
@@ -85,8 +85,9 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
                 onChange={(e) => setPicked(e.target.checked ? positions.map((p) => p.id) : [])} /></th><th>#</th><th>{t("demo.col.product")}</th><th className="r">{t("demo.col.position")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.mark")}</th><th className="r">{t("demo.col.unrealized")}</th><th className="r">%</th><th className="r">TP</th><th className="r">SL</th><th /></tr></thead>
               <tbody>{positions.map((p) => {
                 const q = +p.qty, quote = p.product.split("-")[1] ?? "";
-                const live = p.product === product && !!mark;
-                const un = live ? q * +mark! - +p.cost : null;
+                const m = p.product === product && mark ? mark : state?.marks?.[p.product] ?? null;
+                const live = !!m;
+                const un = m ? q * +m - +p.cost : null;
                 const pct = un === null || +p.cost === 0 ? null : (un / +p.cost) * 100;
                 const stop = (which: "tp" | "sl", v: string | null) => (
                   <input className={`stop ${which}`} inputMode="decimal" key={`${which}${p.id}-${v ?? ""}`} defaultValue={v === null ? "" : String(+v)} placeholder="—" aria-label={`${which.toUpperCase()} #${p.id}`}
@@ -100,16 +101,14 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
                     <td><button type="button" className="linklike" onClick={() => onOpenPair(p.product)} title={t("demo.open_pair")}>{p.product}</button></td>
                     <td className="r">{fmtSize(locale, p.qty)}</td>
                     <td className="r">{fmtPrice(locale, p.entry)}</td>
-                    <td className="r">{live ? fmtPrice(locale, mark) : <span className="muted" title={t("demo.mark_open_pair")}>—</span>}</td>
+                    <td className="r">{live ? fmtPrice(locale, m) : <span className="muted" title={t("demo.mark_open_pair")}>—</span>}</td>
                     <td className="r">{un === null ? <span className="muted">—</span> : signed(un, quote)}</td>
                     <td className="r">{pct === null ? "" : <span className={pct >= 0 ? "up" : "down"}>{pct >= 0 ? "+" : "−"}{Math.abs(pct).toFixed(2)}%</span>}</td>
                     <td className="r">{stop("tp", p.tp)}</td>
                     <td className="r">{stop("sl", p.sl)}</td>
                     <td className="r nowrap">
                       <button type="button" className="ghost small split-btn" onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); onSplit(p.id, r.left, r.bottom); }}>{t("split.button")}</button>{" "}
-                      {p.product === product
-                      ? <button type="button" className="ghost small bad" onClick={() => onClosePosition(p.id)}>{t("demo.close_position")}</button>
-                      : <button type="button" className="ghost small" onClick={() => onOpenPair(p.product)}>{t("demo.open_pair")}</button>}</td>
+                      <button type="button" className="ghost small bad" onClick={() => onClosePosition(p.id)}>{t("demo.close_position")}</button></td>
                   </tr>);
               })}</tbody>
             </table>
@@ -130,6 +129,16 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
           <table className="tbl">
             <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.product")}</th><th>{t("demo.col.side")}</th><th>{t("demo.col.type")}</th><th className="r">{t("demo.col.price")}</th><th className="r">{t("demo.col.avg")}</th><th className="r">{t("demo.col.filled")}</th><th className="r">{t("demo.col.fee")}</th><th>{t("demo.col.status")}</th></tr></thead>
             <tbody>{state!.closed.map((o) => orderRow(o, false))}</tbody>
+          </table>
+        ))}
+
+        {tab === "log" && ((state?.log?.length ?? 0) === 0 ? <p className="muted pad">{t("demo.empty.log")}</p> : (
+          <table className="tbl log">
+            <thead><tr><th>{t("demo.col.time")}</th><th>{t("log.col.event")}</th><th>{t("demo.col.product")}</th><th>{t("log.col.detail")}</th></tr></thead>
+            <tbody>{state!.log!.map((l, i) => (
+              <tr key={`${l.ts}-${i}`} className={`log-${l.kind}`}>
+                <td className="muted">{clock(locale, l.ts, timeZone, true)}</td><td>{t(`log.kind.${l.kind}`)}</td><td>{l.product}</td><td className="detail">{l.detail.replace(/: ([a-z_]+)$/, (_, c: string) => `: ${t(`demo.error.${c}`)}`)}</td>
+              </tr>))}</tbody>
           </table>
         ))}
 

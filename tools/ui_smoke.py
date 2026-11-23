@@ -122,7 +122,7 @@ with sync_playwright() as p:
         book_ok = book_ok and pg.evaluate("document.querySelector('.bids').scrollTop") > 0
         # chart / book trading with hotkeys
         pos_ok = False
-        tab = lambda name: pg.click(f".tabbar button >> nth={['balance','positions','orders','closed','alerts','reports','trades'].index(name)}")
+        tab = lambda name: pg.click(f".tabbar button >> nth={['balance','positions','orders','closed','alerts','reports','log','trades'].index(name)}")
         demo_ok = pg.locator(".tradebar .presets button.on").count() == 1
         pg.locator(".bids .book-row").nth(5).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
         tab("orders"); pg.wait_for_timeout(60)
@@ -192,7 +192,7 @@ with sync_playwright() as p:
         pg.keyboard.press("Control+Shift+Slash"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".hints").count() == 0
         # settings: rebind "cancel all" to Alt+X
         pg.click(".menu-btn"); pg.wait_for_timeout(60)
-        pg.click(".modal-tabs button >> nth=2"); pg.wait_for_timeout(60)
+        pg.click(".modal-tabs button >> nth=3"); pg.wait_for_timeout(60)
         pg.click(".hk tbody tr >> nth=7 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
         if screens: pg.screenshot(path=f"{screens}/settings-hotkeys-{loc}.png")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
@@ -216,12 +216,12 @@ with sync_playwright() as p:
         pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(150)
         demo_ok = demo_ok and drag_ok and pg.locator(".tabbody .tbl").count() == 0
         # a chart action on a plain key: rebind "buy" to B, point at the chart, press B
-        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2")
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=3")
         pg.click(".hk tbody tr >> nth=1 >> button"); pg.keyboard.press("KeyB"); pg.wait_for_timeout(60); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         pg.mouse.move(cbox["x"] + 300, cbox["y"] + 140); pg.wait_for_timeout(40); pg.keyboard.press("KeyB"); pg.wait_for_timeout(150)
         key_ok = pg.locator(".tabbody .tbl tbody tr").count() == 1
         pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(120)
-        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.click(".hk > button"); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=3"); pg.click(".hk > button"); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         # chart type is kept per pair
         pg.select_option(".chart-head select", "ticks"); pg.wait_for_timeout(80)
         pg.click(".pairtabs .picker-btn"); pg.fill("#instrument-search", "eth"); pg.keyboard.press("Enter"); pg.wait_for_timeout(150)
@@ -230,13 +230,34 @@ with sync_playwright() as p:
         mode_ok = eth_mode == "candles" and pg.input_value(".chart-head select") == "ticks"
         pg.click(".pairtab >> nth=1 >> .pairtab-x"); pg.select_option(".chart-head select", "candles"); pg.wait_for_timeout(80)
         demo_ok = demo_ok and key_ok and mode_ok
+        # risk: max order 10 USD → a 25 USD buy is refused with the reason; the log shows it; recording toggle
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.wait_for_timeout(40)
+        pg.fill(".modal input[name=max-order]", "10"); pg.click(".modal button.primary"); pg.wait_for_timeout(100)
+        pg.click(".modal-tabs button >> nth=4"); pg.check(".modal label.check input"); pg.wait_for_timeout(80)
+        if screens: pg.screenshot(path=f"{screens}/settings-data-{loc}.png")
+        rec_ok = pg.evaluate("!!window.__recordOn") and "МБ" in pg.inner_text(".modal") or "MB" in pg.inner_text(".modal")
+        pg.click(".modal-tabs button >> nth=2"); pg.fill(".modal input[name=max-order]", ""); pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
+        pg.wait_for_timeout(100)
+        pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"])
+        try:
+            pg.wait_for_selector(".tradebar [role=status].bad", timeout=1500); risk_ok = True
+        except Exception:
+            risk_ok = False; print("risk debug", loc, pg.evaluate("JSON.stringify(window.__invokes.slice(-6))"), flush=True)
+        tab("log")
+        try:
+            pg.wait_for_selector(".tbl.log tr.log-rejected", timeout=2000)  # state refresh (every 500 ms)
+        except Exception:
+            risk_ok = False
+        if screens: pg.screenshot(path=f"{screens}/log-{loc}.png")
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.fill(".modal input[name=max-order]", ""); pg.click(".modal button.primary"); pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
+        demo_ok = demo_ok and risk_ok and rec_ok
         tab("trades")
         clipped += pg.evaluate(CLIP_JS)
         invokes = pg.evaluate("window.__invokes")
         if screens: pg.screenshot(path=f"{screens}/workspace-{loc}.png")
         crash = pg.locator(".crash").count()
         r = {"page_errors": errs, "crash_boxes": crash, "clipped": sorted(set(clipped)), "eth_results": found, "dom_rows_of_804": dom_rows, "last_pair_reachable": last_visible == 1, "meta": meta, "sort_ok": sort_ok, "sorted_first": [by_change, by_change_asc, by_volume, by_price],
-             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "pos_ok": pos_ok, "key_ok": key_ok, "mode_ok": mode_ok,
+             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "pos_ok": pos_ok, "risk_ok": risk_ok, "rec_ok": rec_ok, "key_ok": key_ok, "mode_ok": mode_ok,
              "mode_calls": [a["mode"] for c, a in pg.evaluate("window.__invokes") if c == "set_chart_mode"]}
         results[loc] = r
         if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or not demo_ok or "ticks" not in r["mode_calls"] or "candles:86400" not in r["mode_calls"]:

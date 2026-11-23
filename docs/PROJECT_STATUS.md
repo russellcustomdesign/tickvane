@@ -16,5 +16,5 @@
 - App runs on the owner PC with live public Coinbase data (dev build). Installer not built yet.
 - Verified on owner Windows 11: full `npm run check` green (2026-11-22).
 - Waiting on owner: nothing blocking.
-- Next: owner check of demo trading → own orders on book/chart → risk limits + emergency stop → activity log.
-- Last report: docs/reports/2026-11-22-8.md
+- Next: owner check; then book recording, replay, strategy format + backtest. Carry-over: installer rebuild + uninstall check.
+- Last report: docs/reports/2026-11-22-9.md

@@ -9,14 +9,14 @@ const products = [
 for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, quote: "USDC", name: `Test token ${i}`, status: "online", disabled: false, price: "1.2345", change_pct: "0.1", volume: "1", quote_inc: "0.0001", base_inc: "0.01" });
 window.__invokes = [];
 // tiny demo engine for UI tests (the real one is Rust, see execution-engine tests)
-const demo = { usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
+const demo = { log: [], risk: { max_order_quote: null, max_daily_loss: null, max_positions: null, dup_ms: 700, day_offset_min: -300 }, usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
 const ord = (o, status) => ({ id: o.id, product: "BTC-USD", side: o.side, type: o.type, price: o.price === null ? null : String(o.price), size: String(o.size), filled: status === "filled" ? String(o.size) : "0", avg: status === "filled" ? String(o.price ?? 60720) : null, fees: "0", status, ts: 1795377000000 });
 const closePos = (p, reason) => { demo.pos = demo.pos.filter((x) => x !== p); demo.btc -= p.qty; demo.usd += p.qty * 60719 * 0.991; demo.posClosed.unshift({ id: p.id, product: "BTC-USD", qty: String(p.qty), entry: String(p.entry), exit: "60719", realized: (p.qty * 60719 * 0.991 - p.qty * p.entry * 1.009).toFixed(2), opened: 1795377000000, closed: 1795377060000, reason }); };
 const demoJson = () => JSON.stringify({ v: 1, start: { asset: "USD", amount: "10000" }, fees: { maker: "0.005", taker: "0.009" },
   balances: [{ asset: "BTC", total: String(demo.btc), available: String(demo.btc) }, { asset: "USD", total: demo.usd.toFixed(2), available: demo.usd.toFixed(2) }],
   positions: [{ product: "BTC-USD", qty: String(demo.btc), cost: (demo.btc * 60720).toFixed(2), realized: "1.25" }],
   open_positions: demo.pos.map((p) => ({ id: p.id, product: "BTC-USD", qty: String(p.qty), cost: (p.qty * p.entry * 1.009).toFixed(2), entry: String(p.entry), tp: p.tp === null ? null : String(p.tp), sl: p.sl === null ? null : String(p.sl), realized: "0", opened: 1795377000000 })),
-  closed_positions: demo.posClosed, merge_positions: demo.merge,
+  closed_positions: demo.posClosed, merge_positions: demo.merge, log: [...demo.log].reverse(), marks: { "ETH-USD": "3012.5" }, risk: demo.risk, realized_today: "-1.25", loss_blocked: false,
   open: demo.open.map((o) => ord(o, "open")), closed: demo.closed, fills: demo.fills, version: demo.version });
 export async function invoke(cmd, args) {
   window.__invokes.push([cmd, args ?? null]);
@@ -27,6 +27,8 @@ export async function invoke(cmd, args) {
   if (cmd === "demo_state") return demoJson();
   if (cmd === "demo_place") {
     const size = +args.size, price = args.kind === "limit" ? +args.price : 60720;
+    if (demo.risk.max_order_quote && size * price > +demo.risk.max_order_quote) { demo.log.push({ ts: 1795377000000, kind: "rejected", product: "BTC-USD", detail: `${args.side} ${size}: risk_order_size` }); throw "risk_order_size"; }
+    demo.log.push({ ts: 1795377000000, kind: "placed", product: "BTC-USD", detail: `#${demo.next} ${args.side} ${size} ${args.kind}` });
     if (!(size > 0)) throw "size_too_small";
     if (price * size * 1.009 > demo.usd) throw "insufficient_funds";
     const o = { id: demo.next++, side: args.side, type: args.kind, price: args.kind === "limit" ? price : null, size };
@@ -43,6 +45,9 @@ export async function invoke(cmd, args) {
   }
   if (cmd === "demo_close_position") { const p = demo.pos.find((x) => x.id === args.id); if (!p) throw "unknown_position"; closePos(p, "close"); return demoJson(); }
   if (cmd === "demo_set_tpsl") { const p = demo.pos.find((x) => x.id === args.id); if (!p) throw "unknown_position"; if (args.tp !== null) p.tp = args.tp === "" ? null : +args.tp; if (args.sl !== null) p.sl = args.sl === "" ? null : +args.sl; return demoJson(); }
+  if (cmd === "demo_set_risk") { demo.risk = { max_order_quote: args.maxOrder || null, max_daily_loss: args.maxLoss || null, max_positions: args.maxPositions || null, dup_ms: args.dupMs, day_offset_min: args.dayOffsetMin }; demo.log.push({ ts: 1795377000000, kind: "risk", product: "", detail: "limits" }); return demoJson(); }
+  if (cmd === "record_set") { window.__recordOn = args.on; return null; }
+  if (cmd === "record_info") return JSON.stringify({ on: !!window.__recordOn, bytes: 1234567, dir: "C:\\Users\\you\\AppData\\Roaming\\Tickvane\\recordings" });
   if (cmd === "demo_split") { const i = demo.pos.findIndex((x) => x.id === args.id); if (i < 0) throw "unknown_position"; const p = demo.pos[i]; const q = p.qty / args.parts; p.qty = q; for (let k = 1; k < args.parts; k++) demo.pos.splice(i + k, 0, { ...p, id: demo.nextPos++ }); return demoJson(); }
   if (cmd === "demo_merge") { const ps = demo.pos.filter((p) => args.ids.includes(p.id)); if (ps.length < 2) throw "unknown_position"; const k = ps[0]; for (const p of ps.slice(1)) { k.qty += p.qty; demo.pos = demo.pos.filter((x) => x !== p); } return demoJson(); }
   if (cmd === "demo_set_merge") { demo.merge = args.on; return demoJson(); }

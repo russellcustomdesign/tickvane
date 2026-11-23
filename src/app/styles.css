@@ -282,3 +282,10 @@ button.ghost.small { font-size: 12px; padding: 2px 8px; }
 .notice > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice .spacer { display: none; }
 .notice .sessions { flex: none; flex-wrap: nowrap; white-space: nowrap; }
+.chip-blocked { color: #fff; background: var(--down); border-color: var(--down); }
+.today b { font-family: var(--mono); }
+.tbl.log td.detail { font-family: var(--mono); white-space: normal; }
+.tbl.log tr.log-rejected td { color: var(--down); } .tbl.log tr.log-tp td:nth-child(2) { color: var(--up); } .tbl.log tr.log-sl td:nth-child(2) { color: var(--down); }
+.form input:not([type=checkbox]) { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; color: var(--ink); font: 13px var(--mono); max-width: 200px; }
+.mono { font-family: var(--mono); word-break: break-all; }
+.tb-msg { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

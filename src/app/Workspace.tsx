@@ -50,6 +50,7 @@ export interface TradePrefs {
   /** chart type per pair */
   chartModes: Record<string, string>; onChartMode: (pair: string, mode: string) => void;
   tpsl: TpSl; onTpsl: (v: TpSl) => void;
+  recordOn: boolean; onRecord: (on: boolean) => void;
 }
 
 const NO_PREFS: TradePrefs = {
@@ -57,6 +58,7 @@ const NO_PREFS: TradePrefs = {
   orderType: "limit", onOrderType: () => undefined, bindings: DEFAULT_BINDINGS, onBindings: () => undefined,
   chartModes: {}, onChartMode: () => undefined,
   tpsl: DEFAULT_TPSL, onTpsl: () => undefined,
+  recordOn: false, onRecord: () => undefined,
 };
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
@@ -123,7 +125,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (msgTimer.current) clearTimeout(msgTimer.current);
     msgTimer.current = setTimeout(() => setMsg(null), 5000);
   };
-  const fail = (e: unknown) => flash(false, t(`demo.error.${errorCode(e)}`));
+  const fail = (e: unknown) => { flash(false, t(`demo.error.${errorCode(e)}`)); demo.refresh(); };
   const done = (s: DemoState, text: string) => { demo.setState(s); flash(true, text); };
   const base = product.split("-")[0] ?? "";
   const priceText = (p: number) => {
@@ -148,8 +150,10 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     demoApi.move(o.id, priceText(px), info.base_inc, info.quote_inc).then((s) => done(s, t("trade.moved"))).catch(fail);
   };
   const closePosition = (id: number) => {
-    if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
-    demoApi.closePosition(id, info.base_inc, info.quote_inc).then((s) => done(s, t("trade.position_closed_id", { id }))).catch(fail);
+    const pair = demo.state?.open_positions?.find((p) => p.id === id)?.product ?? product;
+    const pi = products?.find((p) => p.id === pair) ?? null;
+    if (!pi?.base_inc || !pi.quote_inc) { fail("book_not_ready"); return; }
+    demoApi.closePosition(id, pi.base_inc, pi.quote_inc).then((s) => done(s, t("trade.position_closed_id", { id }))).catch(fail);
   };
   const cancelAll = () => demoApi.cancelAll(product).then((s) => done(s, t("trade.cancelled_all", { pair: product }))).catch(fail);
   const panic = () => {
@@ -276,7 +280,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
 
       <TradeBar quote={quote} presets={prefs.presets} size={prefs.orderSize} onSize={prefs.onOrderSize} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
         onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg}
-        tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} />
+        tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} lossBlocked={!!demo.state?.loss_blocked} realizedToday={demo.state?.realized_today ?? null} startAsset={demo.state?.start.asset ?? "USD"} />
 
       <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
         <Splitter orientation="vertical" className="split-book" direction={-1} value={fit.bookW} min={LIMITS.bookMin} max={bookMax}
@@ -336,7 +340,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <SettingsDialog onClose={() => setSettingsOpen(false)} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
           presets={prefs.presets} onPresets={prefs.onPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}
           demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)}
-          onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)} />
+          onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)}
+          timeZone={timeZone} onRisk={(r) => void demoApi.setRisk(r).then((s) => done(s, t("risk.saved"))).catch(fail)}
+          recordOn={prefs.recordOn} onRecord={prefs.onRecord} />
       )}
     </div>
   );

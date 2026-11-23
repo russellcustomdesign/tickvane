@@ -47,6 +47,7 @@ async function start() {
       { name: "orderType", default: "limit", validate: (v): v is string => v === "limit" || v === "market" },
       { name: "chartModes", default: () => ({}), validate: (v): v is Record<string, string> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 100
           && Object.entries(v).every(([k, m]) => /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(k) && typeof m === "string" && /^(candles|candles:\d{3,5}|ticks|n_trades:\d{1,5})$/.test(m)) },
+      { name: "recordOn", default: false, validate: (v): v is boolean => typeof v === "boolean" },
       { name: "tpsl", default: () => ({ ...DEFAULT_TPSL }), validate: isTpSl },
       { name: "hotkeys", default: () => ({ ...DEFAULT_BINDINGS }), validate: isBindings },
       { name: "favorites", default: () => ["BTC-USD", "ETH-USD"], validate: (v): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(x)) },

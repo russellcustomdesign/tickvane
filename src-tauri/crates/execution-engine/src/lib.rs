@@ -17,6 +17,7 @@ pub mod persist;
 pub const CONTRACT_VERSION: u32 = 1;
 const KEEP_FILLS: usize = 500;
 const KEEP_CLOSED: usize = 200;
+const KEEP_LOG: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrderSide { Buy, Sell }
@@ -38,12 +39,13 @@ impl Status { pub fn as_str(&self) -> &'static str { match self { Status::Open =
 
 /// Why an order was refused. `code()` is the i18n key suffix shown to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reject { BadProduct, SizeTooSmall, BadPrice, InsufficientFunds, NoLiquidity, UnknownOrder, UnknownPosition }
+pub enum Reject { BadProduct, SizeTooSmall, BadPrice, InsufficientFunds, NoLiquidity, UnknownOrder, UnknownPosition, RiskOrderSize, RiskDailyLoss, RiskPositions, RiskDuplicate }
 impl Reject {
     pub fn code(&self) -> &'static str {
         match self {
             Reject::BadProduct => "bad_product", Reject::SizeTooSmall => "size_too_small", Reject::BadPrice => "bad_price",
             Reject::InsufficientFunds => "insufficient_funds", Reject::NoLiquidity => "no_liquidity", Reject::UnknownOrder => "unknown_order", Reject::UnknownPosition => "unknown_position",
+            Reject::RiskOrderSize => "risk_order_size", Reject::RiskDailyLoss => "risk_daily_loss", Reject::RiskPositions => "risk_positions", Reject::RiskDuplicate => "risk_duplicate",
         }
     }
 }
@@ -131,6 +133,27 @@ impl Position {
     }
 }
 
+/// Owner's risk limits for manual orders (exits by TP/SL, panic and "close" are never blocked).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RiskLimits {
+    /// largest order value in quote currency
+    pub max_order_quote: Option<Decimal>,
+    /// stop opening new positions after losing this much (realized) today
+    pub max_daily_loss: Option<Decimal>,
+    pub max_positions: Option<u32>,
+    /// an identical order (pair, side, type, size) within this many ms is refused (double click)
+    pub dup_ms: i64,
+    /// the owner's UTC offset in minutes: "today" starts at local midnight
+    pub day_offset_min: i32,
+}
+impl Default for RiskLimits {
+    fn default() -> RiskLimits { RiskLimits { max_order_quote: None, max_daily_loss: None, max_positions: None, dup_ms: 700, day_offset_min: 0 } }
+}
+
+/// One line of the activity log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry { pub ts: i64, pub kind: String, pub product: String, pub detail: String }
+
 /// A position that was closed: result and why ("tp", "sl", "panic", "close", "" = by a sell order).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedPosition { pub id: u64, pub product: String, pub qty: Decimal, pub entry: Decimal, pub exit: Decimal, pub realized: Decimal, pub opened_ms: i64, pub closed_ms: i64, pub reason: String }
@@ -156,6 +179,11 @@ pub struct Engine {
     next_pos: u64,
     /// merge every buy of a pair into one position (owner option; default off = separate positions)
     pub merge_positions: bool,
+    pub risk: RiskLimits,
+    log: Vec<LogEntry>,
+    /// last trade price per pair (live P&L of positions, also of pairs not open in the window)
+    marks: BTreeMap<String, Decimal>,
+    last_manual: Option<(String, OrderSide, OrderKind, Decimal, i64)>,
     /// bumped on every change; the app saves the account when it moves
     pub version: u64,
 }
@@ -177,19 +205,44 @@ impl Engine {
         let mut balances = BTreeMap::new();
         balances.insert(quote.to_string(), start);
         Engine { fees, start_balance: (quote.to_string(), start), balances, lots: BTreeMap::new(), open: vec![], closed: vec![], fills: vec![], next_id: 1,
-            positions: vec![], closed_positions: vec![], next_pos: 1, merge_positions: false, version: 0 }
+            positions: vec![], closed_positions: vec![], next_pos: 1, merge_positions: false, risk: RiskLimits::default(), log: vec![], marks: BTreeMap::new(), last_manual: None, version: 0 }
     }
     /// Demo account as delivered: 10 000 USD, Coinbase US entry-tier fees.
     pub fn default_demo() -> Engine { Engine::new("USD", d("10000"), Fees::coinbase_us_entry()) }
 
     pub fn reset(&mut self) {
         let (q, s) = self.start_balance.clone();
-        let (v, merge) = (self.version, self.merge_positions);
+        let (v, merge, risk, mut log) = (self.version, self.merge_positions, self.risk.clone(), std::mem::take(&mut self.log));
         *self = Engine::new(&q, s, self.fees);
         self.merge_positions = merge;
+        self.risk = risk;
+        log.push(LogEntry { ts: log.last().map(|l| l.ts).unwrap_or(0), kind: "reset".into(), product: String::new(), detail: format!("{} {}", s, q) });
+        self.log = log;
         self.version = v + 1;
     }
     pub fn positions(&self) -> &[Position] { &self.positions }
+    pub fn log(&self) -> &[LogEntry] { &self.log }
+    pub fn mark(&self, product: &str) -> Option<Decimal> { self.marks.get(product).copied() }
+    pub fn note(&mut self, ts: i64, kind: &str, product: &str, detail: String) {
+        self.log.push(LogEntry { ts, kind: kind.to_string(), product: product.to_string(), detail });
+        if self.log.len() > KEEP_LOG { self.log.drain(..self.log.len() - KEEP_LOG); }
+    }
+    /// Start of "today" (local midnight per `risk.day_offset_min`) for `now_ms`.
+    pub fn day_start(&self, now_ms: i64) -> i64 {
+        let off = self.risk.day_offset_min as i64 * 60_000;
+        (now_ms + off).div_euclid(86_400_000) * 86_400_000 - off
+    }
+    /// Realized P&L of positions closed today, in the start currency's pairs (quote = start asset).
+    pub fn realized_today(&self, now_ms: i64) -> Decimal {
+        let from = self.day_start(now_ms);
+        let q = &self.start_balance.0;
+        self.closed_positions.iter().filter(|c| c.closed_ms >= from && split_product(&c.product).map(|(_, x)| x == q).unwrap_or(false))
+            .fold(Decimal::ZERO, |a, c| add(&a, &c.realized))
+    }
+    /// Daily loss limit reached: new positions are refused until local midnight.
+    pub fn loss_blocked(&self, now_ms: i64) -> bool {
+        match self.risk.max_daily_loss { Some(m) => sub(&Decimal::ZERO, &self.realized_today(now_ms)) >= m, None => false }
+    }
     pub fn closed_positions(&self) -> &[ClosedPosition] { &self.closed_positions }
 
     pub fn balance(&self, asset: &str) -> Decimal { self.balances.get(asset).copied().unwrap_or(Decimal::ZERO) }
@@ -218,6 +271,43 @@ impl Engine {
 
     /// Place an order. `asks` ascending and `bids` descending: (price, size) of the live book of `product`.
     pub fn place(&mut self, req: &OrderRequest, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<u64, Reject> {
+        let kind_text = match req.kind { OrderKind::Market => "market".to_string(), OrderKind::Limit(p) => format!("limit {p}") };
+        let what = format!("{} {} {}{}", req.side.as_str(), req.size.normalize(), kind_text, if req.reason.is_empty() { String::new() } else { format!(" ({})", req.reason) });
+        let r = if req.reason.is_empty() { self.risk_check(req, asks, bids, now_ms) } else { Ok(()) };
+        let r = r.and_then(|_| self.place_inner(req, asks, bids, now_ms));
+        match r {
+            Ok(id) => {
+                if req.reason.is_empty() { self.last_manual = Some((req.product.clone(), req.side, req.kind, req.size, now_ms)); }
+                let o = self.open.iter().chain(self.closed.iter().rev()).find(|o| o.id == id);
+                let fill = o.filter(|o| !o.filled.is_zero()).map(|o| format!(" → {} @ {}", o.filled, o.avg_price().unwrap_or(Decimal::ZERO))).unwrap_or_default();
+                let kind = match req.reason.as_str() { "tp" => "tp", "sl" => "sl", "panic" => "panic", "close" => "close", _ => "placed" };
+                self.note(now_ms, kind, &req.product, format!("#{id} {what}{fill}"));
+            }
+            Err(e) => self.note(now_ms, "rejected", &req.product, format!("{what}: {}", e.code())),
+        }
+        r
+    }
+
+    fn risk_check(&self, req: &OrderRequest, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<(), Reject> {
+        if let Some((p, sd, k, sz, ts)) = &self.last_manual {
+            if *p == req.product && *sd == req.side && *k == req.kind && *sz == req.size && now_ms - ts < self.risk.dup_ms { return Err(Reject::RiskDuplicate); }
+        }
+        if let Some(max) = self.risk.max_order_quote {
+            let px = match req.kind { OrderKind::Limit(p) => Some(p), OrderKind::Market => (if req.side == OrderSide::Buy { asks } else { bids }).first().map(|l| l.0) };
+            if let Some(px) = px { if mul(&req.size, &px) > max { return Err(Reject::RiskOrderSize); } }
+        }
+        if req.side == OrderSide::Buy {
+            if self.loss_blocked(now_ms) { return Err(Reject::RiskDailyLoss); }
+            if let Some(m) = self.risk.max_positions {
+                let joins = self.merge_positions && self.positions.iter().any(|p| p.product == req.product);
+                let pending = self.open.iter().filter(|o| o.side == OrderSide::Buy && o.pos.is_none()).count();
+                if !joins && (self.positions.len() + pending) as u32 >= m { return Err(Reject::RiskPositions); }
+            }
+        }
+        Ok(())
+    }
+
+    fn place_inner(&mut self, req: &OrderRequest, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<u64, Reject> {
         let (base, quote) = split_product(&req.product).ok_or(Reject::BadProduct)?;
         let (base, quote) = (base.to_string(), quote.to_string());
         let inc = if req.base_increment > Decimal::ZERO { req.base_increment } else { d("0.00000001") };
@@ -283,6 +373,8 @@ impl Engine {
         let i = self.open.iter().position(|o| o.id == id).ok_or(Reject::UnknownOrder)?;
         let mut o = self.open.remove(i);
         o.status = Status::Cancelled;
+        let ts = self.log.last().map(|l| l.ts).unwrap_or(o.created_ms);
+        self.note(ts, "cancelled", &o.product.clone(), format!("#{} {} {}", o.id, o.side.as_str(), o.remaining()));
         self.close(o);
         self.version += 1;
         Ok(())
@@ -306,6 +398,7 @@ impl Engine {
         req.tp_pct = old.tp_pct; req.sl_pct = old.sl_pct; req.reason = old.reason.clone();
         match self.place(&req, asks, bids, now_ms) {
             Ok(new_id) => {
+                self.note(now_ms, "moved", &old.product.clone(), format!("#{} → #{new_id} @ {new_price}", old.id));
                 let mut o = old;
                 o.status = Status::Cancelled;
                 // keep what the old order already filled visible in history
@@ -338,6 +431,9 @@ impl Engine {
         let p = self.positions.iter_mut().find(|p| p.id == id).ok_or(Reject::UnknownPosition)?;
         if let Some(v) = tp { if v.map(|x| x <= Decimal::ZERO).unwrap_or(false) { return Err(Reject::BadPrice); } p.tp = v; }
         if let Some(v) = sl { if v.map(|x| x <= Decimal::ZERO).unwrap_or(false) { return Err(Reject::BadPrice); } p.sl = v; }
+        let (product, tp_t, sl_t) = (p.product.clone(), p.tp.map(|x| x.to_string()).unwrap_or("—".into()), p.sl.map(|x| x.to_string()).unwrap_or("—".into()));
+        let ts = self.log.last().map(|l| l.ts).unwrap_or(0);
+        self.note(ts, "tpsl", &product, format!("#{id} TP {tp_t} SL {sl_t}"));
         self.version += 1;
         Ok(())
     }
@@ -357,8 +453,11 @@ impl Engine {
             k.qty = add(&k.qty, &p.qty).normalize(); k.cost = r8(add(&k.cost, &p.cost)); k.notional = r8(add(&k.notional, &p.notional)); k.realized = r8(add(&k.realized, &p.realized));
             for o in self.open.iter_mut() { if o.pos == Some(p.id) { o.pos = Some(k.id); } }
         }
+        let ts = self.log.last().map(|l| l.ts).unwrap_or(0);
+        let kid = self.positions[keep].id;
+        self.note(ts, "merged", &product, format!("{} → #{kid}", ids.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" + ")));
         self.version += 1;
-        Ok(self.positions[keep].id)
+        Ok(kid)
     }
 
     /// Split a position into `parts` equal positions (sizes floored to `base_increment`, the last one takes the rest).
@@ -387,6 +486,8 @@ impl Engine {
         let first = &mut self.positions[i];
         first.qty = rest_qty; first.cost = rest_cost; first.notional = rest_notional;
         for (k, p) in news.into_iter().enumerate() { self.positions.insert(i + 1 + k, p); }
+        let ts = self.log.last().map(|l| l.ts).unwrap_or(src.opened_ms);
+        self.note(ts, "split", &src.product, format!("#{} → {parts}", src.id));
         self.version += 1;
         Ok(ids)
     }
@@ -398,6 +499,18 @@ impl Engine {
         req.position = Some(id);
         req.reason = reason.to_string();
         self.place(&req, &[], bids, now_ms)
+    }
+
+    /// Would `check_triggers` close something at `last`? (lets the app fetch a book only when needed)
+    pub fn trigger_due(&self, product: &str, last: Decimal) -> bool {
+        self.positions.iter().any(|p| p.product == product && (p.sl.map(|v| last <= v).unwrap_or(false) || p.tp.map(|v| last >= v).unwrap_or(false)))
+    }
+    /// Pairs with open orders or positions (they need live trades even when not open in the window).
+    pub fn active_products(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.open.iter().map(|o| o.product.clone()).chain(self.positions.iter().map(|p| p.product.clone())).collect();
+        v.sort();
+        v.dedup();
+        v
     }
 
     /// TP / SL: after trades print at `last`, close positions of `product` whose take-profit or stop-loss was reached
@@ -416,6 +529,7 @@ impl Engine {
     /// A public trade printed on the venue: resting limit orders of that product may fill (maker).
     /// Returns true when something filled.
     pub fn on_trade(&mut self, product: &str, price: Decimal, size: Decimal, ts_ms: i64) -> bool {
+        self.marks.insert(product.to_string(), price);
         let mut changed = false;
         let mut i = 0;
         while i < self.open.len() {
@@ -434,6 +548,7 @@ impl Engine {
             if q > Decimal::ZERO {
                 let mut o = self.open[i].clone();
                 self.apply_fill(&mut o, l, q, Liquidity::Maker, ts_ms);
+                self.note(ts_ms, "filled", product, format!("#{} {} {q} @ {l}", o.id, o.side.as_str()));
                 changed = true;
                 if o.filled == o.size {
                     o.status = Status::Filled;
@@ -551,9 +666,9 @@ impl Engine {
     // --- restore (persist.rs) ---
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn restore(fees: Fees, start: (String, Decimal), balances: BTreeMap<String, Decimal>, lots: BTreeMap<String, Lot>, open: Vec<Order>, closed: Vec<Order>, fills: Vec<Fill>, next_id: u64,
-        positions: (Vec<Position>, Vec<ClosedPosition>, u64, bool)) -> Engine {
+        positions: (Vec<Position>, Vec<ClosedPosition>, u64, bool), risk: RiskLimits, log: Vec<LogEntry>) -> Engine {
         let (positions, closed_positions, next_pos, merge_positions) = positions;
-        Engine { fees, start_balance: start, balances, lots, open, closed, fills, next_id, positions, closed_positions, next_pos, merge_positions, version: 0 }
+        Engine { fees, start_balance: start, balances, lots, open, closed, fills, next_id, positions, closed_positions, next_pos, merge_positions, risk, log, marks: BTreeMap::new(), last_manual: None, version: 0 }
     }
     pub(crate) fn next_pos(&self) -> u64 { self.next_pos }
     pub(crate) fn next_id(&self) -> u64 { self.next_id }
@@ -561,8 +676,13 @@ impl Engine {
     pub(crate) fn raw_lots(&self) -> &BTreeMap<String, Lot> { &self.lots }
 }
 
-/// JSON for the UI.
+/// JSON for the UI ("today" counted from the last activity; the app uses `state_json_at` with the clock).
 pub fn state_json(e: &Engine) -> String {
+    let now = e.log.last().map(|l| l.ts).unwrap_or(0).max(e.fills.last().map(|f| f.ts_ms).unwrap_or(0));
+    state_json_at(e, now)
+}
+
+pub fn state_json_at(e: &Engine, now: i64) -> String {
     fn esc(s: &str) -> String { let mut o = String::from("\""); for c in s.chars() { match c { '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)), c => o.push(c) } } o.push('"'); o }
     fn dq(x: &Decimal) -> String { format!("\"{}\"", x.normalize()) }
     let kind = |k: &OrderKind| match k { OrderKind::Market => ("\"market\"".to_string(), "null".to_string()), OrderKind::Limit(p) => ("\"limit\"".to_string(), dq(p)) };
@@ -582,7 +702,13 @@ pub fn state_json(e: &Engine) -> String {
         p.id, esc(&p.product), dq(&p.qty), dq(&p.cost), p.entry().map(|x| dq(&x)).unwrap_or("null".into()), opt(&p.tp), opt(&p.sl), dq(&p.realized), p.opened_ms)).collect();
     let pos_closed: Vec<String> = e.closed_positions.iter().rev().take(100).map(|p| format!("{{\"id\":{},\"product\":{},\"qty\":{},\"entry\":{},\"exit\":{},\"realized\":{},\"opened\":{},\"closed\":{},\"reason\":{}}}",
         p.id, esc(&p.product), dq(&p.qty), dq(&p.entry), dq(&p.exit), dq(&p.realized), p.opened_ms, p.closed_ms, esc(&p.reason))).collect();
-    let extra = format!(",\"open_positions\":[{}],\"closed_positions\":[{}],\"merge_positions\":{}", pos_open.join(","), pos_closed.join(","), e.merge_positions);
+    let logs: Vec<String> = e.log.iter().rev().take(300).map(|l| format!("{{\"ts\":{},\"kind\":{},\"product\":{},\"detail\":{}}}", l.ts, esc(&l.kind), esc(&l.product), esc(&l.detail))).collect();
+    let marks: Vec<String> = e.marks.iter().map(|(p, v)| format!("{}:{}", esc(p), dq(v))).collect();
+    let r = &e.risk;
+    let risk = format!("{{\"max_order_quote\":{},\"max_daily_loss\":{},\"max_positions\":{},\"dup_ms\":{},\"day_offset_min\":{}}}",
+        opt(&r.max_order_quote), opt(&r.max_daily_loss), r.max_positions.map(|x| x.to_string()).unwrap_or("null".into()), r.dup_ms, r.day_offset_min);
+    let extra = format!(",\"open_positions\":[{}],\"closed_positions\":[{}],\"merge_positions\":{},\"log\":[{}],\"marks\":{{{}}},\"risk\":{},\"realized_today\":{},\"day_start\":{},\"loss_blocked\":{}",
+        pos_open.join(","), pos_closed.join(","), e.merge_positions, logs.join(","), marks.join(","), risk, dq(&e.realized_today(now)), e.day_start(now), e.loss_blocked(now));
     let body = format!("{{\"v\":1,\"start\":{{\"asset\":{},\"amount\":{}}},\"fees\":{{\"maker\":{},\"taker\":{}}},\"balances\":[{}],\"positions\":[{}],\"open\":[{}],\"closed\":[{}],\"fills\":[{}],\"version\":{}}}",
         esc(&e.start_balance.0), dq(&e.start_balance.1), dq(&e.fees.maker), dq(&e.fees.taker), bal.join(","), lots.join(","), open.join(","), closed.join(","), fills.join(","), e.version);
     format!("{}{}}}", &body[..body.len() - 1], extra)

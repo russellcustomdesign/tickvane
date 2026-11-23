@@ -1,0 +1,86 @@
+// Background watch (M2): pairs with open demo orders or positions that are not open in the window still get
+// their public trades (one WebSocket, market_trades for all of them). Resting limits fill, TP/SL trigger
+// (a public REST book is fetched for the market exit), live prices for P&L, and the trades are recorded.
+use crate::demo::{now_ms, DemoState};
+use crate::feed::FeedState;
+use adapter_coinbase_public::{self as cb, rest, Channel, Event};
+use futures_util::{SinkExt, StreamExt};
+use std::collections::BTreeSet;
+use std::time::Duration;
+use tauri::{AppHandle, Manager};
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+fn wanted(app: &AppHandle) -> BTreeSet<String> {
+    let mut open_pair: Option<String> = None;
+    if let Some(f) = app.try_state::<FeedState>() {
+        if let Ok(c) = f.current.lock() { open_pair = c.as_ref().map(|(p, _)| p.clone()); }
+    }
+    let mut all: Vec<String> = vec![];
+    if let Some(d) = app.try_state::<DemoState>() {
+        if let Ok(e) = d.engine.lock() { all = e.active_products(); }
+    }
+    all.into_iter().filter(|p| Some(p) != open_pair.as_ref()).collect()
+}
+
+pub async fn run(app: AppHandle) {
+    let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(10)).build().ok();
+    loop {
+        let set = wanted(&app);
+        if set.is_empty() { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
+        let Ok((ws, _)) = connect_async(cb::PUBLIC_WS_URL).await else { tokio::time::sleep(Duration::from_secs(5)).await; continue };
+        let (mut tx, mut rx) = ws.split();
+        let ids: Vec<&str> = set.iter().map(String::as_str).collect();
+        let mut ok = true;
+        for ch in [Channel::Heartbeats, Channel::MarketTrades] {
+            if tx.send(Message::Text(cb::subscribe_message(ch, &ids, true).into())).await.is_err() { ok = false; break; }
+        }
+        if !ok { tokio::time::sleep(Duration::from_secs(5)).await; continue; }
+        let mut check = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tokio::select! {
+                msg = rx.next() => match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        let Ok(m) = cb::parse_message(text.as_str()) else { continue };
+                        for ev in m.events {
+                            let Event::Trades { trades, snapshot } = ev else { continue };
+                            if snapshot { continue; } // the first message repeats recent history
+                            let mut by_pair: std::collections::BTreeMap<String, Vec<domain_types::TradeEvent>> = Default::default();
+                            for t in trades { by_pair.entry(t.instrument.native_id().to_string()).or_default().push(t); }
+                            for (product, ts) in by_pair {
+                                if !set.contains(&product) { continue; }
+                                crate::record::trades(&app, &product, &ts);
+                                on_trades(&app, &product, &ts, client.as_ref()).await;
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(_)) => {}
+                },
+                _ = check.tick() => { if wanted(&app) != set { break; } }
+            }
+        }
+        let _ = tx.close().await;
+    }
+}
+
+async fn on_trades(app: &AppHandle, product: &str, trades: &[domain_types::TradeEvent], client: Option<&reqwest::Client>) {
+    let Some(st) = app.try_state::<DemoState>() else { return };
+    let fresh = st.unseen(trades);
+    let mut due: Option<domain_types::Decimal> = None;
+    if let Ok(mut e) = st.engine.lock() {
+        let mut changed = false;
+        for t in &fresh { changed |= e.on_trade(product, t.price, t.size, (t.ts_exchange / 1_000_000) as i64); }
+        if changed { st.save(&e); }
+        if let Some(t) = trades.last() { if e.trigger_due(product, t.price) { due = Some(t.price); } }
+    }
+    // TP / SL reached on a pair that is not open: fetch its book and close at market
+    let (Some(last), Some(client)) = (due, client) else { return };
+    let Ok(resp) = client.get(rest::product_book_url(product, 500)).send().await else { return };
+    let Ok(body) = resp.text().await else { return };
+    let Ok((bids, _)) = rest::parse_product_book(&body) else { return };
+    let (bi, qi) = st.incs_of(product);
+    // the `;` ends the statement so the lock's temporary is dropped before `st` (Rust 2021 tail-expression rule)
+    if let Ok(mut e) = st.engine.lock() {
+        if e.check_triggers(product, last, bi, qi, &bids, now_ms()) > 0 { st.save(&e); }
+    };
+}

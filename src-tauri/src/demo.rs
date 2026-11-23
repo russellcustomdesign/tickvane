@@ -4,7 +4,7 @@ use crate::feed::FeedState;
 use domain_types::{Decimal, TradeEvent};
 use market_ingestion::MarketSession;
 use std::collections::HashMap;
-use execution_engine::{persist, state_json, Engine, OrderKind, OrderRequest, OrderSide};
+use execution_engine::{persist, state_json_at, Engine, OrderKind, OrderRequest, OrderSide, RiskLimits};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -13,19 +13,28 @@ use tauri::{AppHandle, Manager, State};
 const FILL_DEPTH: usize = 1_000;
 
 pub struct DemoState {
-    engine: Mutex<Engine>,
+    pub engine: Mutex<Engine>,
     path: Option<PathBuf>,
     /// price / size increments per pair, remembered from placed orders (TP/SL market exits need them)
     incs: Mutex<HashMap<String, (Decimal, Decimal)>>,
+    /// trade ids already applied (the open-pair feed and the background watch can overlap for a moment)
+    seen: Mutex<market_ingestion::Dedup>,
 }
 
 impl DemoState {
     pub fn load(app: &AppHandle) -> DemoState {
         let path = app.path().config_dir().ok().map(|d| d.join("Tickvane").join("demo-account.txt"));
         let engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(Engine::default_demo);
-        DemoState { engine: Mutex::new(engine), path, incs: Mutex::new(HashMap::new()) }
+        DemoState { engine: Mutex::new(engine), path, incs: Mutex::new(HashMap::new()), seen: Mutex::new(market_ingestion::Dedup::new(20_000)) }
     }
-    fn save(&self, e: &Engine) {
+    /// Trades not applied yet (by venue trade id).
+    pub fn unseen<'a>(&self, trades: &'a [TradeEvent]) -> Vec<&'a TradeEvent> {
+        match self.seen.lock() { Ok(mut d) => trades.iter().filter(|t| d.insert(&t.trade_id)).collect(), Err(_) => trades.iter().collect() }
+    }
+    pub fn incs_of(&self, product: &str) -> (Decimal, Decimal) {
+        self.incs.lock().ok().and_then(|m| m.get(product).copied()).unwrap_or((execution_engine::d("0.00000001"), execution_engine::d("0.01")))
+    }
+    pub fn save(&self, e: &Engine) {
         if let Some(p) = &self.path {
             if let Some(dir) = p.parent() { let _ = std::fs::create_dir_all(dir); }
             let tmp = p.with_extension("txt.tmp");
@@ -34,7 +43,7 @@ impl DemoState {
     }
 }
 
-fn now_ms() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
+pub fn now_ms() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 
 /// New public trades of the open pair: resting limit orders may fill, then TP / SL may trigger (at market).
 pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session: &MarketSession) {
@@ -44,10 +53,10 @@ pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session:
     let has_stops = e.positions().iter().any(|p| p.product == product && (p.tp.is_some() || p.sl.is_some()));
     if !has_orders && !has_stops { return; }
     let mut changed = false;
-    for t in trades { changed |= e.on_trade(product, t.price, t.size, (t.ts_exchange / 1_000_000) as i64); }
+    for t in st.unseen(trades) { changed |= e.on_trade(product, t.price, t.size, (t.ts_exchange / 1_000_000) as i64); }
     if has_stops {
         if let Some(last) = trades.last() {
-            let (bi, qi) = st.incs.lock().ok().and_then(|m| m.get(product).copied()).unwrap_or((execution_engine::d("0.00000001"), execution_engine::d("0.01")));
+            let (bi, qi) = st.incs_of(product);
             let bids = session.book_levels(FILL_DEPTH).1;
             changed |= e.check_triggers(product, last.price, bi, qi, &bids, now_ms()) > 0;
         }
@@ -57,7 +66,7 @@ pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session:
 
 #[tauri::command]
 pub fn demo_state(st: State<'_, DemoState>) -> Result<String, String> {
-    st.engine.lock().map(|e| state_json(&e)).map_err(|_| "busy".into())
+    st.engine.lock().map(|e| state_json_at(&e, now_ms())).map_err(|_| "busy".into())
 }
 
 /// Place a demo order on the product open in the window. Errors are codes: "demo.error.<code>".
@@ -81,7 +90,7 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.place(&req, &asks, &bids, now_ms()).map_err(|r| r.code().to_string())?;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 type Levels = Vec<(Decimal, Decimal)>;
@@ -111,7 +120,7 @@ pub fn demo_move(st: State<'_, DemoState>, feed: State<'_, FeedState>, id: u64, 
     e = st.engine.lock().map_err(|_| "busy")?;
     e.move_order(id, p, bi, qi, &asks, &bids, now_ms()).map_err(|r| r.code().to_string())?;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 /// Panic: cancel all orders of the pair and sell all of its coin at market.
@@ -124,20 +133,34 @@ pub fn demo_panic(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     let r = e.panic(&product, bi, qi, &bids, now_ms());
     st.save(&e);
     // orders are cancelled even when the sale is refused (e.g. no book): the next state poll shows that
-    r.map(|_| state_json(&e)).map_err(|x| x.code().to_string())
+    r.map(|_| state_json_at(&e, now_ms())).map_err(|x| x.code().to_string())
 }
 
-/// Close one position at market (pair must be open in the window).
+/// Close one position at market: against the live book of the open pair, otherwise a fresh public REST book.
 #[tauri::command]
-pub fn demo_close_position(st: State<'_, DemoState>, feed: State<'_, FeedState>, id: u64, base_inc: String, quote_inc: String) -> Result<String, String> {
+pub async fn demo_close_position(app: AppHandle, id: u64, base_inc: String, quote_inc: String) -> Result<String, String> {
     let dec = |s: &str| Decimal::parse(s.trim()).map_err(|_| "bad_product".to_string());
     let (bi, qi) = (dec(&base_inc)?, dec(&quote_inc)?);
-    let product = st.engine.lock().map_err(|_| "busy")?.positions().iter().find(|p| p.id == id).map(|p| p.product.clone()).ok_or("unknown_position")?;
-    let (_, bids) = live_book(&feed, &product)?;
+    let product = {
+        let st = app.state::<DemoState>();
+        let e = st.engine.lock().map_err(|_| "busy")?;
+        let found = e.positions().iter().find(|p| p.id == id).map(|p| p.product.clone());
+        found.ok_or("unknown_position")?
+    };
+    let live = { let feed = app.state::<FeedState>(); live_book(&feed, &product) };
+    let bids = match live {
+        Ok((_, b)) => b,
+        Err(_) => {
+            let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(std::time::Duration::from_secs(10)).build().map_err(|_| "no_liquidity")?;
+            let body = client.get(adapter_coinbase_public::rest::product_book_url(&product, 500)).send().await.map_err(|_| "no_liquidity")?.text().await.map_err(|_| "no_liquidity")?;
+            adapter_coinbase_public::rest::parse_product_book(&body).map_err(|_| "no_liquidity")?.0
+        }
+    };
+    let st = app.state::<DemoState>();
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.close_position(id, bi, qi, &bids, now_ms(), "close").map_err(|r| r.code().to_string())?;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 /// Set TP / SL of a position: price text, "" to clear, null to leave as is.
@@ -147,7 +170,7 @@ pub fn demo_set_tpsl(st: State<'_, DemoState>, id: u64, tp: Option<String>, sl: 
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.set_tp_sl(id, conv(tp)?, conv(sl)?).map_err(|r| r.code().to_string())?;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 /// Split a position into `parts` equal positions (to close it piece by piece).
@@ -157,7 +180,7 @@ pub fn demo_split(st: State<'_, DemoState>, id: u64, parts: u32, base_inc: Strin
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.split(id, parts, bi).map_err(|r| r.code().to_string())?;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 #[tauri::command]
@@ -165,7 +188,7 @@ pub fn demo_merge(st: State<'_, DemoState>, ids: Vec<u64>) -> Result<String, Str
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.merge(&ids).map_err(|r| r.code().to_string())?;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 /// Merge every new buy of a pair into its open position (true) or keep each buy separate (false).
@@ -175,7 +198,7 @@ pub fn demo_set_merge(st: State<'_, DemoState>, on: bool) -> Result<String, Stri
     e.merge_positions = on;
     e.version += 1;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 #[tauri::command]
@@ -183,7 +206,7 @@ pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> 
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.cancel(id).map_err(|r| r.code().to_string())?;
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }
 
 /// Cancel all open demo orders (`product` = only that product).
@@ -192,7 +215,22 @@ pub fn demo_cancel_all(st: State<'_, DemoState>, product: Option<String>) -> Res
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.cancel_all(product.as_deref());
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
+}
+
+/// Risk limits: amounts as text ("" = off), positions count (0 = off), double-click guard in ms,
+/// the owner's UTC offset in minutes (for "today").
+#[tauri::command]
+pub fn demo_set_risk(st: State<'_, DemoState>, max_order: String, max_loss: String, max_positions: u32, dup_ms: i64, day_offset_min: i32) -> Result<String, String> {
+    let amt = |v: &str| -> Result<Option<Decimal>, String> { let v = v.trim(); if v.is_empty() { Ok(None) } else { Decimal::parse(v).map(Some).map_err(|_| "bad_price".to_string()) } };
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.risk = RiskLimits { max_order_quote: amt(&max_order)?, max_daily_loss: amt(&max_loss)?, max_positions: if max_positions == 0 { None } else { Some(max_positions) },
+        dup_ms: dup_ms.clamp(0, 10_000), day_offset_min: day_offset_min.clamp(-14 * 60, 14 * 60) };
+    let detail = format!("order ≤ {} · day loss ≤ {} · positions ≤ {}", max_order, max_loss, max_positions);
+    e.note(now_ms(), "risk", "", detail);
+    e.version += 1;
+    st.save(&e);
+    Ok(state_json_at(&e, now_ms()))
 }
 
 /// Back to the start balance: cancels orders, clears history.
@@ -201,5 +239,5 @@ pub fn demo_reset(st: State<'_, DemoState>) -> Result<String, String> {
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.reset();
     st.save(&e);
-    Ok(state_json(&e))
+    Ok(state_json_at(&e, now_ms()))
 }

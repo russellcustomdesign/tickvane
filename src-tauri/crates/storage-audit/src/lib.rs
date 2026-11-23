@@ -4,12 +4,14 @@
 pub mod audit;
 pub mod migrate;
 pub mod redact;
+pub mod recorder;
 pub mod settings_file;
 pub mod sha256;
 
 pub use audit::{verify_lines, AuditError, AuditLog, AuditRecord, AuditSink, FileSink, MemorySink, GENESIS};
 pub use migrate::{migrate, validate, MigrateError, Migration, SqlExec};
 pub use redact::{redact, MASK};
+pub use recorder::TradeRecorder;
 pub use settings_file::SettingsFile;
 pub use sha256::{sha256_hex, Sha256};
 
