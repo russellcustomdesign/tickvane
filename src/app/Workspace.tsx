@@ -118,14 +118,30 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   // ---- demo trading from the chart / book with hotkeys
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hintsOpen, setHintsOpen] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; sticky?: boolean } | null>(null);
+  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   const msgTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flash = (ok: boolean, text: string) => {
     setMsg({ ok, text });
     if (msgTimer.current) clearTimeout(msgTimer.current);
     msgTimer.current = setTimeout(() => setMsg(null), 5000);
   };
-  const fail = (e: unknown) => { flash(false, t(`demo.error.${errorCode(e)}`)); demo.refresh(); };
+  const fail = (e: unknown) => {
+    const code = errorCode(e);
+    if (code.startsWith("risk_")) {
+      // risk refusals stay until dismissed or the next successful action: the owner must see why nothing happens
+      const r = demo.state?.risk;
+      const asset = demo.state?.start.asset ?? "USD";
+      const text = code === "risk_order_size" && r?.max_order_quote ? t("risk.refused_order", { size: prefs.orderSize, max: r.max_order_quote, asset })
+        : code === "risk_daily_loss" && r?.max_daily_loss ? t("risk.refused_loss", { max: r.max_daily_loss, asset })
+        : code === "risk_positions" && r?.max_positions ? t("risk.refused_positions", { max: r.max_positions })
+        : t(`demo.error.${code}`);
+      if (msgTimer.current) clearTimeout(msgTimer.current);
+      setMsg({ ok: false, text, sticky: code !== "risk_duplicate" });
+      if (code === "risk_duplicate") msgTimer.current = setTimeout(() => setMsg(null), 5000);
+    } else flash(false, t(`demo.error.${code}`));
+    demo.refresh();
+  };
   const done = (s: DemoState, text: string) => { demo.setState(s); flash(true, text); };
   const base = product.split("-")[0] ?? "";
   const priceText = (p: number) => {
@@ -279,7 +295,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         adder={<InstrumentPicker current={product} products={products} error={productsError} favorites={favorites} onPick={onProduct} onToggleFavorite={onToggleFavorite} label="+" buttonTitle={t("tabs.add")} />} />
 
       <TradeBar quote={quote} presets={prefs.presets} size={prefs.orderSize} onSize={prefs.onOrderSize} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
-        onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg}
+        onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} onDismiss={() => setMsg(null)} onOpenRisk={() => { setSettingsTab("risk"); setSettingsOpen(true); setMsg(null); }}
         tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} lossBlocked={!!demo.state?.loss_blocked} realizedToday={demo.state?.realized_today ?? null} startAsset={demo.state?.start.asset ?? "USD"} />
 
       <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
@@ -337,7 +353,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           onClosePosition={splitTarget.product === product ? () => closePosition(splitTarget.id) : undefined} />
       )}
       {settingsOpen && (
-        <SettingsDialog onClose={() => setSettingsOpen(false)} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
+        <SettingsDialog initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
           presets={prefs.presets} onPresets={prefs.onPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}
           demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)}
           onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)}

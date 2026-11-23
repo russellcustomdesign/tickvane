@@ -70,7 +70,7 @@ async fn on_trades(app: &AppHandle, product: &str, trades: &[domain_types::Trade
     if let Ok(mut e) = st.engine.lock() {
         let mut changed = false;
         for t in &fresh { changed |= e.on_trade(product, t.price, t.size, (t.ts_exchange / 1_000_000) as i64); }
-        if changed { st.save(&e); }
+        if changed { st.save(&mut e); }
         if let Some(t) = trades.last() { if e.trigger_due(product, t.price) { due = Some(t.price); } }
     }
     // TP / SL reached on a pair that is not open: fetch its book and close at market
@@ -81,6 +81,6 @@ async fn on_trades(app: &AppHandle, product: &str, trades: &[domain_types::Trade
     let (bi, qi) = st.incs_of(product);
     // the `;` ends the statement so the lock's temporary is dropped before `st` (Rust 2021 tail-expression rule)
     if let Ok(mut e) = st.engine.lock() {
-        if e.check_triggers(product, last, bi, qi, &bids, now_ms()) > 0 { st.save(&e); }
+        if e.check_triggers(product, last, bi, qi, &bids, now_ms()) > 0 { st.save(&mut e); }
     };
 }

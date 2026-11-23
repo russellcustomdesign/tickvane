@@ -14,6 +14,7 @@ pub fn save(e: &Engine) -> String {
     out.push(format!("next\t{}", e.next_id()));
     out.push(format!("nextpos\t{}", e.next_pos()));
     out.push(format!("merge\t{}", if e.merge_positions { 1 } else { 0 }));
+    out.push(format!("journal\t{}\t{}", e.log_total, e.journaled));
     let r = &e.risk;
     out.push(format!("risk\t{}\t{}\t{}\t{}\t{}", opt(&r.max_order_quote), opt(&r.max_daily_loss), r.max_positions.map(|x| x.to_string()).unwrap_or_else(|| "-".into()), r.dup_ms, r.day_offset_min));
     for (a, v) in e.raw_balances() { out.push(format!("bal\t{a}\t{v}")); }
@@ -47,6 +48,7 @@ pub fn load(text: &str) -> Result<Engine, String> {
     let (mut positions, mut closed_pos) = (vec![], vec![]);
     let mut risk = RiskLimits::default();
     let mut log = vec![];
+    let mut journal: Option<(u64, u64)> = None;
     for line in lines {
         let f: Vec<&str> = line.split('\t').collect();
         match f.as_slice() {
@@ -55,6 +57,7 @@ pub fn load(text: &str) -> Result<Engine, String> {
             ["next", n] => next = int(n)? as u64,
             ["nextpos", n] => next_pos = int(n)? as u64,
             ["merge", m] => merge = *m == "1",
+            ["journal", t, j] => journal = Some((int(t)? as u64, int(j)? as u64)),
             ["risk", mo, ml, mp, dup, off] => risk = RiskLimits { max_order_quote: odec(mo)?, max_daily_loss: odec(ml)?,
                 max_positions: if *mp == "-" { None } else { Some(int(mp)? as u32) }, dup_ms: int(dup)?, day_offset_min: int(off)? as i32 },
             ["log", ts, kind, product, detail] => log.push(LogEntry { ts: int(ts)?, kind: text_of(kind), product: text_of(product), detail: text_of(detail) }),
@@ -91,5 +94,11 @@ pub fn load(text: &str) -> Result<Engine, String> {
             }
         }
     }
-    Ok(Engine::restore(fees, start, bal, lots, open, closed, fills, next, (positions, closed_pos, next_pos, merge), risk, log))
+    let n = log.len() as u64;
+    let mut e = Engine::restore(fees, start, bal, lots, open, closed, fills, next, (positions, closed_pos, next_pos, merge), risk, log);
+    // accounts saved before the journal existed: the kept history goes into the journal once
+    let (total, journaled) = journal.unwrap_or((n, 0));
+    e.log_total = total.max(n);
+    e.journaled = journaled.min(e.log_total);
+    Ok(e)
 }

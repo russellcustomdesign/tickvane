@@ -288,4 +288,7 @@ button.ghost.small { font-size: 12px; padding: 2px 8px; }
 .tbl.log tr.log-rejected td { color: var(--down); } .tbl.log tr.log-tp td:nth-child(2) { color: var(--up); } .tbl.log tr.log-sl td:nth-child(2) { color: var(--down); }
 .form input:not([type=checkbox]) { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; color: var(--ink); font: 13px var(--mono); max-width: 200px; }
 .mono { font-family: var(--mono); word-break: break-all; }
+.tb-refusal { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; border-radius: 6px; color: #fff; background: var(--down); max-width: 560px; }
+.tb-refusal .link { background: none; border: 0; color: #fff; text-decoration: underline; cursor: pointer; padding: 0; font: inherit; white-space: nowrap; }
+.tb-refusal .x { background: none; border: 0; color: #fff; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
 .tb-msg { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

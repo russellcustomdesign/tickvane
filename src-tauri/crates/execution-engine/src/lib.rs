@@ -12,6 +12,7 @@
 use domain_types::{Decimal, Rounding};
 use std::collections::BTreeMap;
 
+pub mod journal;
 pub mod persist;
 
 pub const CONTRACT_VERSION: u32 = 1;
@@ -186,7 +187,18 @@ pub struct Engine {
     last_manual: Option<(String, OrderSide, OrderKind, Decimal, i64)>,
     /// bumped on every change; the app saves the account when it moves
     pub version: u64,
+    /// log entries ever written / already copied to the journal files (persisted)
+    log_total: u64,
+    journaled: u64,
+    /// positions closed since the journal was last written (not persisted: the app writes them on the same save)
+    pending_closed: Vec<ClosedPosition>,
+    /// wall clock of the current action (ms), for log times of actions that take no time argument
+    clock: i64,
 }
+
+/// What happened since the journal files were last written.
+#[derive(Debug, Clone, Default)]
+pub struct JournalBatch { pub events: Vec<LogEntry>, pub closed: Vec<ClosedPosition> }
 
 pub fn d(s: &str) -> Decimal { Decimal::parse(s).unwrap_or(Decimal::ZERO) }
 fn r8(x: Decimal) -> Decimal { x.round(8, Rounding::HalfEven).unwrap_or(x).normalize() }
@@ -205,19 +217,23 @@ impl Engine {
         let mut balances = BTreeMap::new();
         balances.insert(quote.to_string(), start);
         Engine { fees, start_balance: (quote.to_string(), start), balances, lots: BTreeMap::new(), open: vec![], closed: vec![], fills: vec![], next_id: 1,
-            positions: vec![], closed_positions: vec![], next_pos: 1, merge_positions: false, risk: RiskLimits::default(), log: vec![], marks: BTreeMap::new(), last_manual: None, version: 0 }
+            positions: vec![], closed_positions: vec![], next_pos: 1, merge_positions: false, risk: RiskLimits::default(), log: vec![], marks: BTreeMap::new(), last_manual: None, version: 0,
+            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0 }
     }
     /// Demo account as delivered: 10 000 USD, Coinbase US entry-tier fees.
     pub fn default_demo() -> Engine { Engine::new("USD", d("10000"), Fees::coinbase_us_entry()) }
 
     pub fn reset(&mut self) {
         let (q, s) = self.start_balance.clone();
-        let (v, merge, risk, mut log) = (self.version, self.merge_positions, self.risk.clone(), std::mem::take(&mut self.log));
+        let (ts, clock) = (self.now_or(0), self.clock);
+        let (v, merge, risk, log) = (self.version, self.merge_positions, self.risk.clone(), std::mem::take(&mut self.log));
+        let (total, journaled, pending) = (self.log_total, self.journaled, std::mem::take(&mut self.pending_closed));
         *self = Engine::new(&q, s, self.fees);
+        self.clock = clock;
         self.merge_positions = merge;
         self.risk = risk;
-        log.push(LogEntry { ts: log.last().map(|l| l.ts).unwrap_or(0), kind: "reset".into(), product: String::new(), detail: format!("{} {}", s, q) });
-        self.log = log;
+        (self.log, self.log_total, self.journaled, self.pending_closed) = (log, total, journaled, pending);
+        self.note(ts, "reset", "", format!("{} {}", s, q));
         self.version = v + 1;
     }
     pub fn positions(&self) -> &[Position] { &self.positions }
@@ -225,7 +241,18 @@ impl Engine {
     pub fn mark(&self, product: &str) -> Option<Decimal> { self.marks.get(product).copied() }
     pub fn note(&mut self, ts: i64, kind: &str, product: &str, detail: String) {
         self.log.push(LogEntry { ts, kind: kind.to_string(), product: product.to_string(), detail });
+        self.log_total += 1;
         if self.log.len() > KEEP_LOG { self.log.drain(..self.log.len() - KEEP_LOG); }
+    }
+    /// Set the wall clock before an action without a time argument (cancel, TP/SL, merge, split).
+    pub fn set_clock(&mut self, now_ms: i64) { self.clock = self.clock.max(now_ms); }
+    fn now_or(&self, fallback: i64) -> i64 { self.clock.max(self.log.last().map(|l| l.ts).unwrap_or(fallback)) }
+    /// Log entries and closed positions not yet written to the journal files; marks them written.
+    pub fn take_journal(&mut self) -> JournalBatch {
+        let n = (self.log_total.saturating_sub(self.journaled) as usize).min(self.log.len());
+        let events = self.log[self.log.len() - n..].to_vec();
+        self.journaled = self.log_total;
+        JournalBatch { events, closed: std::mem::take(&mut self.pending_closed) }
     }
     /// Start of "today" (local midnight per `risk.day_offset_min`) for `now_ms`.
     pub fn day_start(&self, now_ms: i64) -> i64 {
@@ -273,6 +300,7 @@ impl Engine {
     pub fn place(&mut self, req: &OrderRequest, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<u64, Reject> {
         let kind_text = match req.kind { OrderKind::Market => "market".to_string(), OrderKind::Limit(p) => format!("limit {p}") };
         let what = format!("{} {} {}{}", req.side.as_str(), req.size.normalize(), kind_text, if req.reason.is_empty() { String::new() } else { format!(" ({})", req.reason) });
+        self.set_clock(now_ms);
         let r = if req.reason.is_empty() { self.risk_check(req, asks, bids, now_ms) } else { Ok(()) };
         let r = r.and_then(|_| self.place_inner(req, asks, bids, now_ms));
         match r {
@@ -373,7 +401,7 @@ impl Engine {
         let i = self.open.iter().position(|o| o.id == id).ok_or(Reject::UnknownOrder)?;
         let mut o = self.open.remove(i);
         o.status = Status::Cancelled;
-        let ts = self.log.last().map(|l| l.ts).unwrap_or(o.created_ms);
+        let ts = self.now_or(o.created_ms);
         self.note(ts, "cancelled", &o.product.clone(), format!("#{} {} {}", o.id, o.side.as_str(), o.remaining()));
         self.close(o);
         self.version += 1;
@@ -432,7 +460,7 @@ impl Engine {
         if let Some(v) = tp { if v.map(|x| x <= Decimal::ZERO).unwrap_or(false) { return Err(Reject::BadPrice); } p.tp = v; }
         if let Some(v) = sl { if v.map(|x| x <= Decimal::ZERO).unwrap_or(false) { return Err(Reject::BadPrice); } p.sl = v; }
         let (product, tp_t, sl_t) = (p.product.clone(), p.tp.map(|x| x.to_string()).unwrap_or("—".into()), p.sl.map(|x| x.to_string()).unwrap_or("—".into()));
-        let ts = self.log.last().map(|l| l.ts).unwrap_or(0);
+        let ts = self.now_or(0);
         self.note(ts, "tpsl", &product, format!("#{id} TP {tp_t} SL {sl_t}"));
         self.version += 1;
         Ok(())
@@ -453,7 +481,7 @@ impl Engine {
             k.qty = add(&k.qty, &p.qty).normalize(); k.cost = r8(add(&k.cost, &p.cost)); k.notional = r8(add(&k.notional, &p.notional)); k.realized = r8(add(&k.realized, &p.realized));
             for o in self.open.iter_mut() { if o.pos == Some(p.id) { o.pos = Some(k.id); } }
         }
-        let ts = self.log.last().map(|l| l.ts).unwrap_or(0);
+        let ts = self.now_or(0);
         let kid = self.positions[keep].id;
         self.note(ts, "merged", &product, format!("{} → #{kid}", ids.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" + ")));
         self.version += 1;
@@ -486,7 +514,7 @@ impl Engine {
         let first = &mut self.positions[i];
         first.qty = rest_qty; first.cost = rest_cost; first.notional = rest_notional;
         for (k, p) in news.into_iter().enumerate() { self.positions.insert(i + 1 + k, p); }
-        let ts = self.log.last().map(|l| l.ts).unwrap_or(src.opened_ms);
+        let ts = self.now_or(src.opened_ms);
         self.note(ts, "split", &src.product, format!("#{} → {parts}", src.id));
         self.version += 1;
         Ok(ids)
@@ -602,9 +630,11 @@ impl Engine {
     fn position_buy(&mut self, o: &mut Order, q: Decimal, notional: Decimal, fee: Decimal, ts: i64) {
         let existing = o.pos.and_then(|pid| self.positions.iter().position(|p| p.id == pid))
             .or_else(|| if self.merge_positions { self.positions.iter().position(|p| p.product == o.product) } else { None });
+        let mut opened = false;
         let i = match existing {
             Some(i) => i,
             None => {
+                opened = true;
                 let id = self.next_pos;
                 self.next_pos += 1;
                 self.positions.push(Position { id, product: o.product.clone(), qty: Decimal::ZERO, cost: Decimal::ZERO, notional: Decimal::ZERO, opened_ms: ts, tp: None, sl: None, realized: Decimal::ZERO });
@@ -621,6 +651,12 @@ impl Engine {
             if let Some(t) = o.tp_pct { p.tp = Some(r8(entry.mul(&add(&one, &t)).unwrap_or(entry))); }
             if let Some(s) = o.sl_pct { p.sl = Some(r8(entry.mul(&sub(&one, &s)).unwrap_or(entry))); }
         }
+        if opened {
+            let (pid, product) = (p.id, p.product.clone());
+            let tpsl = match (p.tp, p.sl) { (None, None) => String::new(), (t, s) => format!(" TP {} SL {}", t.map(|x| x.to_string()).unwrap_or("-".into()), s.map(|x| x.to_string()).unwrap_or("-".into())) };
+            let detail = format!("pos {pid} {q} @ {} (#{}){tpsl}", p.entry().unwrap_or(Decimal::ZERO), o.id);
+            self.note(ts, "pos_opened", &product, detail);
+        }
     }
 
     /// A sell fill closes the targeted position first, then the oldest positions of the pair.
@@ -631,6 +667,7 @@ impl Engine {
         if let Some(pid) = o.pos { if let Some(i) = self.positions.iter().position(|p| p.id == pid) { order.push(i); } }
         for (i, p) in self.positions.iter().enumerate() { if p.product == o.product && !order.contains(&i) { order.push(i); } }
         let mut emptied: Vec<usize> = vec![];
+        let mut done: Vec<ClosedPosition> = vec![];
         for i in order {
             if left <= Decimal::ZERO { break; }
             let p = &mut self.positions[i];
@@ -649,9 +686,15 @@ impl Engine {
             if p.qty.is_zero() {
                 let exit = notional.div(&q, 8, Rounding::HalfEven).unwrap_or(Decimal::ZERO).normalize();
                 let qty_total = add(&take, &Decimal::ZERO);
-                self.closed_positions.push(ClosedPosition { id: p.id, product: p.product.clone(), qty: qty_total, entry, exit, realized: p.realized, opened_ms: p.opened_ms, closed_ms: ts, reason: o.reason.clone() });
+                done.push(ClosedPosition { id: p.id, product: p.product.clone(), qty: qty_total, entry, exit, realized: p.realized, opened_ms: p.opened_ms, closed_ms: ts, reason: o.reason.clone() });
                 emptied.push(i);
             }
+        }
+        for c in done {
+            let why = if c.reason.is_empty() { String::new() } else { format!(" ({})", c.reason) };
+            self.note(ts, "pos_closed", &c.product, format!("pos {} {} @ {} → {} P&L {}{why}", c.id, c.qty, c.entry, c.exit, c.realized));
+            self.pending_closed.push(c.clone());
+            self.closed_positions.push(c);
         }
         emptied.sort_unstable();
         for i in emptied.into_iter().rev() { self.positions.remove(i); }
@@ -668,7 +711,8 @@ impl Engine {
     pub(crate) fn restore(fees: Fees, start: (String, Decimal), balances: BTreeMap<String, Decimal>, lots: BTreeMap<String, Lot>, open: Vec<Order>, closed: Vec<Order>, fills: Vec<Fill>, next_id: u64,
         positions: (Vec<Position>, Vec<ClosedPosition>, u64, bool), risk: RiskLimits, log: Vec<LogEntry>) -> Engine {
         let (positions, closed_positions, next_pos, merge_positions) = positions;
-        Engine { fees, start_balance: start, balances, lots, open, closed, fills, next_id, positions, closed_positions, next_pos, merge_positions, risk, log, marks: BTreeMap::new(), last_manual: None, version: 0 }
+        Engine { fees, start_balance: start, balances, lots, open, closed, fills, next_id, positions, closed_positions, next_pos, merge_positions, risk, log, marks: BTreeMap::new(), last_manual: None, version: 0,
+            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0 }
     }
     pub(crate) fn next_pos(&self) -> u64 { self.next_pos }
     pub(crate) fn next_id(&self) -> u64 { self.next_id }

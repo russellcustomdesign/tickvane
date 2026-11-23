@@ -364,10 +364,18 @@
   "log.kind.tp": "Take profit",
   "log.kind.sl": "Stop loss",
   "log.kind.panic": "Panic",
-  "log.kind.close": "Position closed",
+  "log.kind.close": "Manual close",
   "log.kind.split": "Split",
   "log.kind.merged": "Merged",
   "log.kind.tpsl": "TP/SL changed",
   "log.kind.risk": "Risk limits changed",
-  "log.kind.reset": "Account reset"
+  "log.kind.reset": "Account reset",
+  "journal.title": "Trading journal",
+  "journal.help": "Always written, as CSV files (open in Excel): every action by day (orders, fills, refusals, positions opened and closed, TP/SL, splits and merges), a file of closed positions with P&L and holding time, and a file of the positions open now. Alerts and strategy actions will go here too.",
+  "log.kind.pos_opened": "Position opened",
+  "log.kind.pos_closed": "Position closed",
+  "risk.refused_order": "Order {size} {asset} is above your limit of {max} {asset} — not sent.",
+  "risk.refused_loss": "Daily loss reached your limit of {max} {asset} — until midnight you can only close positions.",
+  "risk.refused_positions": "Maximum open positions reached ({max}) — no new one opened.",
+  "risk.open_settings": "Settings → Risk"
 }

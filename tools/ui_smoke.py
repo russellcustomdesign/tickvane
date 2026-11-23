@@ -235,12 +235,18 @@ with sync_playwright() as p:
         pg.fill(".modal input[name=max-order]", "10"); pg.click(".modal button.primary"); pg.wait_for_timeout(100)
         pg.click(".modal-tabs button >> nth=4"); pg.check(".modal label.check input"); pg.wait_for_timeout(80)
         if screens: pg.screenshot(path=f"{screens}/settings-data-{loc}.png")
-        rec_ok = pg.evaluate("!!window.__recordOn") and "МБ" in pg.inner_text(".modal") or "MB" in pg.inner_text(".modal")
+        rec_ok = pg.evaluate("!!window.__recordOn") and ("МБ" in pg.inner_text(".modal") or "MB" in pg.inner_text(".modal")) and pg.locator(".modal .journal-info").count() == 1
         pg.click(".modal-tabs button >> nth=2"); pg.fill(".modal input[name=max-order]", ""); pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         pg.wait_for_timeout(100)
         pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"])
         try:
-            pg.wait_for_selector(".tradebar [role=status].bad", timeout=1500); risk_ok = True
+            pg.wait_for_selector(".tradebar .tb-refusal", timeout=1500)
+            pg.wait_for_timeout(5600)  # a risk refusal stays until dismissed
+            risk_ok = pg.locator(".tradebar .tb-refusal").count() == 1 and "10" in pg.inner_text(".tradebar .tb-refusal")
+            if screens: pg.screenshot(path=f"{screens}/risk-refusal-{loc}.png")
+            pg.click(".tradebar .tb-refusal .link"); pg.wait_for_timeout(80)
+            risk_ok = risk_ok and pg.locator(".modal input[name=max-order]").count() == 1 and pg.locator(".tradebar .tb-refusal").count() == 0
+            pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         except Exception:
             risk_ok = False; print("risk debug", loc, pg.evaluate("JSON.stringify(window.__invokes.slice(-6))"), flush=True)
         tab("log")

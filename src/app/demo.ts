@@ -72,5 +72,5 @@ export { errorCode, floorTo, sizeForPercent } from "./demo-logic.ts";
 
 export const recordApi = {
   set: (on: boolean) => invoke<void>("record_set", { on }),
-  info: () => invoke<string>("record_info").then((r) => JSON.parse(r) as { on: boolean; bytes: number; dir: string }),
+  info: () => invoke<string>("record_info").then((r) => JSON.parse(r) as { on: boolean; bytes: number; dir: string; journal_bytes?: number; journal_dir?: string }),
 };

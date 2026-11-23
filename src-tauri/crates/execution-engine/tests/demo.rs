@@ -282,3 +282,51 @@ fn day_starts_at_local_midnight() {
     // 2026-11-23 03:00 UTC = 22:00 New York on the 22nd → day started 2026-11-22 05:00 UTC
     assert_eq!(e.day_start(1_795_402_800_000), 1_795_323_600_000);
 }
+
+#[test]
+fn journal_gets_every_event_once_and_closed_positions_with_pnl() {
+    let mut e = demo();
+    let (a, b) = book();
+    e.risk.day_offset_min = -300; // Miami, winter
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1_795_408_311_085).unwrap();
+    let first = e.take_journal();
+    let kinds: Vec<&str> = first.events.iter().map(|l| l.kind.as_str()).collect();
+    assert_eq!(kinds, ["pos_opened", "placed"]);
+    assert!(first.closed.is_empty());
+    assert!(e.take_journal().events.is_empty(), "nothing twice");
+    let pid = e.positions()[0].id;
+    e.close_position(pid, d("0.00000001"), d("0.01"), &b, 1_795_408_371_085, "close").unwrap();
+    let j = e.take_journal();
+    assert_eq!(j.events.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(), ["pos_closed", "close"]);
+    assert_eq!(j.closed.len(), 1);
+    let row = journal::closed_row(&j.closed[0], e.risk.day_offset_min);
+    assert!(row.starts_with(&format!("{pid},BTC-USD,1,100,99,")), "{row}");
+    assert!(row.contains(",2026-11-22 23:31:51,2026-11-22 23:32:51,60,close,manual,"), "{row}");
+    let days = journal::event_rows(&j.events, e.risk.day_offset_min);
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].0, "2026-11-22");
+    assert!(journal::open_csv(&e).trim_end() == journal::OPEN_HEADER);
+    // counters survive a restart; an old file without them journals its kept history once
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1_795_408_400_000).unwrap();
+    let mut back = persist::load(&persist::save(&e)).unwrap();
+    assert_eq!(back.take_journal().events.len(), 2);
+    let mut again = persist::load(&persist::save(&back)).unwrap();
+    assert!(again.take_journal().events.is_empty());
+    let old: String = persist::save(&e).lines().filter(|l| !l.starts_with("journal\t")).map(|l| format!("{l}\n")).collect();
+    assert_eq!(persist::load(&old).unwrap().take_journal().events.len(), e.log().len());
+    assert_eq!(journal::csv("a,\"b\""), "\"a,\"\"b\"\"\"");
+}
+
+#[test]
+fn actions_without_a_time_argument_are_logged_at_the_wall_clock() {
+    let mut e = demo();
+    let (a, b) = book();
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1_000).unwrap();
+    let pid = e.positions()[0].id;
+    e.set_clock(61_000);
+    e.set_tp_sl(pid, Some(Some(d("110"))), None).unwrap();
+    assert_eq!((e.log().last().unwrap().kind.as_str(), e.log().last().unwrap().ts), ("tpsl", 61_000));
+    e.set_clock(5_000); // the clock never goes back
+    e.split(pid, 2, d("0.00000001")).unwrap();
+    assert_eq!(e.log().last().unwrap().ts, 61_000);
+}

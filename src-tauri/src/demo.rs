@@ -4,7 +4,7 @@ use crate::feed::FeedState;
 use domain_types::{Decimal, TradeEvent};
 use market_ingestion::MarketSession;
 use std::collections::HashMap;
-use execution_engine::{persist, state_json_at, Engine, OrderKind, OrderRequest, OrderSide, RiskLimits};
+use execution_engine::{journal, persist, state_json_at, Engine, OrderKind, OrderRequest, OrderSide, RiskLimits};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -19,13 +19,17 @@ pub struct DemoState {
     incs: Mutex<HashMap<String, (Decimal, Decimal)>>,
     /// trade ids already applied (the open-pair feed and the background watch can overlap for a moment)
     seen: Mutex<market_ingestion::Dedup>,
+    /// trading journal: %APPDATA%\Tickvane\journal (events by day, closed and open positions)
+    pub journal: Option<storage_audit::JournalFiles>,
 }
 
 impl DemoState {
     pub fn load(app: &AppHandle) -> DemoState {
-        let path = app.path().config_dir().ok().map(|d| d.join("Tickvane").join("demo-account.txt"));
+        let root = app.path().config_dir().ok().map(|d| d.join("Tickvane"));
+        let path = root.as_ref().map(|d| d.join("demo-account.txt"));
+        let journal = root.map(|d| storage_audit::JournalFiles::new(d.join("journal")));
         let engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(Engine::default_demo);
-        DemoState { engine: Mutex::new(engine), path, incs: Mutex::new(HashMap::new()), seen: Mutex::new(market_ingestion::Dedup::new(20_000)) }
+        DemoState { engine: Mutex::new(engine), path, incs: Mutex::new(HashMap::new()), seen: Mutex::new(market_ingestion::Dedup::new(20_000)), journal }
     }
     /// Trades not applied yet (by venue trade id).
     pub fn unseen<'a>(&self, trades: &'a [TradeEvent]) -> Vec<&'a TradeEvent> {
@@ -34,7 +38,16 @@ impl DemoState {
     pub fn incs_of(&self, product: &str) -> (Decimal, Decimal) {
         self.incs.lock().ok().and_then(|m| m.get(product).copied()).unwrap_or((execution_engine::d("0.00000001"), execution_engine::d("0.01")))
     }
-    pub fn save(&self, e: &Engine) {
+    /// Write the journal (new events, closed positions, open positions now), then the account file.
+    pub fn save(&self, e: &mut Engine) {
+        let batch = e.take_journal();
+        if let Some(j) = &self.journal {
+            let off = e.risk.day_offset_min;
+            for (day, rows) in journal::event_rows(&batch.events, off) { let _ = j.append(&format!("events/{day}.csv"), journal::EVENTS_HEADER, &rows); }
+            let closed: Vec<String> = batch.closed.iter().map(|c| journal::closed_row(c, off)).collect();
+            let _ = j.append("positions-closed.csv", journal::CLOSED_HEADER, &closed);
+            let _ = j.replace("positions-open.csv", &journal::open_csv(e));
+        }
         if let Some(p) = &self.path {
             if let Some(dir) = p.parent() { let _ = std::fs::create_dir_all(dir); }
             let tmp = p.with_extension("txt.tmp");
@@ -61,7 +74,7 @@ pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session:
             changed |= e.check_triggers(product, last.price, bi, qi, &bids, now_ms()) > 0;
         }
     }
-    if changed { st.save(&e); }
+    if changed { st.save(&mut e); }
 }
 
 #[tauri::command]
@@ -89,7 +102,7 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     let (asks, bids) = live_book(&feed, &product)?;
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.place(&req, &asks, &bids, now_ms()).map_err(|r| r.code().to_string())?;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -119,7 +132,7 @@ pub fn demo_move(st: State<'_, DemoState>, feed: State<'_, FeedState>, id: u64, 
     let (asks, bids) = live_book(&feed, &product)?;
     e = st.engine.lock().map_err(|_| "busy")?;
     e.move_order(id, p, bi, qi, &asks, &bids, now_ms()).map_err(|r| r.code().to_string())?;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -131,7 +144,7 @@ pub fn demo_panic(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     let bids = live_book(&feed, &product).map(|(_, b)| b).unwrap_or_default();
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     let r = e.panic(&product, bi, qi, &bids, now_ms());
-    st.save(&e);
+    st.save(&mut e);
     // orders are cancelled even when the sale is refused (e.g. no book): the next state poll shows that
     r.map(|_| state_json_at(&e, now_ms())).map_err(|x| x.code().to_string())
 }
@@ -159,7 +172,7 @@ pub async fn demo_close_position(app: AppHandle, id: u64, base_inc: String, quot
     let st = app.state::<DemoState>();
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.close_position(id, bi, qi, &bids, now_ms(), "close").map_err(|r| r.code().to_string())?;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -168,8 +181,9 @@ pub async fn demo_close_position(app: AppHandle, id: u64, base_inc: String, quot
 pub fn demo_set_tpsl(st: State<'_, DemoState>, id: u64, tp: Option<String>, sl: Option<String>) -> Result<String, String> {
     let conv = |v: Option<String>| -> Result<Option<Option<Decimal>>, String> { match v { None => Ok(None), Some(x) if x.trim().is_empty() => Ok(Some(None)), Some(x) => Decimal::parse(x.trim()).map(|d| Some(Some(d))).map_err(|_| "bad_price".to_string()) } };
     let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.set_clock(now_ms());
     e.set_tp_sl(id, conv(tp)?, conv(sl)?).map_err(|r| r.code().to_string())?;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -178,16 +192,18 @@ pub fn demo_set_tpsl(st: State<'_, DemoState>, id: u64, tp: Option<String>, sl: 
 pub fn demo_split(st: State<'_, DemoState>, id: u64, parts: u32, base_inc: String) -> Result<String, String> {
     let bi = Decimal::parse(base_inc.trim()).map_err(|_| "bad_product".to_string())?;
     let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.set_clock(now_ms());
     e.split(id, parts, bi).map_err(|r| r.code().to_string())?;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
 #[tauri::command]
 pub fn demo_merge(st: State<'_, DemoState>, ids: Vec<u64>) -> Result<String, String> {
     let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.set_clock(now_ms());
     e.merge(&ids).map_err(|r| r.code().to_string())?;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -197,15 +213,16 @@ pub fn demo_set_merge(st: State<'_, DemoState>, on: bool) -> Result<String, Stri
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.merge_positions = on;
     e.version += 1;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
 #[tauri::command]
 pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> {
     let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.set_clock(now_ms());
     e.cancel(id).map_err(|r| r.code().to_string())?;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -213,8 +230,9 @@ pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> 
 #[tauri::command]
 pub fn demo_cancel_all(st: State<'_, DemoState>, product: Option<String>) -> Result<String, String> {
     let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.set_clock(now_ms());
     e.cancel_all(product.as_deref());
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -229,7 +247,7 @@ pub fn demo_set_risk(st: State<'_, DemoState>, max_order: String, max_loss: Stri
     let detail = format!("order ≤ {} · day loss ≤ {} · positions ≤ {}", max_order, max_loss, max_positions);
     e.note(now_ms(), "risk", "", detail);
     e.version += 1;
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }
 
@@ -237,7 +255,8 @@ pub fn demo_set_risk(st: State<'_, DemoState>, max_order: String, max_loss: Stri
 #[tauri::command]
 pub fn demo_reset(st: State<'_, DemoState>) -> Result<String, String> {
     let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.set_clock(now_ms());
     e.reset();
-    st.save(&e);
+    st.save(&mut e);
     Ok(state_json_at(&e, now_ms()))
 }

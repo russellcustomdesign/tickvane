@@ -31,13 +31,14 @@ pub fn trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
 #[tauri::command]
 pub fn record_set(st: State<'_, RecState>, on: bool) { st.on.store(on, Ordering::Relaxed); }
 
-/// {"on": bool, "bytes": n, "dir": "..."}
+/// {"on": bool, "bytes": n, "dir": "...", "journal_bytes": n, "journal_dir": "..."} (the journal is always written)
 #[tauri::command]
-pub fn record_info(st: State<'_, RecState>) -> String {
+pub fn record_info(st: State<'_, RecState>, demo: State<'_, crate::demo::DemoState>) -> String {
     let mut bytes = 0u64;
     let mut dir = String::new();
     if let Ok(g) = st.rec.lock() {
         if let Some(r) = g.as_ref() { bytes = r.size_on_disk(); dir = r.dir().display().to_string(); }
     }
-    format!("{{\"on\":{},\"bytes\":{},\"dir\":{}}}", st.on.load(Ordering::Relaxed), bytes, market_ingestion::wire::esc(&dir))
+    let (jb, jd) = demo.journal.as_ref().map(|j| (j.size_on_disk(), j.dir().display().to_string())).unwrap_or_default();
+    format!("{{\"on\":{},\"bytes\":{},\"dir\":{},\"journal_bytes\":{},\"journal_dir\":{}}}", st.on.load(Ordering::Relaxed), bytes, market_ingestion::wire::esc(&dir), jb, market_ingestion::wire::esc(&jd))
 }

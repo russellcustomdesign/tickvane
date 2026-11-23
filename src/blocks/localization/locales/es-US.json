@@ -365,10 +365,18 @@
   "log.kind.tp": "Take profit",
   "log.kind.sl": "Stop loss",
   "log.kind.panic": "Pánico",
-  "log.kind.close": "Posición cerrada",
+  "log.kind.close": "Cierre manual",
   "log.kind.split": "División",
   "log.kind.merged": "Unión",
   "log.kind.tpsl": "TP/SL cambiado",
   "log.kind.risk": "Límites de riesgo cambiados",
-  "log.kind.reset": "Cuenta restablecida"
+  "log.kind.reset": "Cuenta restablecida",
+  "journal.title": "Diario de operaciones",
+  "journal.help": "Se escribe siempre, en archivos CSV (se abren en Excel): todas las acciones por día (órdenes, ejecuciones, rechazos, posiciones abiertas y cerradas, TP/SL, divisiones y uniones), un archivo de posiciones cerradas con P&L y tiempo de tenencia, y un archivo de las posiciones abiertas ahora. Aquí también irán las alertas y las acciones de estrategias.",
+  "log.kind.pos_opened": "Posición abierta",
+  "log.kind.pos_closed": "Posición cerrada",
+  "risk.refused_order": "La orden de {size} {asset} supera su límite de {max} {asset}: no se envió.",
+  "risk.refused_loss": "La pérdida diaria alcanzó su límite de {max} {asset}: hasta medianoche solo puede cerrar posiciones.",
+  "risk.refused_positions": "Se alcanzó el máximo de posiciones abiertas ({max}): no se abrió una nueva.",
+  "risk.open_settings": "Ajustes → Riesgo"
 }

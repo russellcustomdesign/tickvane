@@ -21,22 +21,23 @@ interface Props {
   timeZone: string;
   onRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
+  initialTab?: string;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord }: Props) {
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, initialTab }: Props) {
   const r = demo?.risk;
   const [maxOrder, setMaxOrder] = useState(r?.max_order_quote ?? "");
   const [maxLoss, setMaxLoss] = useState(r?.max_daily_loss ?? "");
   const [maxPos, setMaxPos] = useState(r?.max_positions ? String(r.max_positions) : "");
   const [dup, setDup] = useState(String(r?.dup_ms ?? 700));
-  const [rec, setRec] = useState<{ bytes: number; dir: string } | null>(null);
+  const [rec, setRec] = useState<{ bytes: number; dir: string; journal_bytes?: number; journal_dir?: string } | null>(null);
   useEffect(() => { recordApi.info().then(setRec).catch(() => setRec(null)); }, [recordOn]);
   const saveRisk = () => onRisk({
     maxOrder: maxOrder.trim().replace(",", "."), maxLoss: maxLoss.trim().replace(",", "."), maxPositions: Math.max(0, Math.floor(+maxPos || 0)),
     dupMs: Math.max(0, Math.floor(+dup || 0)), dayOffsetMin: Math.round(tzOffsetMs(Date.now(), timeZone) / 60_000),
   });
   const { t, locale, setLocale } = useI18n();
-  const [tab, setTab] = useState<Tab>("general");
+  const [tab, setTab] = useState<Tab>((initialTab as Tab | undefined) ?? "general");
   const [capture, setCapture] = useState<HotkeyAction | null>(null);
   const [draftPresets, setDraftPresets] = useState(presets.map(String));
   const [confirmReset, setConfirmReset] = useState(false);
@@ -121,6 +122,9 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                 <label className="check"><input type="checkbox" checked={recordOn} onChange={(e) => onRecord(e.target.checked)} /> {t("record.on")}</label>
                 <p className="muted small">{t("record.help")}</p>
                 {rec && <p className="small">{t("record.size", { mb: (rec.bytes / 1_048_576).toFixed(1) })}<br /><span className="muted mono">{rec.dir}</span></p>}
+                <h4>{t("journal.title")}</h4>
+                <p className="muted small">{t("journal.help")}</p>
+                {rec?.journal_dir && <p className="small journal-info">{t("record.size", { mb: ((rec.journal_bytes ?? 0) / 1_048_576).toFixed(2) })}<br /><span className="muted mono">{rec.journal_dir}</span></p>}
               </div>
             )}
             {tab === "hotkeys" && (
