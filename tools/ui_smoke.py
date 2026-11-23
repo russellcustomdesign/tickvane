@@ -114,14 +114,35 @@ with sync_playwright() as p:
         book_ok = book_rows == 100 and abs((asks_box["y"] + asks_box["height"]) - (best_ask["y"] + best_ask["height"])) < 2 and pg.locator(".book-row.big").count() >= 1
         pg.locator(".bids").hover(); pg.mouse.wheel(0, 600); pg.wait_for_timeout(60)
         book_ok = book_ok and pg.evaluate("document.querySelector('.bids').scrollTop") > 0
+        # demo trading: market buy → fill; limit buy from a clicked book price → open order → cancel; too big → error
+        pg.evaluate("window.__demoReset && window.__demoReset()")
+        pg.fill(".ticket input[name=size]", "0.01")
+        pg.click(".ticket .seg.small button >> nth=1"); pg.click(".ticket .submit"); pg.wait_for_timeout(120)
+        demo_ok = pg.locator(".ticket [role=status].ok").count() == 1
+        pg.click(".tabbar button >> nth=2"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".tbl tbody tr").count() >= 1
+        pg.click(".bids .book-row >> nth=3"); pg.wait_for_timeout(60)
+        demo_ok = demo_ok and pg.input_value(".ticket input[name=price]") != ""
+        pg.click(".ticket .submit"); pg.wait_for_timeout(120)
+        pg.click(".tabbar button >> nth=1"); pg.wait_for_timeout(60)
+        demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/demo-orders-{loc}.png")
+        pg.click(".tabbody .tbl button"); pg.wait_for_timeout(120)
+        demo_ok = demo_ok and pg.locator(".tabbody .tbl").count() == 0
+        pg.fill(".ticket input[name=size]", "100"); pg.click(".ticket .submit"); pg.wait_for_timeout(120)
+        demo_ok = demo_ok and pg.locator(".ticket [role=status].bad").count() == 1
+        pg.click(".tabbar button >> nth=3"); pg.wait_for_timeout(60)
+        if screens: pg.screenshot(path=f"{screens}/demo-balance-{loc}.png")
+        pg.click(".bal-foot button"); pg.click(".bal-foot button.bad"); pg.wait_for_timeout(120)
+        pg.click(".tabbar button >> nth=0")
+        clipped += pg.evaluate(CLIP_JS)
         invokes = pg.evaluate("window.__invokes")
         if screens: pg.screenshot(path=f"{screens}/workspace-{loc}.png")
         crash = pg.locator(".crash").count()
         r = {"page_errors": errs, "crash_boxes": crash, "clipped": sorted(set(clipped)), "eth_results": found, "dom_rows_of_804": dom_rows, "last_pair_reachable": last_visible == 1, "meta": meta, "sort_ok": sort_ok, "sorted_first": [by_change, by_change_asc, by_volume, by_price],
-             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok,
+             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok,
              "mode_calls": [a["mode"] for c, a in pg.evaluate("window.__invokes") if c == "set_chart_mode"]}
         results[loc] = r
-        if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or "ticks" not in r["mode_calls"]:
+        if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or not demo_ok or "ticks" not in r["mode_calls"]:
             problems.append(loc)
         pg.close()
     b.close()

@@ -1,6 +1,6 @@
 // Workspace panel sizes (block `workspace-shell`): order book width and trades height, saved in settings.
 export interface Layout { bookW: number; tradesH: number }
-export const DEFAULT_LAYOUT: Layout = { bookW: 340, tradesH: 220 };
+export const DEFAULT_LAYOUT: Layout = { bookW: 340, tradesH: 300 };
 export const LIMITS = { bookMin: 240, bookMax: 900, tradesMin: 90, tradesMax: 900 };
 /** Space the chart keeps at least, whatever the window size. */
 export const KEEP = { chartW: 380, chartH: 160 };

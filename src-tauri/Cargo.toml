@@ -22,6 +22,7 @@ venue-registry = { path = "crates/venue-registry" }
 market-ingestion = { path = "crates/market-ingestion" }
 adapter-coinbase-public = { path = "crates/adapter-coinbase-public" }
 storage-audit = { path = "crates/storage-audit" }
+execution-engine = { path = "crates/execution-engine" }
 
 [profile.release]
 codegen-units = 1

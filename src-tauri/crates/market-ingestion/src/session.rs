@@ -8,6 +8,12 @@ use domain_types::{BookEvent, Candle, Decimal, InstrumentKey, Side, TradeEvent, 
 use std::collections::VecDeque;
 
 /// Trades kept for tick views (tick line and N-trade bars).
+/// (price, size) pairs, best first.
+pub type PriceLevels = Vec<(Decimal, Decimal)>;
+
+/// Most trades kept for the demo engine between two emitter ticks.
+const FRESH_CAP: usize = 20_000;
+
 /// Levels used for the book imbalance figure.
 pub const IMBALANCE_DEPTH: usize = 20;
 
@@ -35,6 +41,8 @@ pub struct MarketSession {
     recent: VecDeque<TradeEvent>,
     recent_ids: Dedup,
     ticks: VecDeque<(u64, TradeEvent, Option<Side>)>,
+    /// trades not yet handed to the demo engine (`take_new_trades`)
+    fresh: Vec<TradeEvent>,
     last_trade_price: Option<Decimal>,
     last_aggressor: Option<Side>,
     /// Live check of ASSUMPTIONS #9: how often the venue's reported side equals the side inferred from the book.
@@ -72,6 +80,7 @@ impl MarketSession {
             recent: VecDeque::new(),
             recent_ids: Dedup::new(2_000),
             ticks: VecDeque::new(),
+            fresh: Vec::new(),
             last_trade_price: None,
             last_aggressor: None,
             side_check: SideCheck::default(),
@@ -133,6 +142,7 @@ impl MarketSession {
                     if a == r { self.side_check.equal += 1; }
                 }
                 self.ticks.push_back((self.next_k, t.clone(), aggr));
+                if self.fresh.len() < FRESH_CAP { self.fresh.push(t.clone()); }
                 self.next_k += 1;
                 if self.ticks.len() > TICK_RING { self.ticks.pop_front(); }
             }
@@ -159,6 +169,16 @@ impl MarketSession {
         if side.is_some() { self.last_aggressor = side; }
         side
     }
+
+    /// New (de-duplicated) trades since the last call, oldest first — for demo order fills.
+    pub fn take_new_trades(&mut self) -> Vec<TradeEvent> { std::mem::take(&mut self.fresh) }
+
+    /// Book levels for order placement: (asks ascending, bids descending), raw prices, up to `depth` each.
+    pub fn book_levels(&self, depth: usize) -> (PriceLevels, PriceLevels) {
+        let v = self.book.view(depth, None);
+        (v.asks.iter().map(|l| (l.price, l.size)).collect(), v.bids.iter().map(|l| (l.price, l.size)).collect())
+    }
+    pub fn book_synced(&self) -> bool { self.book.is_synced() }
 
     /// Deep book for the chart profile: the whole book within ±`range_permille`‰ of mid, grouped into about
     /// `buckets` price buckets per side with a nice step. None until both sides are known.

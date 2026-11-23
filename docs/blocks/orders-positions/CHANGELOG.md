@@ -3,3 +3,6 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-19 — S0 → S1
 - Block prompt and draft contract created from MASTER_PROMPT v2.0.0.
+
+## 2026-11-22
+- demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages.

@@ -2,7 +2,7 @@
   "project": "Crypto Trading Terminal",
   "prompt_pack_version": "2.0.0",
   "updated": "2026-11-22",
-  "current_milestone": "M1",
+  "current_milestone": "M2",
   "stages": {
     "S0": "Planned",
     "S1": "Specified",
@@ -1272,7 +1272,8 @@
         "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
         "2026-11-22: owner PC live run — picker shows ~hundreds of Coinbase spot pairs with prices and 24h change; fixed: USDC pairs looked like duplicates (Coinbase displays them as /USD) → now shows real product ids (BTC-USDC); count shows \"N of M\" when capped at 200",
         "2026-11-22: picker list virtualized — all pairs searchable and scrollable (no 200 cap); smoke: 804 pairs, 21 DOM rows, last pair reachable",
-        "2026-11-22: owner request — sort buttons in the list header: 24h volume (in USD, other quotes converted via the venue's own pairs), price (USD), 24h change; click cycle highest first → lowest first → venue order; volume column added. Tests: TS sorting + rates; smoke clicks every sort in 3 languages"
+        "2026-11-22: owner request — sort buttons in the list header: 24h volume (in USD, other quotes converted via the venue's own pairs), price (USD), 24h change; click cycle highest first → lowest first → venue order; volume column added. Tests: TS sorting + rates; smoke clicks every sort in 3 languages",
+        "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1531,9 +1532,7 @@
         "4.3"
       ],
       "stage": "S3",
-      "flags": [
-        "needs-review"
-      ],
+      "flags": [],
       "max_stage": "S6",
       "responsibility": "Tick-by-tick trades display and bars formed from N trades, with the same overlay contract as the candle chart.",
       "contract": [
@@ -1563,7 +1562,8 @@
         "2026-11-22: tick tape (canvas) at owner request (reference screenshots: CScalp/MoonBot-style dot tapes): dot per trade coloured by inferred aggressor (book quote rule, then tick rule), size by trade size vs. median, same-millisecond trades in one column (sweeps show as vertical streaks), buy/sell volume per column, order book profile on the same price scale, large book levels drawn as lines, crosshair with column details, zoom/scroll/back-to-live; dark/light theme. Tests: Rust aggressor inference (ingestion 10/10), TS tape helpers + theme, smoke screenshots dark/light in 3 languages",
         "2026-11-22: owner PC live run (ETH-USD): tape works but too many large overlapping dots. Readability pass: dot size vs. 99th percentile of sizes on screen (sqrt scale), large trades as translucent rings drawn under small ones, size labels on the top 1%, \"highlight trades from N quote\" filter (smaller trades as faint specks)",
         "2026-11-22: owner request — zoom out to look at tick history: wheel zooms at the cursor, −/+ buttons, zoom-out down to many columns per pixel (volume summed per pixel), history kept in the window up to 50 000 trades (core ring 50 000, whole ring sent once after switching to ticks, later refreshes merged), \"History: N trades since HH:MM:SS\" label. Tests: mergeFullTicks; smoke zooms out/in and back to live",
-        "2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile."
+        "2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile.",
+        "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1632,7 +1632,8 @@
         "2026-11-22: price-step selector (presets = tick size ×10…×10000) → set_book_step → MarketSession.snapshot_with_step; Rust test session_snapshot_groups_book_by_step",
         "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
         "2026-11-22: owner PC live run — price step 100 works on BTC-USD; spread percent now keeps 2 significant digits (was 0%)",
-        "2026-11-22: owner request (M1): more prices for manual trading — book panel shows up to 100 levels per side, each half scrolls (asks open at the spread), bars by level size, large levels (≥ 4 × median) bold; imbalance stays top-20. Smoke checks 100 rows, scroll, best ask at spread."
+        "2026-11-22: owner request (M1): more prices for manual trading — book panel shows up to 100 levels per side, each half scrolls (asks open at the spread), bars by level size, large levels (≥ 4 × median) bold; imbalance stays top-20. Smoke checks 100 rows, scroll, best ask at spread.",
+        "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1919,8 +1920,10 @@
         "5",
         "7"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S7",
       "responsibility": "Turns approved intents into venue orders through swappable execution adapters (Paper, Sim, Live). Persists intent IDs before submit, reconciles on timeout, disconnect and restart, handles partial and out-of-order fills, suspends on unreliable data, separate Demo and Live ledgers.",
       "contract": [
@@ -1953,20 +1956,29 @@
       ],
       "prompt_path": "docs/blocks/execution-engine/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\\Tickvane\\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-22",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet compiled/verified on owner PC.",
+        "Resting demo orders fill only while their pair is open in the window (one live feed at a time).",
+        "Fee tier fixed at Coinbase US entry level (0.50 % maker / 0.90 % taker); no volume tiers.",
+        "Risk limits and emergency stop not yet (risk-gateway, emergency-controls)."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check; then show own orders on book/chart (M2 step 3) and risk gateway (step 4)"
     },
     {
       "id": "orders-positions",
@@ -1987,8 +1999,10 @@
         "4.6",
         "5"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "Panels and read models for open orders, fills, positions, balances, P&L and fees, per account and mode.",
       "contract": [
@@ -2014,20 +2028,27 @@
       ],
       "prompt_path": "docs/blocks/orders-positions/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-22: demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-22",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the p"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet compiled/verified on owner PC.",
+        "Unrealized P&L only for the pair open in the window."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check; own orders drawn on book and chart"
     },
     {
       "id": "order-presets",

@@ -10,6 +10,9 @@ import { OrderBook } from "./OrderBook.tsx";
 import { Trades } from "./Trades.tsx";
 import { setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus } from "./feed.ts";
 import { TickTape } from "./TickTape.tsx";
+import { DemoTicket } from "./DemoTicket.tsx";
+import { DemoTabs } from "./DemoTabs.tsx";
+import { useDemo } from "./demo.ts";
 import { PALETTES, type Palette, type ThemeSetting } from "./theme.ts";
 import { InstrumentPicker } from "./InstrumentPicker.tsx";
 import { priceSteps } from "./search.ts";
@@ -55,6 +58,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const feed = useMarketFeed(product);
   const snap = feed.snapshot;
   const [picked, setPicked] = useState<string | null>(null);
+  const demo = useDemo();
   const { products, error: productsError } = useProducts();
   const info = products?.find((p) => p.id === product) ?? null;
   const steps = priceSteps(info?.quote_inc);
@@ -154,7 +158,14 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           </ErrorBoundary>
         </section>
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} /></ErrorBoundary>
-        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><Trades trades={snap?.trades ?? []} timeZone={timeZone} /></ErrorBoundary>
+        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
+          <section className="panel trades bottom" aria-label={t("demo.ticket.title")}>
+            <DemoTicket product={product} state={demo.state} onState={demo.setState} picked={picked}
+              bestBid={snap?.book.bids[0]?.[0] ?? null} bestAsk={snap?.book.asks[0]?.[0] ?? null} baseInc={info?.base_inc ?? null} quoteInc={info?.quote_inc ?? null} />
+            <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone}
+              trades={<Trades trades={snap?.trades ?? []} timeZone={timeZone} embedded />} />
+          </section>
+        </ErrorBoundary>
       </div>
     </div>
   );

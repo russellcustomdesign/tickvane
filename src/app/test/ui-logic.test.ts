@@ -137,3 +137,14 @@ test("layout: validation and fitting into the window", async () => {
   assert.deepEqual(fitLayout({ bookW: 900, tradesH: 900 }, 1000, 600), { bookW: 620, tradesH: 440 }, "chart keeps 380×160");
   assert.deepEqual(fitLayout({ bookW: 300, tradesH: 200 }, 500, 200), { bookW: 240, tradesH: 90 }, "tiny window: minimums win");
 });
+
+test("demo ticket: amount for N % of what can be bought / sold", async () => {
+  const { sizeForPercent, floorTo, errorCode } = await import("../demo-logic.ts");
+  assert.equal(floorTo(0.123456789, "0.00000001"), "0.12345678");
+  assert.equal(floorTo(5, "0.01"), "5");
+  assert.equal(sizeForPercent(100, "buy", "10090", "0", "100", "0.009", "0.0001"), "100", "10090 / 100 / 1.009");
+  assert.equal(sizeForPercent(50, "sell", "0", "0.3", null, "0.009", "0.01"), "0.15");
+  assert.equal(sizeForPercent(100, "buy", "100", "0", null, "0.009", "0.01"), "0", "no price yet");
+  assert.equal(errorCode("insufficient_funds"), "insufficient_funds");
+  assert.equal(errorCode(new Error("x")), "unknown");
+});

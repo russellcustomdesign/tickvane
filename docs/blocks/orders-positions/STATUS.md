@@ -1,8 +1,11 @@
 # Status: `orders-positions`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
-- Docs checked (URL + date): not yet
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-22: demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages.
+- Open issues:
+  - Not yet compiled/verified on owner PC.
+  - Unrealized P&L only for the pair open in the window.
+- Next step: Owner check; own orders drawn on book and chart

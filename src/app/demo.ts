@@ -1,0 +1,49 @@
+// Demo trading client (block execution-engine, demo mode): talks to the Rust engine, polls its state.
+import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export interface DemoOrder {
+  id: number; product: string; side: "buy" | "sell"; type: "market" | "limit"; price: string | null;
+  size: string; filled: string; avg: string | null; fees: string; status: "open" | "filled" | "cancelled"; ts: number;
+}
+export interface DemoFill { order_id: number; product: string; side: "buy" | "sell"; price: string; size: string; fee: string; liquidity: "maker" | "taker"; ts: number }
+export interface DemoState {
+  v: 1;
+  start: { asset: string; amount: string };
+  fees: { maker: string; taker: string };
+  balances: { asset: string; total: string; available: string }[];
+  positions: { product: string; qty: string; cost: string; realized: string }[];
+  open: DemoOrder[]; closed: DemoOrder[]; fills: DemoFill[]; version: number;
+}
+export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string }
+
+const parse = (raw: string) => JSON.parse(raw) as DemoState;
+
+export const demoApi = {
+  state: () => invoke<string>("demo_state").then(parse),
+  place: (a: PlaceArgs) => invoke<string>("demo_place", { ...a }).then(parse),
+  cancel: (id: number) => invoke<string>("demo_cancel", { id }).then(parse),
+  cancelAll: (product: string | null) => invoke<string>("demo_cancel_all", { product }).then(parse),
+  reset: () => invoke<string>("demo_reset").then(parse),
+};
+
+/** Demo account, refreshed twice a second (resting orders fill from live trades). */
+export function useDemo() {
+  const [state, setState] = useState<DemoState | null>(null);
+  const alive = useRef(true);
+  const refresh = useCallback(() => { demoApi.state().then((s) => { if (alive.current) setState(s); }).catch(() => undefined); }, []);
+  useEffect(() => {
+    alive.current = true;
+    refresh();
+    const id = setInterval(refresh, 500);
+    return () => { alive.current = false; clearInterval(id); };
+  }, [refresh]);
+  return { state, setState, refresh };
+}
+
+export function balanceOf(s: DemoState | null, asset: string): { total: string; available: string } {
+  const b = s?.balances.find((x) => x.asset === asset);
+  return { total: b?.total ?? "0", available: b?.available ?? "0" };
+}
+
+export { errorCode, floorTo, sizeForPercent } from "./demo-logic.ts";

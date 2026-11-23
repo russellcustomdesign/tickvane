@@ -23,6 +23,13 @@ name = "domain-types"
 version = "0.1.0"
 
 [[package]]
+name = "execution-engine"
+version = "0.1.0"
+dependencies = [
+ "domain-types",
+]
+
+[[package]]
 name = "market-ingestion"
 version = "0.1.0"
 dependencies = [

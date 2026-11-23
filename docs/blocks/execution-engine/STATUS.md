@@ -1,8 +1,13 @@
 # Status: `execution-engine`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
-- Docs checked (URL + date): not yet
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\Tickvane\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7.
+- Open issues:
+  - Not yet compiled/verified on owner PC.
+  - Resting demo orders fill only while their pair is open in the window (one live feed at a time).
+  - Fee tier fixed at Coinbase US entry level (0.50 % maker / 0.90 % taker); no volume tiers.
+  - Risk limits and emergency stop not yet (risk-gateway, emergency-controls).
+- Next step: Owner check; then show own orders on book/chart (M2 step 3) and risk gateway (step 4)

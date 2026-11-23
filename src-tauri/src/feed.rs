@@ -30,6 +30,8 @@ pub struct FeedState {
     mode: Arc<Mutex<Option<wire::ChartMode>>>,
     /// Send the whole series on the next emit (history loaded, chart mode changed).
     send_full: Arc<AtomicBool>,
+    /// The open product and its live session (demo orders read the book from here).
+    pub current: Arc<Mutex<Option<(String, Arc<Mutex<MarketSession>>)>>>,
 }
 
 fn now_ms() -> i64 {
@@ -70,6 +72,7 @@ pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) 
     state.send_full.store(true, Ordering::SeqCst);
     let session = Arc::new(Mutex::new(MarketSession::new(key.clone(), 60_000_000_000)));
     let send_full = state.send_full.clone();
+    if let Ok(mut c) = state.current.lock() { *c = Some((product.clone(), session.clone())); }
 
     // History first (REST), then live connections.
     {
@@ -81,7 +84,7 @@ pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) 
     }
     tauri::async_runtime::spawn(book_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
     tauri::async_runtime::spawn(trades_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
-    tauri::async_runtime::spawn(emitter(app, session, key.to_string(), gen, current, send_full, step, mode));
+    tauri::async_runtime::spawn(emitter(app, session, key.to_string(), product.clone(), gen, current, send_full, step, mode));
     Ok(())
 }
 
@@ -250,7 +253,7 @@ async fn run_connection(
 const BOOK_DEPTH: usize = 100;
 
 #[allow(clippy::too_many_arguments)]
-async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument: String, gen: u64, current: Arc<AtomicU64>, send_full: Arc<AtomicBool>, step: Arc<Mutex<Option<Decimal>>>, mode: Arc<Mutex<Option<wire::ChartMode>>>) {
+async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument: String, product: String, gen: u64, current: Arc<AtomicU64>, send_full: Arc<AtomicBool>, step: Arc<Mutex<Option<Decimal>>>, mode: Arc<Mutex<Option<wire::ChartMode>>>) {
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut n: u64 = 0;
     let mut shown_mode: Option<wire::ChartMode> = None;
@@ -262,6 +265,9 @@ async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument:
         let payload = match session.lock() {
             Ok(mut s) => {
                 s.tick(now as i128 * 1_000_000);
+                // public trades → resting demo limit orders of this product
+                let fresh = s.take_new_trades();
+                if !fresh.is_empty() { crate::demo::on_trades(&app, &product, &fresh); }
                 let snap = s.snapshot_with_step(BOOK_DEPTH, group, now, STALE_AFTER_MS, 500);
                 // all candles every 5 s or when history just arrived; last 2 otherwise
                 let full = n % 50 == 0 || send_full.swap(false, Ordering::SeqCst);

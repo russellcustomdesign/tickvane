@@ -13,6 +13,7 @@ PRICE_PATHS = [
     "src/blocks/localization/src/number.ts",
     "src-tauri/crates/market-ingestion/src",
     "src-tauri/crates/adapter-coinbase-public/src",
+    "src-tauri/crates/execution-engine/src",
 ]
 RUST = re.compile(r"\b(f32|f64)\b")
 TS = re.compile(r"\b(parseFloat|toFixed|toPrecision|Number\s*\(|Math\.round)\b")

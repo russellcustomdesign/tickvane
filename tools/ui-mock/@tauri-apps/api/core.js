@@ -8,12 +8,31 @@ const products = [
 // ~800 extra pairs, like the real Coinbase spot list, to exercise the virtualized picker
 for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, quote: "USDC", name: `Test token ${i}`, status: "online", disabled: false, price: "1.2345", change_pct: "0.1", volume: "1", quote_inc: "0.0001", base_inc: "0.01" });
 window.__invokes = [];
+// tiny demo engine for UI tests (the real one is Rust, see execution-engine tests)
+const demo = { usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0 };
+const demoJson = () => JSON.stringify({ v: 1, start: { asset: "USD", amount: "10000" }, fees: { maker: "0.005", taker: "0.009" },
+  balances: [{ asset: "BTC", total: String(demo.btc), available: String(demo.btc) }, { asset: "USD", total: demo.usd.toFixed(2), available: (demo.usd - demo.open.reduce((a, o) => a + o.price * o.size * 1.009, 0)).toFixed(2) }],
+  positions: demo.btc > 0 ? [{ product: "BTC-USD", qty: String(demo.btc), cost: (demo.btc * 60720 * 1.009).toFixed(2), realized: "0" }] : [],
+  open: demo.open.map((o) => ({ id: o.id, product: "BTC-USD", side: "buy", type: "limit", price: String(o.price), size: String(o.size), filled: "0", avg: null, fees: "0", status: "open", ts: 1795377000000 })),
+  closed: [], fills: demo.fills, version: demo.version });
 export async function invoke(cmd, args) {
   window.__invokes.push([cmd, args ?? null]);
   if (cmd === "venues") return JSON.stringify([
     { id: "coinbase", name: "Coinbase Advanced", kind: "cex", state: "planned", markets: ["spot", "futures", "futures"] },
     { id: "uniswap", name: "Uniswap", kind: "dex", state: "planned", markets: ["dex-swap"] }]);
   if (cmd === "products") return JSON.stringify(products);
+  if (cmd === "demo_state") return demoJson();
+  if (cmd === "demo_place") {
+    const size = +args.size, price = args.kind === "limit" ? +args.price : 60720;
+    if (!(size > 0)) throw "size_too_small";
+    if (price * size * 1.009 > demo.usd) throw "insufficient_funds";
+    if (args.kind === "market") { demo.usd -= price * size * 1.009; demo.btc += size; demo.fills.unshift({ order_id: demo.next++, product: "BTC-USD", side: "buy", price: "60720", size: String(size), fee: (price * size * 0.009).toFixed(8), liquidity: "taker", ts: 1795377000000 }); }
+    else demo.open.push({ id: demo.next++, price, size });
+    demo.version++; return demoJson();
+  }
+  if (cmd === "demo_cancel") { demo.open = demo.open.filter((o) => o.id !== args.id); return demoJson(); }
+  if (cmd === "demo_cancel_all") { demo.open = []; return demoJson(); }
+  if (cmd === "demo_reset") { Object.assign(demo, { usd: 10000, btc: 0, open: [], fills: [] }); return demoJson(); }
   if (cmd === "set_chart_mode" && window.__snapCb && window.__baseSnap) {
     const mode = args.mode, base = window.__baseSnap;
     let extra = { chart_mode: mode, candles: base.candles, bar_times: [], ticks: [] };

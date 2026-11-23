@@ -1,0 +1,11 @@
+[package]
+name = "execution-engine"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Demo (paper) execution against the live order book: market and limit orders, fills, fees, balances, average cost, realized P&L (block execution-engine, demo mode, contract v1)."
+
+# std-only (ADR 0002).
+[dependencies]
+domain-types = { path = "../domain-types" }
