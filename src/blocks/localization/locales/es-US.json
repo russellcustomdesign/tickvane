@@ -192,7 +192,7 @@
   "demo.reset_yes": "Restablecer",
   "demo.reset_no": "Mantener",
   "demo.error.bad_product": "Orden rechazada: par desconocido.",
-  "demo.error.size_too_small": "Orden rechazada: cantidad demasiado pequeña.",
+  "demo.error.size_too_small": "Rechazado: la cantidad es demasiado pequeña para eso.",
   "demo.error.bad_price": "Orden rechazada: precio no válido.",
   "demo.error.insufficient_funds": "Orden rechazada: fondos insuficientes en la cuenta demo.",
   "demo.error.no_liquidity": "Orden rechazada: no hay órdenes del otro lado del libro.",
@@ -310,5 +310,14 @@
   "hotkeys.action.moveTp": "Mover take-profit",
   "hotkeys.action.moveSl": "Mover stop-loss",
   "settings.merge_positions": "Unir todas las compras de un par en una posición",
-  "settings.merge_hint": "Desactivado: cada compra es una posición aparte con su entrada, TP/SL y botón de cierre — para salidas en rejilla y estrategias. Se pueden unir a mano en la pestaña Posiciones."
+  "settings.merge_hint": "Desactivado: cada compra es una posición aparte con su entrada, TP/SL y botón de cierre — para salidas en rejilla y estrategias. Se pueden unir a mano en la pestaña Posiciones.",
+  "split.title": "Dividir posición #{id}",
+  "split.parts": {
+    "one": "en {count}",
+    "other": "en {count}"
+  },
+  "split.other": "otro (2–20)",
+  "split.hint": "Partes iguales con la misma entrada y TP/SL: ciérrelas una por una.",
+  "split.button": "Dividir",
+  "split.done": "Posición #{id} dividida en {count} partes"
 }

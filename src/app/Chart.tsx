@@ -9,7 +9,7 @@ import { planChartUpdate, type WireCandle } from "./candles.ts";
 import { chartPrice, scaleOf } from "./format.ts";
 import type { Locale } from "../blocks/localization/index.ts";
 import { PALETTES, type Palette } from "./theme.ts";
-import type { ChartDrag, ChartHover, ChartLine, ChartMouse } from "./chartTrade.ts";
+import type { ChartDrag, ChartHover, ChartLine, ChartLineClick, ChartMouse } from "./chartTrade.ts";
 import type { IPriceLine } from "lightweight-charts";
 
 interface Props {
@@ -26,6 +26,7 @@ interface Props {
   onChartMouse?: ChartMouse;
   onHover?: ChartHover;
   onLineDrag?: ChartDrag;
+  onLineClick?: ChartLineClick;
 }
 
 const UP = "#2ebd85";
@@ -38,11 +39,11 @@ function toVol(c: WireCandle) {
   return { time: c[0] as UTCTimestamp, value: Number(c[5]), color: Number(c[4]) >= Number(c[1]) ? "rgba(46,189,133,0.45)" : "rgba(232,84,84,0.45)" };
 }
 
-export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse, onHover, onLineDrag }: Props) {
+export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse, onHover, onLineDrag, onLineClick }: Props) {
   const mouseRef = useRef<ChartMouse | undefined>(onChartMouse);
   mouseRef.current = onChartMouse;
-  const cb = useRef({ onHover, onLineDrag, lines });
-  cb.current = { onHover, onLineDrag, lines };
+  const cb = useRef({ onHover, onLineDrag, onLineClick, lines });
+  cb.current = { onHover, onLineDrag, onLineClick, lines };
   const priceLines = useRef<IPriceLine[]>([]);
   const timesRef = useRef<Map<number, number> | undefined>(barTimes);
   timesRef.current = barTimes;
@@ -145,15 +146,19 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
     let dragging: { i: number; key: string; price: number } | null = null;
     const yOf = (e: MouseEvent) => e.clientY - el.getBoundingClientRect().top;
     const priceAt = (e: MouseEvent) => { const p = bars.current?.coordinateToPrice(yOf(e)); return p === null || p === undefined ? null : Number(p); };
-    const near = (e: MouseEvent) => {
+    const near = (e: MouseEvent, kind: "draggable" | "clickable" = "draggable") => {
       const b = bars.current;
       if (!b) return -1;
-      return cb.current.lines.findIndex((l) => { if (!l.draggable) return false; const c = b.priceToCoordinate(l.price); return c !== null && c !== undefined && Math.abs(Number(c) - yOf(e)) <= 5; });
+      return cb.current.lines.findIndex((l) => { if (!l[kind]) return false; const c = b.priceToCoordinate(l.price); return c !== null && c !== undefined && Math.abs(Number(c) - yOf(e)) <= 5; });
     };
     const down = (e: MouseEvent) => {
       if (e.button !== 0 || e.altKey || e.ctrlKey || e.shiftKey) return;
       const i = near(e);
-      if (i < 0) return;
+      if (i < 0) {
+        const c = near(e, "clickable");
+        if (c >= 0) { e.preventDefault(); e.stopPropagation(); cb.current.onLineClick?.(cb.current.lines[c].key, e.clientX, e.clientY); }
+        return;
+      }
       e.preventDefault(); e.stopPropagation();
       dragging = { i, key: cb.current.lines[i].key, price: cb.current.lines[i].price };
     };
@@ -165,7 +170,8 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
         return;
       }
       cb.current.onHover?.(p);
-      el.style.cursor = near(e) >= 0 && !e.altKey && !e.ctrlKey && !e.shiftKey ? "ns-resize" : "";
+      const plain = !e.altKey && !e.ctrlKey && !e.shiftKey;
+      el.style.cursor = plain && near(e) >= 0 ? "ns-resize" : plain && near(e, "clickable") >= 0 ? "pointer" : "";
     };
     const up = () => {
       const d = dragging;

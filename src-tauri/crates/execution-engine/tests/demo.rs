@@ -219,3 +219,27 @@ fn positions_survive_save_and_load_and_old_files_get_one_position_per_pair() {
     let j = state_json(&e);
     assert!(j.contains("\"open_positions\":[{\"id\":1") && j.ends_with("\"merge_positions\":true}"), "{}", &j[j.len() - 80..]);
 }
+
+#[test]
+fn split_a_position_into_parts_and_close_one_part() {
+    let mut e = Engine::default_demo();
+    let (a, b) = book();
+    let mut r = req(OrderSide::Buy, OrderKind::Market, "1");
+    r.tp_pct = Some(d("0.1"));
+    e.place(&r, &a, &b, 1).unwrap(); // 1 @100, cost 100.9
+    let id = e.positions()[0].id;
+    let ids = e.split(id, 3, d("0.0001")).unwrap();
+    assert_eq!(ids.len(), 3);
+    let q: Vec<Decimal> = e.positions().iter().map(|p| p.qty).collect();
+    assert_eq!(q, vec![d("0.3334"), d("0.3333"), d("0.3333")], "first part takes the rounding rest");
+    assert!(e.positions().iter().all(|p| p.entry() == Some(d("100")) && p.tp == Some(d("110"))));
+    let cost: Decimal = e.positions().iter().fold(Decimal::ZERO, |a, p| a.add(&p.cost).unwrap());
+    assert_eq!(cost, d("100.9"), "cost is shared, nothing lost");
+    // close one third
+    e.close_position(ids[1], d("0.0001"), d("0.01"), &lv(&[("110", "5")]), 2, "close").unwrap();
+    assert_eq!(e.positions().len(), 2);
+    assert_eq!(e.balance("BTC"), d("0.6667"));
+    assert_eq!(e.split(id, 1, d("0.0001")), Err(Reject::SizeTooSmall));
+    assert_eq!(e.split(id, 20, d("1")), Err(Reject::SizeTooSmall), "parts smaller than the increment");
+    assert_eq!(e.split(999, 2, d("0.0001")), Err(Reject::UnknownPosition));
+}

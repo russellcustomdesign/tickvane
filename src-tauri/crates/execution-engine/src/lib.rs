@@ -361,6 +361,36 @@ impl Engine {
         Ok(self.positions[keep].id)
     }
 
+    /// Split a position into `parts` equal positions (sizes floored to `base_increment`, the last one takes the rest).
+    /// Entry price and TP/SL stay the same for every part; cost is shared in proportion. Returns the ids, first = the original.
+    pub fn split(&mut self, id: u64, parts: u32, base_increment: Decimal) -> Result<Vec<u64>, Reject> {
+        if !(2..=20).contains(&parts) { return Err(Reject::SizeTooSmall); }
+        let i = self.positions.iter().position(|p| p.id == id).ok_or(Reject::UnknownPosition)?;
+        let inc = if base_increment > Decimal::ZERO { base_increment } else { d("0.00000001") };
+        let src = self.positions[i].clone();
+        let n = Decimal::new(parts as i128, 0).map_err(|_| Reject::SizeTooSmall)?;
+        let piece = src.qty.div(&n, 18, Rounding::Floor).ok().and_then(|q| q.quantize(&inc, Rounding::Floor).ok()).unwrap_or(Decimal::ZERO).normalize();
+        if piece <= Decimal::ZERO { return Err(Reject::SizeTooSmall); }
+        let share = |x: &Decimal, q: &Decimal| -> Decimal { r8(x.mul(q).ok().and_then(|v| v.div(&src.qty, 12, Rounding::HalfEven).ok()).unwrap_or(Decimal::ZERO)) };
+        let mut ids = vec![src.id];
+        let mut rest_qty = src.qty;
+        let (mut rest_cost, mut rest_notional) = (src.cost, src.notional);
+        let mut news = vec![];
+        for _ in 1..parts {
+            let id = self.next_pos;
+            self.next_pos += 1;
+            let (c, nn) = (share(&src.cost, &piece), share(&src.notional, &piece));
+            news.push(Position { id, product: src.product.clone(), qty: piece, cost: c, notional: nn, opened_ms: src.opened_ms, tp: src.tp, sl: src.sl, realized: Decimal::ZERO });
+            rest_qty = sub(&rest_qty, &piece).normalize(); rest_cost = r8(sub(&rest_cost, &c)); rest_notional = r8(sub(&rest_notional, &nn));
+            ids.push(id);
+        }
+        let first = &mut self.positions[i];
+        first.qty = rest_qty; first.cost = rest_cost; first.notional = rest_notional;
+        for (k, p) in news.into_iter().enumerate() { self.positions.insert(i + 1 + k, p); }
+        self.version += 1;
+        Ok(ids)
+    }
+
     /// Close one position at market against `bids`.
     pub fn close_position(&mut self, id: u64, base_increment: Decimal, quote_increment: Decimal, bids: &[(Decimal, Decimal)], now_ms: i64, reason: &str) -> Result<u64, Reject> {
         let p = self.positions.iter().find(|p| p.id == id).ok_or(Reject::UnknownPosition)?;

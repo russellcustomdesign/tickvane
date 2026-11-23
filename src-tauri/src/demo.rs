@@ -150,6 +150,16 @@ pub fn demo_set_tpsl(st: State<'_, DemoState>, id: u64, tp: Option<String>, sl: 
     Ok(state_json(&e))
 }
 
+/// Split a position into `parts` equal positions (to close it piece by piece).
+#[tauri::command]
+pub fn demo_split(st: State<'_, DemoState>, id: u64, parts: u32, base_inc: String) -> Result<String, String> {
+    let bi = Decimal::parse(base_inc.trim()).map_err(|_| "bad_product".to_string())?;
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.split(id, parts, bi).map_err(|r| r.code().to_string())?;
+    st.save(&e);
+    Ok(state_json(&e))
+}
+
 #[tauri::command]
 pub fn demo_merge(st: State<'_, DemoState>, ids: Vec<u64>) -> Result<String, String> {
     let mut e = st.engine.lock().map_err(|_| "busy")?;

@@ -43,6 +43,7 @@ export async function invoke(cmd, args) {
   }
   if (cmd === "demo_close_position") { const p = demo.pos.find((x) => x.id === args.id); if (!p) throw "unknown_position"; closePos(p, "close"); return demoJson(); }
   if (cmd === "demo_set_tpsl") { const p = demo.pos.find((x) => x.id === args.id); if (!p) throw "unknown_position"; if (args.tp !== null) p.tp = args.tp === "" ? null : +args.tp; if (args.sl !== null) p.sl = args.sl === "" ? null : +args.sl; return demoJson(); }
+  if (cmd === "demo_split") { const i = demo.pos.findIndex((x) => x.id === args.id); if (i < 0) throw "unknown_position"; const p = demo.pos[i]; const q = p.qty / args.parts; p.qty = q; for (let k = 1; k < args.parts; k++) demo.pos.splice(i + k, 0, { ...p, id: demo.nextPos++ }); return demoJson(); }
   if (cmd === "demo_merge") { const ps = demo.pos.filter((p) => args.ids.includes(p.id)); if (ps.length < 2) throw "unknown_position"; const k = ps[0]; for (const p of ps.slice(1)) { k.qty += p.qty; demo.pos = demo.pos.filter((x) => x !== p); } return demoJson(); }
   if (cmd === "demo_set_merge") { demo.merge = args.on; return demoJson(); }
   if (cmd === "demo_move") { const o = demo.open.find((x) => x.id === args.id); if (!o) throw "unknown_order"; o.price = +args.price; o.id = demo.next++; return demoJson(); }

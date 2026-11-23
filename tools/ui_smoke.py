@@ -153,8 +153,18 @@ with sync_playwright() as p:
         pos_ok = pos_ok and pg.input_value(".tbl.positions tbody tr >> nth=0 >> input.stop.sl") == "60000"
         pos_ok = pos_ok and pg.evaluate("(window.__priceLines || []).some((l) => String(l.title).startsWith('SL #'))")
         if screens: pg.screenshot(path=f"{screens}/positions-{loc}.png")
+        # split position #1 into 3 parts from the table, then by clicking its entry line on the chart
+        pg.click(".tbl.positions tbody tr >> nth=0 >> button.split-btn"); pg.wait_for_timeout(60)
+        if screens: pg.screenshot(path=f"{screens}/split-{loc}.png")
+        pg.click(".split-parts button >> nth=1"); pg.wait_for_timeout(150)
+        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 4
+        cb2 = pg.locator(".chart-panel .chart-canvas").first.bounding_box()
+        pg.mouse.click(cb2["x"] + 300, cb2["y"] + 80); pg.wait_for_timeout(80)
+        pos_ok = pos_ok and pg.locator(".split-menu").count() == 1
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
+        pos_ok = pos_ok and pg.locator(".split-menu").count() == 0
         pg.click(".tbl.positions tbody tr >> nth=0 >> button.bad"); pg.wait_for_timeout(150)
-        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 1 and pg.locator(".tradebar [role=status].ok").count() == 1
+        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 3 and pg.locator(".tradebar [role=status].ok").count() == 1
         pg.uncheck(".tradebar .tpsl.tp input[type=checkbox]")
         demo_ok = demo_ok and pos_ok
         pg.keyboard.press("Alt+KeyP"); pg.wait_for_timeout(150)

@@ -34,6 +34,7 @@ export const demoApi = {
   closePosition: (id: number, baseInc: string, quoteInc: string) => invoke<string>("demo_close_position", { id, baseInc, quoteInc }).then(parse),
   /** price text, "" clears, undefined leaves as is */
   setTpSl: (id: number, tp?: string, sl?: string) => invoke<string>("demo_set_tpsl", { id, tp: tp ?? null, sl: sl ?? null }).then(parse),
+  split: (id: number, parts: number, baseInc: string) => invoke<string>("demo_split", { id, parts, baseInc }).then(parse),
   merge: (ids: number[]) => invoke<string>("demo_merge", { ids }).then(parse),
   setMerge: (on: boolean) => invoke<string>("demo_set_merge", { on }).then(parse),
   panic: (product: string, baseInc: string, quoteInc: string) => invoke<string>("demo_panic", { product, baseInc, quoteInc }).then(parse),

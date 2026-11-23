@@ -23,13 +23,15 @@ interface Props {
   /** tp / sl: price text, "" clears, undefined leaves as is */
   onSetTpSl: (id: number, tp?: string, sl?: string) => void;
   onMerge: (ids: number[]) => void;
+  /** open the split menu at x / y */
+  onSplit: (id: number, x: number, y: number) => void;
   /** switch to a pair */
   onOpenPair: (product: string) => void;
 }
 
 type Tab = "balance" | "positions" | "orders" | "closed" | "alerts" | "reports" | "trades";
 
-export function DemoTabs({ state, onState, product, mark, timeZone, trades, onError, onClosePosition, onOpenPair, onSetTpSl, onMerge }: Props) {
+export function DemoTabs({ state, onState, product, mark, timeZone, trades, onError, onClosePosition, onOpenPair, onSetTpSl, onMerge, onSplit }: Props) {
   const { t, locale } = useI18n();
   const [tab, setTab] = useState<Tab>("positions");
   const positions = state?.open_positions ?? [];
@@ -98,7 +100,9 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
                     <td className="r">{pct === null ? "" : <span className={pct >= 0 ? "up" : "down"}>{pct >= 0 ? "+" : "−"}{Math.abs(pct).toFixed(2)}%</span>}</td>
                     <td className="r">{stop("tp", p.tp)}</td>
                     <td className="r">{stop("sl", p.sl)}</td>
-                    <td className="r">{p.product === product
+                    <td className="r nowrap">
+                      <button type="button" className="ghost small split-btn" onClick={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); onSplit(p.id, r.left, r.bottom); }}>{t("split.button")}</button>{" "}
+                      {p.product === product
                       ? <button type="button" className="ghost small bad" onClick={() => onClosePosition(p.id)}>{t("demo.close_position")}</button>
                       : <button type="button" className="ghost small" onClick={() => onOpenPair(p.product)}>{t("demo.open_pair")}</button>}</td>
                   </tr>);

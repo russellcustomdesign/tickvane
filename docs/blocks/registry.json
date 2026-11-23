@@ -1962,7 +1962,8 @@
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\\Tickvane\\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7.",
-        "2026-11-22: separate positions (owner decision): each buy order opens its own position (entry, cost, TP/SL, realized); optional merge mode and merge on demand; sells close the targeted position, otherwise oldest first; TP/SL as % from the order or set by price; triggers close at market on the next trade through the level (reason tp/sl/close/panic); closed-position history; account file keeps positions, old files migrate one position per pair. Tests 13/13."
+        "2026-11-22: separate positions (owner decision): each buy order opens its own position (entry, cost, TP/SL, realized); optional merge mode and merge on demand; sells close the targeted position, otherwise oldest first; TP/SL as % from the order or set by price; triggers close at market on the next trade through the level (reason tp/sl/close/panic); closed-position history; account file keeps positions, old files migrate one position per pair. Tests 13/13.",
+        "2026-11-22: owner request — split a position into 2–20 equal parts (same entry and TP/SL, cost shared, sizes on the base increment) to close it piece by piece; test split_a_position_into_parts_and_close_one_part."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -2035,7 +2036,8 @@
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-22: demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages.",
         "2026-11-22: bottom tabs per owner: Balance, Orders (active), Closed orders, Alerts (signals from strategies/scanner — empty until M3), Reports (per pair: buys/sells, volume, fees, realized), Market trades.",
-        "2026-11-22: Positions tab: one row per position with TP/SL inputs, merge selected, close one at market; Reports: closed positions with entry, exit, result and reason; Settings → Trading: merge mode."
+        "2026-11-22: Positions tab: one row per position with TP/SL inputs, merge selected, close one at market; Reports: closed positions with entry, exit, result and reason; Settings → Trading: merge mode.",
+        "2026-11-22: owner request — split menu (2/3/4/5/6 or 2–20) from the Positions tab or by clicking the position entry line on the chart; the menu can also close the position."
       ],
       "last_change": "2026-11-22",
       "history": [

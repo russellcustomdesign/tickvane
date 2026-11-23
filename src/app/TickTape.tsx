@@ -9,7 +9,7 @@ import type { Locale } from "../blocks/localization/index.ts";
 import { chartPrice, clock, scaleOf } from "./format.ts";
 import { buildSlots, compact, dotRadius, niceStep, quantile, walls, type Slot, type WireTick } from "./tape.ts";
 import type { Palette } from "./theme.ts";
-import type { ChartDrag, ChartHover, ChartLine, ChartMouse } from "./chartTrade.ts";
+import type { ChartDrag, ChartHover, ChartLine, ChartLineClick, ChartMouse } from "./chartTrade.ts";
 
 export interface TapeLabels { buy: string; sell: string; trades: (n: number) => string; live: string; hint: string; chart: string; history: (n: number, since: string) => string; zoomIn: string; zoomOut: string }
 
@@ -29,6 +29,7 @@ interface Props {
   onChartMouse?: ChartMouse;
   onHover?: ChartHover;
   onLineDrag?: ChartDrag;
+  onLineClick?: ChartLineClick;
   /** Trades below this value (price × size, quote currency) are drawn as faint specks. */
   minNotional?: number;
 }
@@ -342,12 +343,12 @@ export function TickTape(props: Props) {
     if (!g || y < g.priceT || y > g.priceB) return null;
     return g.hi - ((y - g.priceT) / (g.priceB - g.priceT)) * (g.hi - g.lo);
   };
-  /** draggable line within 5 px of y */
-  const lineAt = (y: number) => {
+  /** draggable (or clickable) line within 5 px of y */
+  const lineAt = (y: number, kind: "draggable" | "clickable" = "draggable") => {
     const g = geo.current;
     if (!g) return null;
     for (const l of props.lines ?? []) {
-      if (!l.draggable) continue;
+      if (!l[kind]) continue;
       const ly = g.priceT + ((g.hi - l.price) / (g.hi - g.lo)) * (g.priceB - g.priceT);
       if (Math.abs(ly - y) <= 5) return l;
     }
@@ -362,7 +363,8 @@ export function TickTape(props: Props) {
           const p = pos(e); mouse.current = p;
           props.onHover?.(priceAtY(p.y));
           if (lineDrag.current) { const pr = priceAtY(p.y); if (pr !== null) lineDrag.current.price = pr; schedule(); return; }
-          (e.currentTarget as HTMLCanvasElement).style.cursor = !e.altKey && !e.ctrlKey && !e.shiftKey && lineAt(p.y) ? "ns-resize" : "crosshair";
+          const plain = !e.altKey && !e.ctrlKey && !e.shiftKey;
+          (e.currentTarget as HTMLCanvasElement).style.cursor = plain && lineAt(p.y) ? "ns-resize" : plain && lineAt(p.y, "clickable") ? "pointer" : "crosshair";
           const d = drag.current;
           if (d) {
             const v = view.current;
@@ -375,6 +377,8 @@ export function TickTape(props: Props) {
           const p = pos(e);
           const l = e.button === 0 && !e.altKey && !e.ctrlKey && !e.shiftKey ? lineAt(p.y) : null;
           if (l) { lineDrag.current = { key: l.key, price: l.price }; return; }
+          const c = e.button === 0 && !e.altKey && !e.ctrlKey && !e.shiftKey ? lineAt(p.y, "clickable") : null;
+          if (c) { props.onLineClick?.(c.key, e.clientX, e.clientY); return; }
           drag.current = { x: p.x, offset: view.current.offset };
         }}
         onMouseUp={() => {

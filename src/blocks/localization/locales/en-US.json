@@ -191,7 +191,7 @@
   "demo.reset_yes": "Reset",
   "demo.reset_no": "Keep",
   "demo.error.bad_product": "Order rejected: unknown pair.",
-  "demo.error.size_too_small": "Order rejected: amount is too small.",
+  "demo.error.size_too_small": "Rejected: the amount is too small for that.",
   "demo.error.bad_price": "Order rejected: invalid price.",
   "demo.error.insufficient_funds": "Order rejected: not enough funds on the demo account.",
   "demo.error.no_liquidity": "Order rejected: no orders on the other side of the book.",
@@ -309,5 +309,14 @@
   "hotkeys.action.moveTp": "Move take-profit",
   "hotkeys.action.moveSl": "Move stop-loss",
   "settings.merge_positions": "Merge every buy of a pair into one position",
-  "settings.merge_hint": "Off: each buy is a separate position with its own entry, TP/SL and close button — for grid exits and strategies. Positions can still be merged by hand on the Positions tab."
+  "settings.merge_hint": "Off: each buy is a separate position with its own entry, TP/SL and close button — for grid exits and strategies. Positions can still be merged by hand on the Positions tab.",
+  "split.title": "Split position #{id}",
+  "split.parts": {
+    "one": "{count} part",
+    "other": "{count} parts"
+  },
+  "split.other": "other (2–20)",
+  "split.hint": "Equal parts with the same entry and TP/SL — close them one by one.",
+  "split.button": "Split",
+  "split.done": "Position #{id} split into {count} parts"
 }

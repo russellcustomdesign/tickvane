@@ -16,6 +16,7 @@ import { PairTabs } from "./PairTabs.tsx";
 import { TradeBar } from "./TradeBar.tsx";
 import { HotkeyHints } from "./HotkeyHints.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
+import { SplitMenu } from "./SplitMenu.tsx";
 import { findAction, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
 import { baseSize, nearestOrder, nearestPosition, pctRatio, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type TpSl } from "./trading.ts";
 import type { ChartLine, ChartMouse } from "./chartTrade.ts";
@@ -189,6 +190,14 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!(id > 0) || !info?.base_inc || !info.quote_inc) return;
     demoApi.move(id, priceText(px), info.base_inc, info.quote_inc).then((s) => done(s, t("trade.moved"))).catch(fail);
   };
+  // split a position into parts: menu at the click (chart line or Positions tab)
+  const [splitAt, setSplitAt] = useState<{ id: number; x: number; y: number } | null>(null);
+  const onLineClick = (key: string, x: number, y: number) => { if (key.startsWith("pos")) setSplitAt({ id: +key.slice(3), x, y }); };
+  const splitPos = (id: number, parts: number) => {
+    if (!info?.base_inc) { fail("book_not_ready"); return; }
+    demoApi.split(id, parts, info.base_inc).then((s) => done(s, t("split.done", { id, count: parts }))).catch(fail);
+  };
+  const splitTarget = splitAt ? (demo.state?.open_positions ?? []).find((p) => p.id === splitAt.id) : undefined;
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
     if (settingsOpen) return;
@@ -222,7 +231,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     lines.push({ key: `o${o.id}`, price: +o.price, color: o.side === "buy" ? palette.up : palette.down, dashed: true, draggable: true, label: `${o.side === "buy" ? "B" : "S"} ${fmtSize(locale, rem)}` });
   }
   for (const p of positions) {
-    if (p.entry) lines.push({ key: `pos${p.id}`, price: +p.entry, color: palette.accent, label: `#${p.id} ${fmtSize(locale, p.qty)}` });
+    if (p.entry) lines.push({ key: `pos${p.id}`, price: +p.entry, color: palette.accent, clickable: true, label: `#${p.id} ${fmtSize(locale, p.qty)}` });
     if (p.tp) lines.push({ key: `tp${p.id}`, price: +p.tp, color: palette.up, draggable: true, label: `TP #${p.id}` });
     if (p.sl) lines.push({ key: `sl${p.id}`, price: +p.sl, color: palette.down, draggable: true, label: `SL #${p.id}` });
   }
@@ -297,11 +306,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
             {ticksShown
               ? <TickTape key="ticks" ticks={feed.ticks} bids={snap?.book.bids ?? []} asks={snap?.book.asks ?? []} depth={feed.depth} locale={locale} timeZone={timeZone} palette={palette}
-                  overlay={feed.ticks.length === 0 ? t("chart.waiting") : null} labels={tapeLabels} minNotional={minNotional} lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} />
+                  overlay={feed.ticks.length === 0 ? t("chart.waiting") : null} labels={tapeLabels} minNotional={minNotional} lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} onLineClick={onLineClick} />
               : <Chart key={feed.mode} candles={feed.candles} version={feed.candlesVersion} locale={locale} timeZone={timeZone}
                   overlay={overlay}
                   incompleteLabel={t("chart.incomplete_bar")} palette={palette} barTimes={feed.mode.startsWith("n_trades:") ? feed.barTimes : undefined}
-                  lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} />}
+                  lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} onLineClick={onLineClick} />}
             {hintsOpen && <HotkeyHints bindings={prefs.bindings} onClose={() => setHintsOpen(false)} />}
           </ErrorBoundary>
         </section>
@@ -311,11 +320,17 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
             <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}
               onClosePosition={closePosition} onOpenPair={onProduct}
               onSetTpSl={(id, tp, sl) => demoApi.setTpSl(id, tp, sl).then((s) => done(s, t("trade.tpsl_saved", { id }))).catch(fail)}
+              onSplit={(id, x, y) => setSplitAt({ id, x, y })}
               onMerge={(ids) => demoApi.merge(ids).then((s) => done(s, t("trade.merged", { count: ids.length }))).catch(fail)}
               trades={<Trades trades={snap?.trades ?? []} timeZone={timeZone} embedded />} />
           </section>
         </ErrorBoundary>
       </div>
+      {splitAt && splitTarget && (
+        <SplitMenu id={splitTarget.id} qty={fmtSize(locale, splitTarget.qty)} base={splitTarget.product.split("-")[0] ?? ""} x={splitAt.x} y={splitAt.y}
+          onSplit={(n) => splitPos(splitTarget.id, n)} onClose={() => setSplitAt(null)}
+          onClosePosition={splitTarget.product === product ? () => closePosition(splitTarget.id) : undefined} />
+      )}
       {settingsOpen && (
         <SettingsDialog onClose={() => setSettingsOpen(false)} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
           presets={prefs.presets} onPresets={prefs.onPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}

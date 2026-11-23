@@ -264,3 +264,11 @@ button.ghost.small { font-size: 12px; padding: 2px 8px; }
 .tbl input.stop.tp:not(:placeholder-shown) { border-color: var(--up); } .tbl input.stop.sl:not(:placeholder-shown) { border-color: var(--down); }
 .tbl-actions { gap: 8px; align-items: center; }
 .form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); max-width: none; }
+.split-menu { position: fixed; z-index: 40; width: 250px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 32px var(--shadow); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.split-head { font-weight: 600; font-size: 13px; }
+.split-parts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.split-parts button { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 5px 0; cursor: pointer; font-size: 12px; }
+.split-parts button:hover { border-color: var(--accent); }
+.split-custom { display: flex; gap: 6px; align-items: center; }
+.split-custom input { width: 90px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; color: var(--ink); font: 12px var(--mono); }
+.nowrap { white-space: nowrap; }
