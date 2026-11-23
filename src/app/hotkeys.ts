@@ -1,10 +1,10 @@
 // Chart trading hotkeys (block `chart-order-entry`): actions, default bindings, matching, labels. Pure, unit-tested.
 
-export type HotkeyAction = "buyLimit" | "sellLimit" | "moveBuy" | "moveSell" | "cancelAll" | "panic" | "hints";
-export const ACTIONS: HotkeyAction[] = ["hints", "buyLimit", "sellLimit", "moveBuy", "moveSell", "cancelAll", "panic"];
+export type HotkeyAction = "buyLimit" | "sellLimit" | "moveBuy" | "moveSell" | "moveTp" | "moveSl" | "cancelAll" | "panic" | "hints";
+export const ACTIONS: HotkeyAction[] = ["hints", "buyLimit", "sellLimit", "moveBuy", "moveSell", "moveTp", "moveSl", "cancelAll", "panic"];
 /** Chart actions act at a price: the clicked one (mouse binding) or the one under the cursor (keyboard binding).
  * Other actions work anywhere in the workspace and take keyboard bindings only. */
-export const MOUSE_ACTIONS = new Set<HotkeyAction>(["buyLimit", "sellLimit", "moveBuy", "moveSell"]);
+export const MOUSE_ACTIONS = new Set<HotkeyAction>(["buyLimit", "sellLimit", "moveBuy", "moveSell", "moveTp", "moveSl"]);
 export const CHART_ACTIONS = MOUSE_ACTIONS;
 
 /** Binding text: modifiers in fixed order, then a trigger — "dblclick" | "click" | "rightclick" | a KeyboardEvent.code. */
@@ -15,6 +15,8 @@ export const DEFAULT_BINDINGS: Bindings = {
   sellLimit: "shift+dblclick",
   moveBuy: "alt+click",
   moveSell: "alt+rightclick",
+  moveTp: "ctrl+rightclick",
+  moveSl: "ctrl+alt+rightclick",
   cancelAll: "alt+KeyC",
   panic: "alt+KeyP",
 };
@@ -48,8 +50,12 @@ export function conflicts(bindings: Bindings): Set<HotkeyAction> {
 export function isBindings(v: unknown): v is Bindings {
   if (typeof v !== "object" || v === null) return false;
   const o = v as Record<string, unknown>;
-  return ACTIONS.every((a) => typeof o[a] === "string" && (o[a] as string).length > 0 && (o[a] as string).length <= 40)
-    && ACTIONS.every((a) => CHART_ACTIONS.has(a) || !isMouseBinding(o[a] as string));
+  // actions added in later versions may be missing: they get their default (withDefaults)
+  return ACTIONS.every((a) => o[a] === undefined || (typeof o[a] === "string" && (o[a] as string).length > 0 && (o[a] as string).length <= 40))
+    && ACTIONS.every((a) => o[a] === undefined || CHART_ACTIONS.has(a) || !isMouseBinding(o[a] as string));
+}
+export function withDefaults(b: Partial<Bindings>): Bindings {
+  return { ...DEFAULT_BINDINGS, ...Object.fromEntries(Object.entries(b).filter(([, v]) => typeof v === "string")) } as Bindings;
 }
 
 /** Human label, e.g. "Ctrl + Shift + /" or "Alt + Right click"; `words` gives the localized mouse words. */

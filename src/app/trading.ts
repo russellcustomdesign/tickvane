@@ -40,3 +40,29 @@ export function closeTab(tabs: string[], id: string, active: string): { tabs: st
 export function isTabs(v: unknown): v is string[] {
   return Array.isArray(v) && v.length >= 1 && v.length <= 12 && v.every((x) => typeof x === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(x));
 }
+
+/** Automatic take-profit / stop-loss for new buy positions, in % of the entry price. */
+export interface TpSl { tpOn: boolean; tp: number; slOn: boolean; sl: number }
+export const DEFAULT_TPSL: TpSl = { tpOn: false, tp: 1, slOn: false, sl: 5 };
+export function isTpSl(v: unknown): v is TpSl {
+  const o = v as TpSl;
+  return typeof v === "object" && v !== null && typeof o.tpOn === "boolean" && typeof o.slOn === "boolean"
+    && typeof o.tp === "number" && o.tp > 0 && o.tp <= 1000 && typeof o.sl === "number" && o.sl > 0 && o.sl < 100;
+}
+/** "1.5" % → "0.015" (ratio for the engine); null when off. */
+export function pctRatio(on: boolean, pct: number): string | null {
+  if (!on || !(pct > 0)) return null;
+  return (pct / 100).toFixed(6).replace(/\.?0+$/, "");
+}
+/** Position whose TP (or SL) line is nearest to `price`; positions without one count by entry. */
+export function nearestPosition<T extends { id: number; product: string; entry: string | null; tp: string | null; sl: string | null }>(ps: T[], product: string, which: "tp" | "sl", price: number): T | null {
+  let best: T | null = null, dist = Infinity;
+  for (const p of ps) {
+    if (p.product !== product) continue;
+    const ref = p[which] ?? p.entry;
+    if (ref === null) continue;
+    const dd = Math.abs(+ref - price);
+    if (dd < dist) { dist = dd; best = p; }
+  }
+  return best;
+}

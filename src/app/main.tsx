@@ -4,7 +4,7 @@ import { SettingsStore, APP_SETTINGS, type SettingsBackend } from "../blocks/set
 import { invoke } from "@tauri-apps/api/core";
 import { App } from "./App.tsx";
 import { DEFAULT_LAYOUT, isLayout } from "./layout.ts";
-import { DEFAULT_SIZE_PRESETS, isPresets, isTabs } from "./trading.ts";
+import { DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, isPresets, isTabs, isTpSl } from "./trading.ts";
 import { DEFAULT_BINDINGS, isBindings } from "./hotkeys.ts";
 import "./styles.css";
 
@@ -47,6 +47,7 @@ async function start() {
       { name: "orderType", default: "limit", validate: (v): v is string => v === "limit" || v === "market" },
       { name: "chartModes", default: () => ({}), validate: (v): v is Record<string, string> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 100
           && Object.entries(v).every(([k, m]) => /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(k) && typeof m === "string" && /^(candles|candles:\d{3,5}|ticks|n_trades:\d{1,5})$/.test(m)) },
+      { name: "tpsl", default: () => ({ ...DEFAULT_TPSL }), validate: isTpSl },
       { name: "hotkeys", default: () => ({ ...DEFAULT_BINDINGS }), validate: isBindings },
       { name: "favorites", default: () => ["BTC-USD", "ETH-USD"], validate: (v): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(x)) },
     ],

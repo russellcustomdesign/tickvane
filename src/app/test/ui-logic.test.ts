@@ -185,3 +185,21 @@ test("trading helpers: size from USD, nearest order, pair tabs", async () => {
   assert.deepEqual(t.closeTab(["A-B"], "A-B", "A-B"), { tabs: ["A-B"], active: "A-B" }, "last tab stays");
   assert.equal(t.isTabs(["BTC-USD"]), true);
 });
+
+test("positions: TP/SL percent, nearest stop line, hotkeys added later get defaults", async () => {
+  const t = await import("../trading.ts");
+  const h = await import("../hotkeys.ts");
+  assert.equal(t.pctRatio(true, 1.5), "0.015");
+  assert.equal(t.pctRatio(false, 1.5), null);
+  const ps = [{ id: 1, product: "BTC-USD", entry: "100", tp: "110", sl: null }, { id: 2, product: "BTC-USD", entry: "120", tp: null, sl: "115" }];
+  assert.equal(t.nearestPosition(ps, "BTC-USD", "tp", 111)?.id, 1);
+  assert.equal(t.nearestPosition(ps, "BTC-USD", "sl", 116)?.id, 2);
+  assert.equal(t.nearestPosition(ps, "ETH-USD", "tp", 1), null);
+  const old = { ...h.DEFAULT_BINDINGS } as Record<string, string>;
+  delete old.moveTp; delete old.moveSl; old.buyLimit = "KeyB";
+  assert.equal(h.isBindings(old), true, "saved before TP/SL hotkeys existed");
+  const full = h.withDefaults(old);
+  assert.equal(full.moveTp, "ctrl+rightclick");
+  assert.equal(full.buyLimit, "KeyB", "own bindings kept");
+  assert.equal(t.isTpSl(t.DEFAULT_TPSL), true);
+});

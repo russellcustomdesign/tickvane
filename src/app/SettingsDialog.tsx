@@ -15,9 +15,10 @@ interface Props {
   presets: number[]; onPresets: (p: number[]) => void;
   bindings: Bindings; onBindings: (b: Bindings) => void;
   demo: DemoState | null; onDemoReset: () => void;
+  onMergeMode: (on: boolean) => void;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset }: Props) {
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode }: Props) {
   const { t, locale, setLocale } = useI18n();
   const [tab, setTab] = useState<Tab>("general");
   const [capture, setCapture] = useState<HotkeyAction | null>(null);
@@ -81,6 +82,8 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
             {tab === "trading" && (
               <div className="form">
                 <p className="muted small">{t("settings.presets_hint")}</p>
+                <label className="check"><input type="checkbox" checked={!!demo?.merge_positions} onChange={(e) => onMergeMode(e.target.checked)} /> {t("settings.merge_positions")}</label>
+                <p className="muted small">{t("settings.merge_hint")}</p>
                 <div className="preset-edit">
                   {draftPresets.map((v, i) => <input key={i} inputMode="decimal" aria-label={t("settings.preset", { n: i + 1 })} value={v}
                     onChange={(e) => setDraftPresets((d) => d.map((x, j) => (j === i ? e.target.value : x)))} onBlur={savePresets} />)}

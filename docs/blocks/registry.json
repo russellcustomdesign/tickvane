@@ -1961,7 +1961,8 @@
       "prompt_path": "docs/blocks/execution-engine/PROMPT.md",
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
-        "2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\\Tickvane\\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7."
+        "2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\\Tickvane\\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7.",
+        "2026-11-22: separate positions (owner decision): each buy order opens its own position (entry, cost, TP/SL, realized); optional merge mode and merge on demand; sells close the targeted position, otherwise oldest first; TP/SL as % from the order or set by price; triggers close at market on the next trade through the level (reason tp/sl/close/panic); closed-position history; account file keeps positions, old files migrate one position per pair. Tests 13/13."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1978,9 +1979,8 @@
       ],
       "open_issues": [
         "Not yet compiled/verified on owner PC.",
-        "Resting demo orders fill only while their pair is open in the window (one live feed at a time).",
-        "Fee tier fixed at Coinbase US entry level (0.50 % maker / 0.90 % taker); no volume tiers.",
-        "Risk limits and emergency stop not yet (risk-gateway, emergency-controls)."
+        "TP/SL exits are market orders (taker), not resting limits.",
+        "TP/SL trigger only while the pair is open in the window (one live feed)."
       ],
       "next_step": "Owner check; then show own orders on book/chart (M2 step 3) and risk gateway (step 4)"
     },
@@ -2034,7 +2034,8 @@
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-22: demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages.",
-        "2026-11-22: bottom tabs per owner: Balance, Orders (active), Closed orders, Alerts (signals from strategies/scanner — empty until M3), Reports (per pair: buys/sells, volume, fees, realized), Market trades."
+        "2026-11-22: bottom tabs per owner: Balance, Orders (active), Closed orders, Alerts (signals from strategies/scanner — empty until M3), Reports (per pair: buys/sells, volume, fees, realized), Market trades.",
+        "2026-11-22: Positions tab: one row per position with TP/SL inputs, merge selected, close one at market; Reports: closed positions with entry, exit, result and reason; Settings → Trading: merge mode."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -2157,7 +2158,8 @@
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-22: owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy, Shift+double click sell (limit at the clicked price or market, per trading bar), Alt+click / Alt+right click move the nearest own buy / sell order, Alt+C cancel all of the pair, Alt+P panic (cancel + sell all at market), Ctrl+Shift+/ hints; all rebindable in Settings → Hotkeys (conflict warning, reset). Works on candle chart, tick tape and order book; own orders and position drawn as lines, own levels marked in the book. Engine move_order/panic + 2 Rust tests; TS hotkey tests; smoke places/moves/cancels from book and chart, rebinds a key.",
-        "2026-11-22: owner PC test: steps 1,4,5,6,8,9 work. Fixes from his notes: drag own order lines with the left button (past the market price → fills at once, as a crossing limit), chart actions may be bound to plain keys (act at the price under the cursor on chart/tape/book), chart type remembered per pair. Smoke covers drag, key binding, per-pair mode."
+        "2026-11-22: owner PC test: steps 1,4,5,6,8,9 work. Fixes from his notes: drag own order lines with the left button (past the market price → fills at once, as a crossing limit), chart actions may be bound to plain keys (act at the price under the cursor on chart/tape/book), chart type remembered per pair. Smoke covers drag, key binding, per-pair mode.",
+        "2026-11-22: TP / SL: % in the trading bar for new buys, lines per position (entry, TP, SL) draggable on candles and tape, hotkeys Ctrl+right click (move TP) and Ctrl+Alt+right click (move SL) to the clicked price; fix: hotkeys keep working after clicking a checkbox or button."
       ],
       "last_change": "2026-11-22",
       "history": [

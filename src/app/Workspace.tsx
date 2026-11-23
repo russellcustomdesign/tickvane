@@ -11,13 +11,13 @@ import { setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus 
 import { TickTape } from "./TickTape.tsx";
 import { DemoTabs } from "./DemoTabs.tsx";
 import { demoApi, useDemo, type DemoState } from "./demo.ts";
-import { errorCode, floorTo } from "./demo-logic.ts";
+import { errorCode } from "./demo-logic.ts";
 import { PairTabs } from "./PairTabs.tsx";
 import { TradeBar } from "./TradeBar.tsx";
 import { HotkeyHints } from "./HotkeyHints.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { findAction, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
-import { baseSize, nearestOrder, DEFAULT_SIZE_PRESETS } from "./trading.ts";
+import { baseSize, nearestOrder, nearestPosition, pctRatio, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type TpSl } from "./trading.ts";
 import type { ChartLine, ChartMouse } from "./chartTrade.ts";
 import { PALETTES, type Palette, type ThemeSetting } from "./theme.ts";
 import { InstrumentPicker } from "./InstrumentPicker.tsx";
@@ -47,12 +47,14 @@ export interface TradePrefs {
   bindings: Bindings; onBindings: (b: Bindings) => void;
   /** chart type per pair */
   chartModes: Record<string, string>; onChartMode: (pair: string, mode: string) => void;
+  tpsl: TpSl; onTpsl: (v: TpSl) => void;
 }
 
 const NO_PREFS: TradePrefs = {
   tabs: [], onCloseTab: () => undefined, presets: DEFAULT_SIZE_PRESETS, onPresets: () => undefined, orderSize: 25, onOrderSize: () => undefined,
   orderType: "limit", onOrderType: () => undefined, bindings: DEFAULT_BINDINGS, onBindings: () => undefined,
   chartModes: {}, onChartMode: () => undefined,
+  tpsl: DEFAULT_TPSL, onTpsl: () => undefined,
 };
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
@@ -132,7 +134,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     const ref = prefs.orderType === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
     const sz = baseSize(prefs.orderSize, ref, info.base_inc);
     if (sz === "0") { fail("size_too_small"); return; }
-    demoApi.place({ product, side, kind: prefs.orderType, price: prefs.orderType === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc })
+    const tpPct = side === "buy" ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
+    const slPct = side === "buy" ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
+    demoApi.place({ product, side, kind: prefs.orderType, price: prefs.orderType === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct })
       .then((s) => done(s, t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${prefs.orderType}`) }))).catch(fail);
   };
   const moveAt = (side: "buy" | "sell", px: number) => {
@@ -141,13 +145,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
     demoApi.move(o.id, priceText(px), info.base_inc, info.quote_inc).then((s) => done(s, t("trade.moved"))).catch(fail);
   };
-  const closePosition = () => {
-    const have = demo.state?.balances.find((b) => b.asset === base)?.available ?? "0";
+  const closePosition = (id: number) => {
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
-    const sz = floorTo(+have, info.base_inc);
-    if (sz === "0") { fail("size_too_small"); return; }
-    demoApi.place({ product, side: "sell", kind: "market", price: null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc })
-      .then((s) => done(s, t("trade.position_closed", { size: fmtSize(locale, sz), base }))).catch(fail);
+    demoApi.closePosition(id, info.base_inc, info.quote_inc).then((s) => done(s, t("trade.position_closed_id", { id }))).catch(fail);
   };
   const cancelAll = () => demoApi.cancelAll(product).then((s) => done(s, t("trade.cancelled_all", { pair: product }))).catch(fail);
   const panic = () => {
@@ -162,13 +162,29 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   };
   const hoverPrice = useRef<number | null>(null);
   const onHover = (p: number | null) => { hoverPrice.current = p; };
+  const positions = (demo.state?.open_positions ?? []).filter((p) => p.product === product);
+  const moveStop = (which: "tp" | "sl", px: number) => {
+    const p = nearestPosition(positions, product, which, px);
+    if (!p) { flash(false, t("trade.no_position")); return; }
+    const v = priceText(px);
+    (which === "tp" ? demoApi.setTpSl(p.id, v, undefined) : demoApi.setTpSl(p.id, undefined, v))
+      .then((s) => done(s, t(which === "tp" ? "trade.tp_set" : "trade.sl_set", { id: p.id }))).catch(fail);
+  };
   const chartAction = (a: string, px: number) => {
+    if (a === "moveTp") { moveStop("tp", px); return; }
+    if (a === "moveSl") { moveStop("sl", px); return; }
     if (a === "buyLimit") placeAt("buy", px);
     else if (a === "sellLimit") placeAt("sell", px);
     else if (a === "moveBuy") moveAt("buy", px);
     else if (a === "moveSell") moveAt("sell", px);
   };
   const onLineDrag = (key: string, px: number) => {
+    if (key.startsWith("tp") || key.startsWith("sl")) {
+      const pid = +key.slice(2);
+      (key.startsWith("tp") ? demoApi.setTpSl(pid, priceText(px), undefined) : demoApi.setTpSl(pid, undefined, priceText(px)))
+        .then((s) => done(s, t(key.startsWith("tp") ? "trade.tp_set" : "trade.sl_set", { id: pid }))).catch(fail);
+      return;
+    }
     const id = key.startsWith("o") ? +key.slice(1) : NaN;
     if (!(id > 0) || !info?.base_inc || !info.quote_inc) return;
     demoApi.move(id, priceText(px), info.base_inc, info.quote_inc).then((s) => done(s, t("trade.moved"))).catch(fail);
@@ -176,8 +192,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
     if (settingsOpen) return;
+    // typing in a text field never trades; checkboxes and buttons keep the hotkeys working
     const el = e.target as HTMLElement | null;
-    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+    const typing = !!el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable
+      || (el.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "range"].includes((el as HTMLInputElement).type)));
+    if (typing) return;
     const a = findAction(prefs.bindings, keyBinding(e));
     if (!a) return;
     e.preventDefault();
@@ -202,8 +221,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     const rem = (+o.size - +o.filled).toFixed(8).replace(/\.?0+$/, "");
     lines.push({ key: `o${o.id}`, price: +o.price, color: o.side === "buy" ? palette.up : palette.down, dashed: true, draggable: true, label: `${o.side === "buy" ? "B" : "S"} ${fmtSize(locale, rem)}` });
   }
-  const pos = demo.state?.positions.find((p) => p.product === product && +p.qty > 0);
-  if (pos) lines.push({ key: "pos", price: +pos.cost / +pos.qty, color: palette.accent, label: t("trade.position_line", { size: fmtSize(locale, pos.qty) }) });
+  for (const p of positions) {
+    if (p.entry) lines.push({ key: `pos${p.id}`, price: +p.entry, color: palette.accent, label: `#${p.id} ${fmtSize(locale, p.qty)}` });
+    if (p.tp) lines.push({ key: `tp${p.id}`, price: +p.tp, color: palette.up, draggable: true, label: `TP #${p.id}` });
+    if (p.sl) lines.push({ key: `sl${p.id}`, price: +p.sl, color: palette.down, draggable: true, label: `SL #${p.id}` });
+  }
   const mine = new Map<string, number>();
   for (const o of demo.state?.open ?? []) if (o.product === product && o.price) mine.set(String(+o.price), (mine.get(String(+o.price)) ?? 0) + (+o.size - +o.filled));
 
@@ -243,7 +265,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         adder={<InstrumentPicker current={product} products={products} error={productsError} favorites={favorites} onPick={onProduct} onToggleFavorite={onToggleFavorite} label="+" buttonTitle={t("tabs.add")} />} />
 
       <TradeBar quote={quote} presets={prefs.presets} size={prefs.orderSize} onSize={prefs.onOrderSize} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
-        onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} />
+        onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg}
+        tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} />
 
       <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
         <Splitter orientation="vertical" className="split-book" direction={-1} value={fit.bookW} min={LIMITS.bookMin} max={bookMax}
@@ -287,6 +310,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
             <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}
               onClosePosition={closePosition} onOpenPair={onProduct}
+              onSetTpSl={(id, tp, sl) => demoApi.setTpSl(id, tp, sl).then((s) => done(s, t("trade.tpsl_saved", { id }))).catch(fail)}
+              onMerge={(ids) => demoApi.merge(ids).then((s) => done(s, t("trade.merged", { count: ids.length }))).catch(fail)}
               trades={<Trades trades={snap?.trades ?? []} timeZone={timeZone} embedded />} />
           </section>
         </ErrorBoundary>
@@ -294,7 +319,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       {settingsOpen && (
         <SettingsDialog onClose={() => setSettingsOpen(false)} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
           presets={prefs.presets} onPresets={prefs.onPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}
-          demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)} />
+          demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)}
+          onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)} />
       )}
     </div>
   );

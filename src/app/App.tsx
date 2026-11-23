@@ -9,7 +9,8 @@ import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { Welcome } from "./Welcome.tsx";
 import { Workspace, type TradePrefs } from "./Workspace.tsx";
 import { addTab, closeTab } from "./trading.ts";
-import type { Bindings } from "./hotkeys.ts";
+import { withDefaults, type Bindings } from "./hotkeys.ts";
+import type { TpSl } from "./trading.ts";
 import { toggleFavorite } from "./search.ts";
 
 export function App({ settings }: { settings: SettingsStore }) {
@@ -44,9 +45,11 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [presets, setPresets] = useState<number[]>(() => settings.get<number[]>("ui.sizePresets"));
   const [orderSize, setOrderSize] = useState<number>(() => settings.get<number>("ui.orderSize"));
   const [orderType, setOrderType] = useState<"limit" | "market">(() => settings.get<"limit" | "market">("ui.orderType"));
-  const [bindings, setBindings] = useState<Bindings>(() => settings.get<Bindings>("ui.hotkeys"));
+  const [bindings, setBindings] = useState<Bindings>(() => withDefaults(settings.get<Bindings>("ui.hotkeys")));
+  const [tpsl, setTpsl] = useState<TpSl>(() => settings.get<TpSl>("ui.tpsl"));
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
   const prefs: TradePrefs = {
+    tpsl, onTpsl: (v) => { setTpsl(v); void settings.set("ui.tpsl", v); },
     chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
     tabs, onCloseTab: closePair,
     presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },

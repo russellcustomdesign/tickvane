@@ -1,6 +1,7 @@
 // Trading toolbar: order size in quote currency (4 presets + custom), order type for chart clicks,
 // cancel all, panic, hotkey hints. Orders themselves are placed on the chart with hotkeys.
 import { useI18n } from "./i18n.tsx";
+import type { TpSl } from "./trading.ts";
 
 interface Props {
   quote: string;
@@ -14,9 +15,11 @@ interface Props {
   onHints: () => void;
   openOrders: number;
   message: { ok: boolean; text: string } | null;
+  tpsl: TpSl;
+  onTpsl: (v: TpSl) => void;
 }
 
-export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message }: Props) {
+export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl }: Props) {
   const { t, locale } = useI18n();
   const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   return (
@@ -31,6 +34,16 @@ export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType,
         <option value="limit">{t("demo.type.limit")}</option>
         <option value="market">{t("demo.type.market")}</option>
       </select>
+      <label className="tpsl tp" title={t("trade.tp_hint")}>
+        <input type="checkbox" checked={tpsl.tpOn} onChange={(e) => onTpsl({ ...tpsl, tpOn: e.target.checked })} /> TP %
+        <input className="pct" inputMode="decimal" aria-label={t("trade.tp_pct")} defaultValue={String(tpsl.tp)} key={`tp${tpsl.tp}`}
+          onBlur={(e) => { const v = +e.target.value.replace(",", "."); if (v > 0 && v <= 1000) onTpsl({ ...tpsl, tp: v }); else e.target.value = String(tpsl.tp); }} />
+      </label>
+      <label className="tpsl sl" title={t("trade.sl_hint")}>
+        <input type="checkbox" checked={tpsl.slOn} onChange={(e) => onTpsl({ ...tpsl, slOn: e.target.checked })} /> SL %
+        <input className="pct" inputMode="decimal" aria-label={t("trade.sl_pct")} defaultValue={String(tpsl.sl)} key={`sl${tpsl.sl}`}
+          onBlur={(e) => { const v = +e.target.value.replace(",", "."); if (v > 0 && v < 100) onTpsl({ ...tpsl, sl: v }); else e.target.value = String(tpsl.sl); }} />
+      </label>
       <button type="button" className="ghost small" onClick={onHints} title={t("hotkeys.title")}>⌨ {t("trade.hints")}</button>
       {message && <span role="status" className={`small ${message.ok ? "ok" : "bad"}`}>{message.text}</span>}
       <span className="spacer" />

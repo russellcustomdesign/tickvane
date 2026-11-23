@@ -121,6 +121,7 @@ with sync_playwright() as p:
         pg.locator(".bids").hover(); pg.mouse.wheel(0, 600); pg.wait_for_timeout(60)
         book_ok = book_ok and pg.evaluate("document.querySelector('.bids').scrollTop") > 0
         # chart / book trading with hotkeys
+        pos_ok = False
         tab = lambda name: pg.click(f".tabbar button >> nth={['balance','positions','orders','closed','alerts','reports','trades'].index(name)}")
         demo_ok = pg.locator(".tradebar .presets button.on").count() == 1
         pg.locator(".bids .book-row").nth(5).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
@@ -138,14 +139,27 @@ with sync_playwright() as p:
         pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
         tab("closed"); pg.wait_for_timeout(60)
         demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() >= 2
+        # separate positions with TP / SL: TP 1 % on, a second market buy → two positions; merge; edit SL; close one
+        pg.check(".tradebar .tpsl.tp input[type=checkbox]")
+        pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
         tab("positions"); pg.wait_for_timeout(60)
-        demo_ok = demo_ok and pg.locator(".tbl.positions tbody tr").count() == 1
+        pos_ok = pg.locator(".tbl.positions tbody tr").count() == 2 and pg.input_value(".tbl.positions tbody tr >> nth=1 >> input.stop.tp") != ""
+        pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
+        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 3
+        pg.check(".tbl.positions tbody tr >> nth=1 >> input[type=checkbox]"); pg.check(".tbl.positions tbody tr >> nth=2 >> input[type=checkbox]")
+        pg.click(".tbl-actions button"); pg.wait_for_timeout(150)
+        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 2
+        pg.fill(".tbl.positions tbody tr >> nth=0 >> input.stop.sl", "60000"); pg.keyboard.press("Enter"); pg.wait_for_timeout(150)
+        pos_ok = pos_ok and pg.input_value(".tbl.positions tbody tr >> nth=0 >> input.stop.sl") == "60000"
+        pos_ok = pos_ok and pg.evaluate("(window.__priceLines || []).some((l) => String(l.title).startsWith('SL #'))")
         if screens: pg.screenshot(path=f"{screens}/positions-{loc}.png")
-        pg.click(".tbl.positions button.bad"); pg.wait_for_timeout(150)
-        demo_ok = demo_ok and pg.locator(".tradebar [role=status].ok").count() == 1
+        pg.click(".tbl.positions tbody tr >> nth=0 >> button.bad"); pg.wait_for_timeout(150)
+        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 1 and pg.locator(".tradebar [role=status].ok").count() == 1
+        pg.uncheck(".tradebar .tpsl.tp input[type=checkbox]")
+        demo_ok = demo_ok and pos_ok
         pg.keyboard.press("Alt+KeyP"); pg.wait_for_timeout(150)
         demo_ok = demo_ok and "panic" not in (pg.locator(".tradebar [role=status].bad").all_inner_texts() or [""])[0].lower()
-        tab("reports"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".report-totals").count() == 1
+        tab("reports"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".report-totals").count() == 1 and pg.locator(".tbl.closed-positions tbody tr").count() >= 2
         tab("alerts"); pg.wait_for_timeout(30)
         tab("balance"); pg.wait_for_timeout(60)
         if screens: pg.screenshot(path=f"{screens}/demo-balance-{loc}.png")
@@ -156,7 +170,7 @@ with sync_playwright() as p:
         # settings: rebind "cancel all" to Alt+X
         pg.click(".menu-btn"); pg.wait_for_timeout(60)
         pg.click(".modal-tabs button >> nth=2"); pg.wait_for_timeout(60)
-        pg.click(".hk tbody tr >> nth=5 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
+        pg.click(".hk tbody tr >> nth=7 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
         if screens: pg.screenshot(path=f"{screens}/settings-hotkeys-{loc}.png")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         saved = pg.evaluate("localStorage.getItem('ctt.settings') || ''")
@@ -199,7 +213,7 @@ with sync_playwright() as p:
         if screens: pg.screenshot(path=f"{screens}/workspace-{loc}.png")
         crash = pg.locator(".crash").count()
         r = {"page_errors": errs, "crash_boxes": crash, "clipped": sorted(set(clipped)), "eth_results": found, "dom_rows_of_804": dom_rows, "last_pair_reachable": last_visible == 1, "meta": meta, "sort_ok": sort_ok, "sorted_first": [by_change, by_change_asc, by_volume, by_price],
-             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "key_ok": key_ok, "mode_ok": mode_ok,
+             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "pos_ok": pos_ok, "key_ok": key_ok, "mode_ok": mode_ok,
              "mode_calls": [a["mode"] for c, a in pg.evaluate("window.__invokes") if c == "set_chart_mode"]}
         results[loc] = r
         if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or not demo_ok or "ticks" not in r["mode_calls"] or "candles:86400" not in r["mode_calls"]:

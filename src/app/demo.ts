@@ -14,8 +14,13 @@ export interface DemoState {
   balances: { asset: string; total: string; available: string }[];
   positions: { product: string; qty: string; cost: string; realized: string }[];
   open: DemoOrder[]; closed: DemoOrder[]; fills: DemoFill[]; version: number;
+  open_positions?: DemoPosition[];
+  closed_positions?: DemoClosedPosition[];
+  merge_positions?: boolean;
 }
-export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string }
+export interface DemoPosition { id: number; product: string; qty: string; cost: string; entry: string | null; tp: string | null; sl: string | null; realized: string; opened: number }
+export interface DemoClosedPosition { id: number; product: string; qty: string; entry: string; exit: string; realized: string; opened: number; closed: number; reason: string }
+export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null }
 
 const parse = (raw: string) => JSON.parse(raw) as DemoState;
 
@@ -26,6 +31,11 @@ export const demoApi = {
   cancelAll: (product: string | null) => invoke<string>("demo_cancel_all", { product }).then(parse),
   reset: () => invoke<string>("demo_reset").then(parse),
   move: (id: number, price: string, baseInc: string, quoteInc: string) => invoke<string>("demo_move", { id, price, baseInc, quoteInc }).then(parse),
+  closePosition: (id: number, baseInc: string, quoteInc: string) => invoke<string>("demo_close_position", { id, baseInc, quoteInc }).then(parse),
+  /** price text, "" clears, undefined leaves as is */
+  setTpSl: (id: number, tp?: string, sl?: string) => invoke<string>("demo_set_tpsl", { id, tp: tp ?? null, sl: sl ?? null }).then(parse),
+  merge: (ids: number[]) => invoke<string>("demo_merge", { ids }).then(parse),
+  setMerge: (on: boolean) => invoke<string>("demo_set_merge", { on }).then(parse),
   panic: (product: string, baseInc: string, quoteInc: string) => invoke<string>("demo_panic", { product, baseInc, quoteInc }).then(parse),
 };
 

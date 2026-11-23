@@ -1,23 +1,31 @@
 //! Demo account file (`demo-account.txt`): one record per line, fields separated by tabs. Plain text, so a
-//! damaged file can be read by hand; unknown lines are ignored (additive format).
+//! damaged file can be read by hand; unknown lines are ignored and older lines still load (additive format).
 use crate::*;
 
 pub const HEADER: &str = "tickvane-demo-account\t1";
+
+fn opt(x: &Option<Decimal>) -> String { x.map(|v| v.to_string()).unwrap_or_else(|| "-".into()) }
+fn txt(s: &str) -> String { if s.is_empty() { "-".into() } else { s.replace(['\t', '\n'], " ") } }
 
 pub fn save(e: &Engine) -> String {
     let mut out = vec![HEADER.to_string()];
     out.push(format!("fees\t{}\t{}", e.fees.maker, e.fees.taker));
     out.push(format!("start\t{}\t{}", e.start_balance.0, e.start_balance.1));
     out.push(format!("next\t{}", e.next_id()));
+    out.push(format!("nextpos\t{}", e.next_pos()));
+    out.push(format!("merge\t{}", if e.merge_positions { 1 } else { 0 }));
     for (a, v) in e.raw_balances() { out.push(format!("bal\t{a}\t{v}")); }
     for (p, l) in e.raw_lots() { out.push(format!("lot\t{p}\t{}\t{}\t{}", l.qty, l.cost, l.realized)); }
     let order = |tag: &str, o: &Order| {
         let (k, p) = match o.kind { OrderKind::Market => ("market", String::from("-")), OrderKind::Limit(p) => ("limit", p.to_string()) };
-        format!("{tag}\t{}\t{}\t{}\t{k}\t{p}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", o.id, o.product, o.side.as_str(), o.size, o.filled, o.notional, o.fees, o.status.as_str(), o.created_ms, o.queue_ahead)
+        format!("{tag}\t{}\t{}\t{}\t{k}\t{p}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", o.id, o.product, o.side.as_str(), o.size, o.filled, o.notional, o.fees, o.status.as_str(), o.created_ms, o.queue_ahead,
+            o.pos.map(|p| p.to_string()).unwrap_or_else(|| "-".into()), opt(&o.tp_pct), opt(&o.sl_pct), txt(&o.reason))
     };
     for o in e.open_orders() { out.push(order("open", o)); }
     for o in e.closed_orders() { out.push(order("closed", o)); }
     for f in e.fills() { out.push(format!("fill\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", f.order_id, f.product, f.side.as_str(), f.price, f.size, f.fee, f.liquidity.as_str(), f.ts_ms)); }
+    for p in e.positions() { out.push(format!("pos\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.cost, p.notional, p.opened_ms, opt(&p.tp), opt(&p.sl), p.realized)); }
+    for p in e.closed_positions() { out.push(format!("posclosed\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.entry, p.exit, p.realized, p.opened_ms, p.closed_ms, txt(&p.reason))); }
     out.join("\n") + "\n"
 }
 
@@ -25,32 +33,55 @@ pub fn load(text: &str) -> Result<Engine, String> {
     let mut lines = text.lines();
     if lines.next() != Some(HEADER) { return Err("not a demo account file".into()); }
     let dec = |s: &str| Decimal::parse(s).map_err(|_| format!("bad number: {s}"));
+    let odec = |s: &str| if s == "-" { Ok(None) } else { Decimal::parse(s).map(Some).map_err(|_| format!("bad number: {s}")) };
     let int = |s: &str| s.parse::<i64>().map_err(|_| format!("bad integer: {s}"));
+    let text_of = |s: &str| if s == "-" { String::new() } else { s.to_string() };
     let mut fees = Fees::coinbase_us_entry();
     let mut start = ("USD".to_string(), d("10000"));
-    let mut next = 1u64;
+    let (mut next, mut next_pos, mut merge) = (1u64, 0u64, false);
     let (mut bal, mut lots) = (BTreeMap::new(), BTreeMap::new());
     let (mut open, mut closed, mut fills) = (vec![], vec![], vec![]);
+    let (mut positions, mut closed_pos) = (vec![], vec![]);
     for line in lines {
         let f: Vec<&str> = line.split('\t').collect();
         match f.as_slice() {
             ["fees", m, t] => fees = Fees { maker: dec(m)?, taker: dec(t)? },
             ["start", a, v] => start = (a.to_string(), dec(v)?),
             ["next", n] => next = int(n)? as u64,
+            ["nextpos", n] => next_pos = int(n)? as u64,
+            ["merge", m] => merge = *m == "1",
             ["bal", a, v] => { bal.insert(a.to_string(), dec(v)?); }
             ["lot", p, q, c, r] => { lots.insert(p.to_string(), Lot { qty: dec(q)?, cost: dec(c)?, realized: dec(r)? }); }
-            [tag @ ("open" | "closed"), id, product, side, kind, price, size, filled, notional, fee, status, created, queue] => {
+            [tag @ ("open" | "closed"), id, product, side, kind, price, size, filled, notional, fee, status, created, queue, rest @ ..] => {
                 let kind = match *kind { "market" => OrderKind::Market, "limit" => OrderKind::Limit(dec(price)?), k => return Err(format!("bad order type: {k}")) };
                 let status = match *status { "open" => Status::Open, "filled" => Status::Filled, "cancelled" => Status::Cancelled, s => return Err(format!("bad status: {s}")) };
+                let (pos, tp_pct, sl_pct, reason) = match rest {
+                    [p, t, s, r] => (if *p == "-" { None } else { Some(int(p)? as u64) }, odec(t)?, odec(s)?, text_of(r)),
+                    _ => (None, None, None, String::new()), // written before positions existed
+                };
                 let o = Order { id: int(id)? as u64, product: product.to_string(), side: OrderSide::parse(side).ok_or("bad side")?, kind, size: dec(size)?, filled: dec(filled)?,
-                    notional: dec(notional)?, fees: dec(fee)?, status, created_ms: int(created)?, queue_ahead: dec(queue)? };
+                    notional: dec(notional)?, fees: dec(fee)?, status, created_ms: int(created)?, queue_ahead: dec(queue)?, pos, tp_pct, sl_pct, reason };
                 if *tag == "open" { open.push(o) } else { closed.push(o) }
             }
             ["fill", id, product, side, price, size, fee, liq, ts] => fills.push(Fill {
                 order_id: int(id)? as u64, product: product.to_string(), side: OrderSide::parse(side).ok_or("bad side")?, price: dec(price)?, size: dec(size)?, fee: dec(fee)?,
                 liquidity: if *liq == "maker" { Liquidity::Maker } else { Liquidity::Taker }, ts_ms: int(ts)? }),
+            ["pos", id, product, qty, cost, notional, opened, tp, sl, realized] => positions.push(Position {
+                id: int(id)? as u64, product: product.to_string(), qty: dec(qty)?, cost: dec(cost)?, notional: dec(notional)?, opened_ms: int(opened)?, tp: odec(tp)?, sl: odec(sl)?, realized: dec(realized)? }),
+            ["posclosed", id, product, qty, entry, exit, realized, opened, closed_ms, reason] => closed_pos.push(ClosedPosition {
+                id: int(id)? as u64, product: product.to_string(), qty: dec(qty)?, entry: dec(entry)?, exit: dec(exit)?, realized: dec(realized)?, opened_ms: int(opened)?, closed_ms: int(closed_ms)?, reason: text_of(reason) }),
             _ => {}
         }
     }
-    Ok(Engine::restore(fees, start, bal, lots, open, closed, fills, next))
+    // accounts saved before positions existed: one position per pair from the average-cost lots
+    if next_pos == 0 {
+        next_pos = 1;
+        for (p, l) in &lots {
+            if l.qty > Decimal::ZERO {
+                positions.push(Position { id: next_pos, product: p.clone(), qty: l.qty, cost: l.cost, notional: l.cost, opened_ms: 0, tp: None, sl: None, realized: Decimal::ZERO });
+                next_pos += 1;
+            }
+        }
+    }
+    Ok(Engine::restore(fees, start, bal, lots, open, closed, fills, next, (positions, closed_pos, next_pos, merge)))
 }

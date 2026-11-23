@@ -2,6 +2,8 @@
 // The account lives in %APPDATA%\Tickvane\demo-account.txt and is saved after every change.
 use crate::feed::FeedState;
 use domain_types::{Decimal, TradeEvent};
+use market_ingestion::MarketSession;
+use std::collections::HashMap;
 use execution_engine::{persist, state_json, Engine, OrderKind, OrderRequest, OrderSide};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -13,13 +15,15 @@ const FILL_DEPTH: usize = 1_000;
 pub struct DemoState {
     engine: Mutex<Engine>,
     path: Option<PathBuf>,
+    /// price / size increments per pair, remembered from placed orders (TP/SL market exits need them)
+    incs: Mutex<HashMap<String, (Decimal, Decimal)>>,
 }
 
 impl DemoState {
     pub fn load(app: &AppHandle) -> DemoState {
         let path = app.path().config_dir().ok().map(|d| d.join("Tickvane").join("demo-account.txt"));
         let engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(Engine::default_demo);
-        DemoState { engine: Mutex::new(engine), path }
+        DemoState { engine: Mutex::new(engine), path, incs: Mutex::new(HashMap::new()) }
     }
     fn save(&self, e: &Engine) {
         if let Some(p) = &self.path {
@@ -32,12 +36,22 @@ impl DemoState {
 
 fn now_ms() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 
-pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
+/// New public trades of the open pair: resting limit orders may fill, then TP / SL may trigger (at market).
+pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session: &MarketSession) {
     let Some(st) = app.try_state::<DemoState>() else { return };
     let Ok(mut e) = st.engine.lock() else { return };
-    if !e.open_orders().iter().any(|o| o.product == product) { return; }
+    let has_orders = e.open_orders().iter().any(|o| o.product == product);
+    let has_stops = e.positions().iter().any(|p| p.product == product && (p.tp.is_some() || p.sl.is_some()));
+    if !has_orders && !has_stops { return; }
     let mut changed = false;
     for t in trades { changed |= e.on_trade(product, t.price, t.size, (t.ts_exchange / 1_000_000) as i64); }
+    if has_stops {
+        if let Some(last) = trades.last() {
+            let (bi, qi) = st.incs.lock().ok().and_then(|m| m.get(product).copied()).unwrap_or((execution_engine::d("0.00000001"), execution_engine::d("0.01")));
+            let bids = session.book_levels(FILL_DEPTH).1;
+            changed |= e.check_triggers(product, last.price, bi, qi, &bids, now_ms()) > 0;
+        }
+    }
     if changed { st.save(&e); }
 }
 
@@ -49,7 +63,8 @@ pub fn demo_state(st: State<'_, DemoState>) -> Result<String, String> {
 /// Place a demo order on the product open in the window. Errors are codes: "demo.error.<code>".
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product: String, side: String, kind: String, price: Option<String>, size: String, base_inc: String, quote_inc: String) -> Result<String, String> {
+pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product: String, side: String, kind: String, price: Option<String>, size: String, base_inc: String, quote_inc: String,
+    tp_pct: Option<String>, sl_pct: Option<String>) -> Result<String, String> {
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
     let side = OrderSide::parse(&side).ok_or("bad_side")?;
     let kind = match kind.as_str() {
@@ -57,7 +72,11 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
         "limit" => OrderKind::Limit(dec(price.as_deref().unwrap_or(""), "bad_price")?),
         _ => return Err("bad_type".into()),
     };
-    let req = OrderRequest { product: product.clone(), side, kind, size: dec(&size, "size_too_small")?, base_increment: dec(&base_inc, "bad_product")?, quote_increment: dec(&quote_inc, "bad_product")? };
+    let mut req = OrderRequest::new(&product, side, kind, dec(&size, "size_too_small")?, dec(&base_inc, "bad_product")?, dec(&quote_inc, "bad_product")?);
+    let pct = |v: &Option<String>| -> Result<Option<Decimal>, String> { match v.as_deref().map(str::trim) { None | Some("") => Ok(None), Some(x) => Decimal::parse(x).map(Some).map_err(|_| "bad_price".to_string()) } };
+    req.tp_pct = pct(&tp_pct)?;
+    req.sl_pct = pct(&sl_pct)?;
+    if let Ok(mut m) = st.incs.lock() { m.insert(product.clone(), (req.base_increment, req.quote_increment)); }
     let (asks, bids) = live_book(&feed, &product)?;
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.place(&req, &asks, &bids, now_ms()).map_err(|r| r.code().to_string())?;
@@ -106,6 +125,47 @@ pub fn demo_panic(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     st.save(&e);
     // orders are cancelled even when the sale is refused (e.g. no book): the next state poll shows that
     r.map(|_| state_json(&e)).map_err(|x| x.code().to_string())
+}
+
+/// Close one position at market (pair must be open in the window).
+#[tauri::command]
+pub fn demo_close_position(st: State<'_, DemoState>, feed: State<'_, FeedState>, id: u64, base_inc: String, quote_inc: String) -> Result<String, String> {
+    let dec = |s: &str| Decimal::parse(s.trim()).map_err(|_| "bad_product".to_string());
+    let (bi, qi) = (dec(&base_inc)?, dec(&quote_inc)?);
+    let product = st.engine.lock().map_err(|_| "busy")?.positions().iter().find(|p| p.id == id).map(|p| p.product.clone()).ok_or("unknown_position")?;
+    let (_, bids) = live_book(&feed, &product)?;
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.close_position(id, bi, qi, &bids, now_ms(), "close").map_err(|r| r.code().to_string())?;
+    st.save(&e);
+    Ok(state_json(&e))
+}
+
+/// Set TP / SL of a position: price text, "" to clear, null to leave as is.
+#[tauri::command]
+pub fn demo_set_tpsl(st: State<'_, DemoState>, id: u64, tp: Option<String>, sl: Option<String>) -> Result<String, String> {
+    let conv = |v: Option<String>| -> Result<Option<Option<Decimal>>, String> { match v { None => Ok(None), Some(x) if x.trim().is_empty() => Ok(Some(None)), Some(x) => Decimal::parse(x.trim()).map(|d| Some(Some(d))).map_err(|_| "bad_price".to_string()) } };
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.set_tp_sl(id, conv(tp)?, conv(sl)?).map_err(|r| r.code().to_string())?;
+    st.save(&e);
+    Ok(state_json(&e))
+}
+
+#[tauri::command]
+pub fn demo_merge(st: State<'_, DemoState>, ids: Vec<u64>) -> Result<String, String> {
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.merge(&ids).map_err(|r| r.code().to_string())?;
+    st.save(&e);
+    Ok(state_json(&e))
+}
+
+/// Merge every new buy of a pair into its open position (true) or keep each buy separate (false).
+#[tauri::command]
+pub fn demo_set_merge(st: State<'_, DemoState>, on: bool) -> Result<String, String> {
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.merge_positions = on;
+    e.version += 1;
+    st.save(&e);
+    Ok(state_json(&e))
 }
 
 #[tauri::command]

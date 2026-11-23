@@ -9,3 +9,6 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-22
 - bottom tabs per owner: Balance, Orders (active), Closed orders, Alerts (signals from strategies/scanner — empty until M3), Reports (per pair: buys/sells, volume, fees, realized), Market trades.
+
+## 2026-11-22
+- Positions tab: one row per position with TP/SL inputs, merge selected, close one at market; Reports: closed positions with entry, exit, result and reason; Settings → Trading: merge mode.

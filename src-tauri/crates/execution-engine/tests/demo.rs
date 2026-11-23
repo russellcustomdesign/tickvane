@@ -4,7 +4,7 @@ use execution_engine::*;
 fn d(s: &str) -> Decimal { Decimal::parse(s).unwrap() }
 fn lv(xs: &[(&str, &str)]) -> Levels { xs.iter().map(|(p, s)| (d(p), d(s))).collect() }
 fn req(side: OrderSide, kind: OrderKind, size: &str) -> OrderRequest {
-    OrderRequest { product: "BTC-USD".into(), side, kind, size: d(size), base_increment: d("0.00000001"), quote_increment: d("0.01") }
+    OrderRequest::new("BTC-USD", side, kind, d(size), d("0.00000001"), d("0.01"))
 }
 type Levels = Vec<(Decimal, Decimal)>;
 fn book() -> (Levels, Levels) {
@@ -139,4 +139,83 @@ fn panic_cancels_orders_and_sells_everything() {
     assert!(sold.is_some());
     assert_eq!((e.open_orders().len(), e.balance("BTC")), (0, Decimal::ZERO));
     assert_eq!(e.panic("BTC-USD", d("0.00000001"), d("0.01"), &b, 5).unwrap(), None, "nothing left to sell");
+}
+
+#[test]
+fn every_buy_order_is_its_own_position_unless_merging() {
+    let mut e = Engine::default_demo();
+    let (a, b) = book();
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &a, &b, 1).unwrap(); // @100
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &lv(&[("110", "5")]), &b, 2).unwrap(); // @110
+    assert_eq!(e.positions().len(), 2);
+    assert_eq!((e.positions()[0].entry(), e.positions()[1].entry()), (Some(d("100")), Some(d("110"))));
+    // close the second one only: its own P&L, the first stays
+    let p2 = e.positions()[1].id;
+    e.close_position(p2, d("0.00000001"), d("0.01"), &lv(&[("120", "5")]), 3, "close").unwrap();
+    assert_eq!(e.positions().len(), 1);
+    let c = &e.closed_positions()[0];
+    assert_eq!((c.id, c.entry, c.exit, c.reason.as_str()), (p2, d("110"), d("120"), "close"));
+    assert_eq!(c.realized, d("7.93"), "120 − 1.08 fee − (110 + 0.99 fee)");
+    // merge on: the next buy joins the open position
+    e.merge_positions = true;
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1"), &lv(&[("120", "5")]), &b, 4).unwrap();
+    assert_eq!(e.positions().len(), 1);
+    assert_eq!((e.positions()[0].qty, e.positions()[0].entry()), (d("2"), Some(d("110"))));
+}
+
+#[test]
+fn merge_on_demand_and_plain_sells_close_oldest_first() {
+    let mut e = Engine::default_demo();
+    let (a, b) = book();
+    for _ in 0..3 { e.place(&req(OrderSide::Buy, OrderKind::Market, "0.5"), &a, &b, 1).unwrap(); }
+    let ids: Vec<u64> = e.positions().iter().map(|p| p.id).collect();
+    assert_eq!(e.merge(&ids[1..]).unwrap(), ids[1]);
+    assert_eq!(e.positions().len(), 2);
+    assert_eq!(e.positions()[1].qty, d("1"));
+    assert_eq!(e.merge(&[ids[0]]), Err(Reject::UnknownPosition), "needs two");
+    // a plain sell of 0.7 closes the oldest (0.5) and takes 0.2 from the next
+    e.place(&req(OrderSide::Sell, OrderKind::Market, "0.7"), &a, &b, 2).unwrap();
+    assert_eq!(e.positions().len(), 1);
+    assert_eq!(e.positions()[0].qty, d("0.8"));
+    assert_eq!(e.closed_positions().last().unwrap().id, ids[0]);
+}
+
+#[test]
+fn tp_and_sl_from_the_order_and_triggers_close_at_market() {
+    let mut e = Engine::default_demo();
+    let (a, b) = book();
+    let mut r = req(OrderSide::Buy, OrderKind::Market, "1");
+    r.tp_pct = Some(d("0.05")); r.sl_pct = Some(d("0.02"));
+    e.place(&r, &a, &b, 1).unwrap(); // entry 100 → TP 105, SL 98
+    let p = e.positions()[0].clone();
+    assert_eq!((p.tp, p.sl), (Some(d("105")), Some(d("98"))));
+    let inc = (d("0.00000001"), d("0.01"));
+    assert_eq!(e.check_triggers("BTC-USD", d("101"), inc.0, inc.1, &b, 2), 0);
+    // moving the stop by hand, then the price falls through it
+    e.set_tp_sl(p.id, None, Some(Some(d("99.5")))).unwrap();
+    assert_eq!(e.set_tp_sl(p.id, Some(Some(d("-1"))), None), Err(Reject::BadPrice));
+    assert_eq!(e.check_triggers("BTC-USD", d("99.4"), inc.0, inc.1, &lv(&[("99.4", "3")]), 3), 1);
+    assert!(e.positions().is_empty());
+    assert_eq!(e.closed_positions()[0].reason, "sl");
+    assert_eq!(e.set_tp_sl(p.id, None, None), Err(Reject::UnknownPosition));
+}
+
+#[test]
+fn positions_survive_save_and_load_and_old_files_get_one_position_per_pair() {
+    let mut e = Engine::default_demo();
+    let (a, b) = book();
+    let mut r = req(OrderSide::Buy, OrderKind::Market, "1"); r.tp_pct = Some(d("0.1"));
+    e.place(&r, &a, &b, 1).unwrap();
+    e.place(&req(OrderSide::Buy, OrderKind::Limit(d("90")), "1"), &a, &b, 2).unwrap();
+    e.merge_positions = true;
+    let text = persist::save(&e);
+    let back = persist::load(&text).unwrap();
+    assert_eq!(persist::save(&back), text);
+    assert!(back.merge_positions);
+    // an account file from before positions: lot → one position
+    let old = "tickvane-demo-account\t1\nnext\t3\nbal\tUSD\t9000\nbal\tBTC\t1\nlot\tBTC-USD\t1\t1000\t0\n";
+    let o = persist::load(old).unwrap();
+    assert_eq!((o.positions().len(), o.positions()[0].qty), (1, d("1")));
+    let j = state_json(&e);
+    assert!(j.contains("\"open_positions\":[{\"id\":1") && j.ends_with("\"merge_positions\":true}"), "{}", &j[j.len() - 80..]);
 }
