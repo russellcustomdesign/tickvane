@@ -27,6 +27,24 @@ impl Granularity {
     }
 }
 
+/// Chart intervals offered for candles (seconds): 1m, 5m, 15m, 1h, 4h, 12h, 24h.
+pub const CHART_INTERVALS: [i64; 7] = [60, 300, 900, 3_600, 14_400, 43_200, 86_400];
+
+/// Venue granularity to fetch for a chart interval, and how many of its candles make one chart candle
+/// (12h has no native granularity: two 6h candles).
+pub fn granularity_for(interval_s: i64) -> Option<(Granularity, i64)> {
+    match interval_s {
+        60 => Some((Granularity::OneMinute, 1)),
+        300 => Some((Granularity::FiveMinute, 1)),
+        900 => Some((Granularity::FifteenMinute, 1)),
+        3_600 => Some((Granularity::OneHour, 1)),
+        14_400 => Some((Granularity::FourHour, 1)),
+        43_200 => Some((Granularity::SixHour, 2)),
+        86_400 => Some((Granularity::OneDay, 1)),
+        _ => None,
+    }
+}
+
 /// URL for the most recent `count` candles ending at `end_s` (Unix seconds).
 pub fn candles_url(product_id: &str, g: Granularity, end_s: i64, count: u32) -> String {
     let count = count.clamp(1, MAX_CANDLES);

@@ -1489,7 +1489,8 @@
         "S2: src/app/Chart.tsx on lightweight-charts v5: candles + volume, time zone formatters, incomplete-bar label, precision from price scale, attribution logo kept",
         "2026-11-22: bug found on first live run (older bar update), fixed and replayed in mock",
         "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
-        "src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test"
+        "src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test",
+        "2026-11-22: owner request: candle intervals 1m, 5m, 15m, 1h, 4h, 12h, 24h. Venue candles per interval (12h = two 6h, UTC aligned), refreshed every minute; live 1-minute candles since the fetch update the open bar and open new ones (MarketSession::candles_tf, bars::regroup). Rust test longer_intervals_regroup_and_take_live_minutes_after_the_fetch; adapter wire test covers CandlesTf; smoke switches 5m/4h/24h."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1565,7 +1566,8 @@
         "2026-11-22: owner PC live run (ETH-USD): tape works but too many large overlapping dots. Readability pass: dot size vs. 99th percentile of sizes on screen (sqrt scale), large trades as translucent rings drawn under small ones, size labels on the top 1%, \"highlight trades from N quote\" filter (smaller trades as faint specks)",
         "2026-11-22: owner request — zoom out to look at tick history: wheel zooms at the cursor, −/+ buttons, zoom-out down to many columns per pixel (volume summed per pixel), history kept in the window up to 50 000 trades (core ring 50 000, whole ring sent once after switching to ticks, later refreshes merged), \"History: N trades since HH:MM:SS\" label. Tests: mergeFullTicks; smoke zooms out/in and back to live",
         "2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile.",
-        "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS."
+        "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS.",
+        "2026-11-22: owner request: N-trade bars removed from the chart type list (engine support kept, not shown)."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -2154,7 +2156,8 @@
       "prompt_path": "docs/blocks/chart-order-entry/PROMPT.md",
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
-        "2026-11-22: owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy, Shift+double click sell (limit at the clicked price or market, per trading bar), Alt+click / Alt+right click move the nearest own buy / sell order, Alt+C cancel all of the pair, Alt+P panic (cancel + sell all at market), Ctrl+Shift+/ hints; all rebindable in Settings → Hotkeys (conflict warning, reset). Works on candle chart, tick tape and order book; own orders and position drawn as lines, own levels marked in the book. Engine move_order/panic + 2 Rust tests; TS hotkey tests; smoke places/moves/cancels from book and chart, rebinds a key."
+        "2026-11-22: owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy, Shift+double click sell (limit at the clicked price or market, per trading bar), Alt+click / Alt+right click move the nearest own buy / sell order, Alt+C cancel all of the pair, Alt+P panic (cancel + sell all at market), Ctrl+Shift+/ hints; all rebindable in Settings → Hotkeys (conflict warning, reset). Works on candle chart, tick tape and order book; own orders and position drawn as lines, own levels marked in the book. Engine move_order/panic + 2 Rust tests; TS hotkey tests; smoke places/moves/cancels from book and chart, rebinds a key.",
+        "2026-11-22: owner PC test: steps 1,4,5,6,8,9 work. Fixes from his notes: drag own order lines with the left button (past the market price → fills at once, as a crossing limit), chart actions may be bound to plain keys (act at the price under the cursor on chart/tape/book), chart type remembered per pair. Smoke covers drag, key binding, per-pair mode."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -2170,8 +2173,8 @@
         }
       ],
       "open_issues": [
-        "Not yet compiled/verified on owner PC.",
-        "TP/SL brackets and their hotkeys: next step (owner decision)."
+        "Owner wants positions kept separately per order (merge optional) for grid exits and strategies — planned together with TP/SL (next step).",
+        "TP/SL brackets."
       ],
       "next_step": "Owner check; then TP/SL"
     },

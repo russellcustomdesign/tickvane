@@ -35,8 +35,8 @@ test("russian plural forms 1 / 2 / 5 / 21 / 1.5", () => {
 
 test("english and spanish plurals, interpolation, missing keys", () => {
   const en = createI18n("en-US");
-  assert.equal(en.t("chart.mode.n_trades", { count: 1 }), "Bars of 1 trade");
-  assert.equal(en.t("chart.mode.n_trades", { count: 100 }), "Bars of 100 trades");
+  assert.equal(en.t("chart.tape.trades", { count: 1 }), "1 trade");
+  assert.equal(en.t("chart.tape.trades", { count: 100 }), "100 trades");
   const es = createI18n("es-US");
   assert.equal(es.t("search.results", { count: 1000000 }), "1000000 de instrumentos");
   assert.equal(es.t("status.stale", { count: 1000000 }), "Sin actualizaciones durante 1000000 segundos", "missing 'many' falls back to 'other'");

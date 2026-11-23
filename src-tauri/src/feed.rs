@@ -84,6 +84,7 @@ pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) 
     }
     tauri::async_runtime::spawn(book_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
     tauri::async_runtime::spawn(trades_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
+    tauri::async_runtime::spawn(tf_loader(app.clone(), session.clone(), product.clone(), gen, current.clone(), mode.clone(), send_full.clone()));
     tauri::async_runtime::spawn(emitter(app, session, key.to_string(), product.clone(), gen, current, send_full, step, mode));
     Ok(())
 }
@@ -145,6 +146,41 @@ async fn load_history(app: &AppHandle, session: &Arc<Mutex<MarketSession>>, prod
             status(app, "history", "loaded", &n.to_string());
         }
         Err(e) => status(app, "history", "failed", &format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default())),
+    }
+}
+
+/// Longer chart intervals (5m … 24h): load the venue's candles when the interval is chosen and refresh them
+/// every minute; live 1-minute candles fill in between (MarketSession::candles_tf).
+async fn tf_loader(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: String, gen: u64, current: Arc<AtomicU64>, mode: Arc<Mutex<Option<wire::ChartMode>>>, send_full: Arc<AtomicBool>) {
+    let client = match reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(15)).build() { Ok(c) => c, Err(_) => return };
+    let mut last_try: (i64, i64) = (0, 0); // (interval, ms)
+    while current.load(Ordering::SeqCst) == gen {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Some(wire::ChartMode::CandlesTf(i)) = mode.lock().ok().and_then(|m| *m) else { continue };
+        let i = i as i64;
+        let now = now_ms();
+        let loaded = session.lock().ok().and_then(|s| s.tf_loaded());
+        let due = match loaded { Some((li, f)) => li != i || now - f > 60_000, None => true };
+        // after a failed fetch, wait 30 s before trying the same interval again
+        if !due || (last_try.0 == i && now - last_try.1 < 30_000) { continue; }
+        let Some((g, k)) = rest::granularity_for(i) else { continue };
+        last_try = (i, now);
+        let first = loaded.map(|(li, _)| li != i).unwrap_or(true);
+        if first { status(&app, "history", "loading", ""); }
+        let url = rest::candles_url(&product, g, now / 1000, (300 * k as u32).min(350));
+        let body = match client.get(&url).send().await {
+            Ok(r) => match r.bytes().await { Ok(b) => String::from_utf8_lossy(&b).into_owned(), Err(e) => { if first { status(&app, "history", "failed", &e.to_string()); } continue; } },
+            Err(e) => { if first { status(&app, "history", "failed", &e.to_string()); } continue; }
+        };
+        if current.load(Ordering::SeqCst) != gen { break; }
+        match rest::parse_candles(&product, g, &body, now as i128 * 1_000_000) {
+            Ok(c) => {
+                let n = c.len();
+                if let Ok(mut s) = session.lock() { s.load_tf_history(i, c, now); }
+                if first { status(&app, "history", "loaded", &n.to_string()); send_full.store(true, Ordering::SeqCst); }
+            }
+            Err(e) => if first { status(&app, "history", "failed", &format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default())); },
+        }
     }
 }
 

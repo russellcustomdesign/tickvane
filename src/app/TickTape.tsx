@@ -9,7 +9,7 @@ import type { Locale } from "../blocks/localization/index.ts";
 import { chartPrice, clock, scaleOf } from "./format.ts";
 import { buildSlots, compact, dotRadius, niceStep, quantile, walls, type Slot, type WireTick } from "./tape.ts";
 import type { Palette } from "./theme.ts";
-import type { ChartLine, ChartMouse } from "./chartTrade.ts";
+import type { ChartDrag, ChartHover, ChartLine, ChartMouse } from "./chartTrade.ts";
 
 export interface TapeLabels { buy: string; sell: string; trades: (n: number) => string; live: string; hint: string; chart: string; history: (n: number, since: string) => string; zoomIn: string; zoomOut: string }
 
@@ -27,6 +27,8 @@ interface Props {
   /** own orders / position lines */
   lines?: ChartLine[];
   onChartMouse?: ChartMouse;
+  onHover?: ChartHover;
+  onLineDrag?: ChartDrag;
   /** Trades below this value (price × size, quote currency) are drawn as faint specks. */
   minNotional?: number;
 }
@@ -47,6 +49,8 @@ export function TickTape(props: Props) {
   const cache = useRef<{ src: WireTick[] | null; slots: Slot[] }>({ src: null, slots: [] });
   const mouse = useRef<{ x: number; y: number } | null>(null);
   const drag = useRef<{ x: number; offset: number } | null>(null);
+  // an order line being dragged: its key and the price it would move to
+  const lineDrag = useRef<{ key: string; price: number } | null>(null);
   const raf = useRef(0);
   const geo = useRef<{ priceT: number; priceB: number; lo: number; hi: number; plotR: number } | null>(null);
   const [live, setLive] = useState(true);
@@ -55,7 +59,9 @@ export function TickTape(props: Props) {
     raf.current = 0;
     const c = cv.current, box = wrap.current;
     if (!c || !box) return;
-    const { ticks, bids, asks, depth, locale, timeZone, palette: P, labels, minNotional = 0, lines = [] } = data.current;
+    const { ticks, bids, asks, depth, locale, timeZone, palette: P, labels, minNotional = 0 } = data.current;
+    const ld = lineDrag.current;
+    const lines = (data.current.lines ?? []).map((l) => (ld && l.key === ld.key ? { ...l, price: ld.price } : l));
     const w = box.clientWidth, h = box.clientHeight;
     if (w < 50 || h < 50) return;
     const dpr = window.devicePixelRatio || 1;
@@ -331,6 +337,22 @@ export function TickTape(props: Props) {
     const price = g.hi - ((p.y - g.priceT) / (g.priceB - g.priceT)) * (g.hi - g.lo);
     return h(trigger, e, price);
   };
+  const priceAtY = (y: number) => {
+    const g = geo.current;
+    if (!g || y < g.priceT || y > g.priceB) return null;
+    return g.hi - ((y - g.priceT) / (g.priceB - g.priceT)) * (g.hi - g.lo);
+  };
+  /** draggable line within 5 px of y */
+  const lineAt = (y: number) => {
+    const g = geo.current;
+    if (!g) return null;
+    for (const l of props.lines ?? []) {
+      if (!l.draggable) continue;
+      const ly = g.priceT + ((g.hi - l.price) / (g.hi - g.lo)) * (g.priceB - g.priceT);
+      if (Math.abs(ly - y) <= 5) return l;
+    }
+    return null;
+  };
   const toLive = () => { view.current.offset = 0; view.current.yz = 1; setLive(true); schedule(); };
 
   return (
@@ -338,6 +360,9 @@ export function TickTape(props: Props) {
       <canvas ref={cv} className="chart-canvas" role="img" aria-label={props.labels.chart} title={props.labels.hint}
         onMouseMove={(e) => {
           const p = pos(e); mouse.current = p;
+          props.onHover?.(priceAtY(p.y));
+          if (lineDrag.current) { const pr = priceAtY(p.y); if (pr !== null) lineDrag.current.price = pr; schedule(); return; }
+          (e.currentTarget as HTMLCanvasElement).style.cursor = !e.altKey && !e.ctrlKey && !e.shiftKey && lineAt(p.y) ? "ns-resize" : "crosshair";
           const d = drag.current;
           if (d) {
             const v = view.current;
@@ -346,9 +371,18 @@ export function TickTape(props: Props) {
           }
           schedule();
         }}
-        onMouseDown={(e) => { drag.current = { x: pos(e).x, offset: view.current.offset }; }}
-        onMouseUp={() => { drag.current = null; }}
-        onMouseLeave={() => { drag.current = null; mouse.current = null; schedule(); }}
+        onMouseDown={(e) => {
+          const p = pos(e);
+          const l = e.button === 0 && !e.altKey && !e.ctrlKey && !e.shiftKey ? lineAt(p.y) : null;
+          if (l) { lineDrag.current = { key: l.key, price: l.price }; return; }
+          drag.current = { x: p.x, offset: view.current.offset };
+        }}
+        onMouseUp={() => {
+          drag.current = null;
+          const ld = lineDrag.current;
+          if (ld) { lineDrag.current = null; const orig = props.lines?.find((l) => l.key === ld.key); if (orig && orig.price !== ld.price) props.onLineDrag?.(ld.key, ld.price); schedule(); }
+        }}
+        onMouseLeave={() => { drag.current = null; lineDrag.current = null; mouse.current = null; props.onHover?.(null); schedule(); }}
         onDoubleClick={(e) => { if (!trade("dblclick", e)) toLive(); }}
         onClick={(e) => { if (e.altKey || e.ctrlKey || e.shiftKey) trade("click", e); }}
         onContextMenu={(e) => { e.preventDefault(); trade("rightclick", e); }} />

@@ -28,7 +28,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (capture && !MOUSE_ACTIONS.has(capture)) {
+      if (capture) {
         e.preventDefault(); e.stopPropagation();
         if (e.code === "Escape") { setCapture(null); return; }
         const b = keyBinding(e);
@@ -96,7 +96,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                       <td>{t(`hotkeys.action.${a}`)}</td>
                       <td className="r">
                         {capture === a
-                          ? <span className="capture" onClick={mouseCapture("click")} onDoubleClick={mouseCapture("dblclick")} onContextMenu={mouseCapture("rightclick")}>
+                          ? <span className="capture" tabIndex={0} onClick={mouseCapture("click")} onDoubleClick={mouseCapture("dblclick")} onContextMenu={mouseCapture("rightclick")}>
                               {MOUSE_ACTIONS.has(a) ? t("hotkeys.capture_mouse") : t("hotkeys.capture_key")}
                             </span>
                           : <kbd>{bindingLabel(bindings[a], words)}</kbd>}

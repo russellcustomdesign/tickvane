@@ -256,3 +256,4 @@ button.ghost.small { font-size: 12px; padding: 2px 8px; }
 .hk tr.clash td { color: var(--down); }
 .capture { display: inline-block; border: 1px dashed var(--accent); border-radius: 4px; padding: 6px 10px; color: var(--accent); cursor: crosshair; user-select: none; }
 .report-totals { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; font-size: 12px; }
+.linklike { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline dotted; }

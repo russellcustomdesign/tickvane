@@ -3,9 +3,9 @@
 import type { WireSnapshot, WireLevel } from "./feed.ts";
 import { price, size, percent, spreadPercent, priceScale } from "./format.ts";
 import { useI18n } from "./i18n.tsx";
-import type { ChartMouse } from "./chartTrade.ts";
+import type { ChartHover, ChartMouse } from "./chartTrade.ts";
 
-function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine }: { levels: WireLevel[]; side: "bid" | "ask"; maxSize: number; bigFrom: number; scale: number; onPick: (p: string) => void; onTrade?: ChartMouse; mine?: Map<string, number> }) {
+function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine, onHover }: { levels: WireLevel[]; side: "bid" | "ask"; maxSize: number; bigFrom: number; scale: number; onPick: (p: string) => void; onTrade?: ChartMouse; mine?: Map<string, number>; onHover?: ChartHover }) {
   const { locale } = useI18n();
   return (
     <>
@@ -16,6 +16,7 @@ function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine }: 
           <button type="button" key={side + l[0]} className={`book-row ${side} ${sz >= bigFrom ? "big" : ""} ${mine?.has(String(+l[0])) ? "mine" : ""}`}
             onClick={(e) => { if ((e.altKey || e.ctrlKey || e.shiftKey) && onTrade?.("click", e, +l[0])) return; onPick(l[0]); }}
             onDoubleClick={(e) => { onTrade?.("dblclick", e, +l[0]); }}
+            onMouseEnter={() => onHover?.(+l[0])} onMouseLeave={() => onHover?.(null)}
             onContextMenu={(e) => { e.preventDefault(); onTrade?.("rightclick", e, +l[0]); }}
             title={mine?.has(String(+l[0])) ? `▶ ${mine.get(String(+l[0]))}` : undefined}>
             <span className="px">{price(locale, l[0], scale)}</span>
@@ -29,7 +30,7 @@ function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine }: 
   );
 }
 
-export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine }: { snap: WireSnapshot | null; onPick: (p: string) => void; steps: string[]; step: string; onStep: (s: string) => void; onTrade?: ChartMouse; mine?: Map<string, number> }) {
+export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine, onHover }: { snap: WireSnapshot | null; onPick: (p: string) => void; steps: string[]; step: string; onStep: (s: string) => void; onTrade?: ChartMouse; mine?: Map<string, number>; onHover?: ChartHover }) {
   const { t, locale } = useI18n();
   const stepSelect = steps.length > 0 && (
     <label className="step">
@@ -56,12 +57,12 @@ export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine }: 
       {!synced && <div className="banner warn" role="status">{t("book.integrity_lost")}</div>}
       <div className="book-head"><span>{t("book.price")}</span><span>{t("book.size")}</span><span>{t("book.total")}</span></div>
       <div className={`book-body ${synced ? "" : "dim"}`}>
-        <div className="asks" tabIndex={0} aria-label={t("book.asks")}><Rows levels={asks} side="ask" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} /></div>
+        <div className="asks" tabIndex={0} aria-label={t("book.asks")}><Rows levels={asks} side="ask" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} onHover={onHover} /></div>
         <div className="book-mid">
           <span>{t("book.spread_short")}: <b>{price(locale, spread, scale)}</b> ({spreadPercent(locale, spread, mid)})</span>
           <span>{t("book.imbalance_short")}: <b className={imbalance && imbalance.startsWith("-") ? "neg" : "pos"}>{percent(locale, imbalance)}</b></span>
         </div>
-        <div className="bids" tabIndex={0} aria-label={t("book.bids")}><Rows levels={bids} side="bid" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} /></div>
+        <div className="bids" tabIndex={0} aria-label={t("book.bids")}><Rows levels={bids} side="bid" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} onHover={onHover} /></div>
       </div>
     </section>
   );

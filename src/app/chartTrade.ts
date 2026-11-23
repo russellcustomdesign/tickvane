@@ -1,4 +1,9 @@
 // Shared by the chart views: own-order lines and chart mouse actions for hotkey trading.
-export interface ChartLine { key: string; price: number; color: string; label: string; dashed?: boolean }
+/** `draggable` lines (own orders) can be dragged to a new price. */
+export interface ChartLine { key: string; price: number; color: string; label: string; dashed?: boolean; draggable?: boolean }
+/** price under the cursor (null when it leaves the chart) — keyboard chart actions use it */
+export type ChartHover = (price: number | null) => void;
+/** an order line was dropped at `price` */
+export type ChartDrag = (key: string, price: number) => void;
 /** Return true when the click was used for trading (then the chart skips its own double-click action). */
 export type ChartMouse = (trigger: "dblclick" | "click" | "rightclick", e: { ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean }, price: number) => boolean;

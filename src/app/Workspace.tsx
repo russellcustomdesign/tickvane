@@ -11,7 +11,7 @@ import { setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus 
 import { TickTape } from "./TickTape.tsx";
 import { DemoTabs } from "./DemoTabs.tsx";
 import { demoApi, useDemo, type DemoState } from "./demo.ts";
-import { errorCode } from "./demo-logic.ts";
+import { errorCode, floorTo } from "./demo-logic.ts";
 import { PairTabs } from "./PairTabs.tsx";
 import { TradeBar } from "./TradeBar.tsx";
 import { HotkeyHints } from "./HotkeyHints.tsx";
@@ -45,11 +45,14 @@ export interface TradePrefs {
   orderSize: number; onOrderSize: (n: number) => void;
   orderType: "limit" | "market"; onOrderType: (t: "limit" | "market") => void;
   bindings: Bindings; onBindings: (b: Bindings) => void;
+  /** chart type per pair */
+  chartModes: Record<string, string>; onChartMode: (pair: string, mode: string) => void;
 }
 
 const NO_PREFS: TradePrefs = {
   tabs: [], onCloseTab: () => undefined, presets: DEFAULT_SIZE_PRESETS, onPresets: () => undefined, orderSize: 25, onOrderSize: () => undefined,
   orderType: "limit", onOrderType: () => undefined, bindings: DEFAULT_BINDINGS, onBindings: () => undefined,
+  chartModes: {}, onChartMode: () => undefined,
 };
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
@@ -85,13 +88,16 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const [step, setStep] = useState("");
   useEffect(() => { setStep(""); setPicked(null); }, [product]);
   const chooseStep = (s: string) => { setStep(s); setBookStep(s).catch(() => setStep("")); };
-  const [chartMode, setMode] = useState("candles");
-  useEffect(() => { setChartMode(chartMode).catch(() => undefined); }, [chartMode, product]);
+  // candles 1m … 24h and the tick tape (N-trade bars were removed at the owner's request)
+  const TF = [60, 300, 900, 3600, 14400, 43200, 86400];
   const modeOptions: [string, string][] = [
-    ["candles", t("chart.mode.candles_1m")],
+    ...TF.map((s): [string, string] => [s === 60 ? "candles" : `candles:${s}`, t("chart.mode.candles_tf", { tf: t(`chart.tf.${s}`) })]),
     ["ticks", t("chart.mode.ticks")],
-    ...[10, 50, 100, 500].map((n): [string, string] => [`n_trades:${n}`, t("chart.mode.n_trades", { count: n })]),
   ];
+  const saved = prefs.chartModes[product] ?? "candles";
+  const chartMode = modeOptions.some(([v]) => v === saved) ? saved : "candles";
+  const setMode = (m: string) => prefs.onChartMode(product, m);
+  useEffect(() => { setChartMode(chartMode).catch(() => undefined); }, [chartMode, product]);
   const ticksShown = feed.mode === "ticks";
   const [minNotional, setMinNotional] = useState(0);
   const quote = product.split("-")[1] ?? "";
@@ -135,6 +141,14 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
     demoApi.move(o.id, priceText(px), info.base_inc, info.quote_inc).then((s) => done(s, t("trade.moved"))).catch(fail);
   };
+  const closePosition = () => {
+    const have = demo.state?.balances.find((b) => b.asset === base)?.available ?? "0";
+    if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
+    const sz = floorTo(+have, info.base_inc);
+    if (sz === "0") { fail("size_too_small"); return; }
+    demoApi.place({ product, side: "sell", kind: "market", price: null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc })
+      .then((s) => done(s, t("trade.position_closed", { size: fmtSize(locale, sz), base }))).catch(fail);
+  };
   const cancelAll = () => demoApi.cancelAll(product).then((s) => done(s, t("trade.cancelled_all", { pair: product }))).catch(fail);
   const panic = () => {
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
@@ -143,11 +157,21 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const onChartMouse: ChartMouse = (trigger, e, px) => {
     const a = findAction(prefs.bindings, mouseBinding(e, trigger));
     if (!a || !MOUSE_ACTIONS.has(a)) return false;
+    chartAction(a, px);
+    return true;
+  };
+  const hoverPrice = useRef<number | null>(null);
+  const onHover = (p: number | null) => { hoverPrice.current = p; };
+  const chartAction = (a: string, px: number) => {
     if (a === "buyLimit") placeAt("buy", px);
     else if (a === "sellLimit") placeAt("sell", px);
     else if (a === "moveBuy") moveAt("buy", px);
     else if (a === "moveSell") moveAt("sell", px);
-    return true;
+  };
+  const onLineDrag = (key: string, px: number) => {
+    const id = key.startsWith("o") ? +key.slice(1) : NaN;
+    if (!(id > 0) || !info?.base_inc || !info.quote_inc) return;
+    demoApi.move(id, priceText(px), info.base_inc, info.quote_inc).then((s) => done(s, t("trade.moved"))).catch(fail);
   };
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keyRef.current = (e: KeyboardEvent) => {
@@ -155,8 +179,14 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     const el = e.target as HTMLElement | null;
     if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
     const a = findAction(prefs.bindings, keyBinding(e));
-    if (!a || MOUSE_ACTIONS.has(a)) return;
+    if (!a) return;
     e.preventDefault();
+    if (MOUSE_ACTIONS.has(a)) {
+      // a chart action bound to a key acts at the price under the cursor
+      if (hoverPrice.current === null) flash(false, t("trade.hover_first"));
+      else chartAction(a, hoverPrice.current);
+      return;
+    }
     if (a === "hints") setHintsOpen((v) => !v);
     else if (a === "cancelAll") cancelAll();
     else if (a === "panic") panic();
@@ -170,7 +200,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   for (const o of demo.state?.open ?? []) {
     if (o.product !== product || o.price === null) continue;
     const rem = (+o.size - +o.filled).toFixed(8).replace(/\.?0+$/, "");
-    lines.push({ key: `o${o.id}`, price: +o.price, color: o.side === "buy" ? palette.up : palette.down, dashed: true, label: `${o.side === "buy" ? "B" : "S"} ${fmtSize(locale, rem)}` });
+    lines.push({ key: `o${o.id}`, price: +o.price, color: o.side === "buy" ? palette.up : palette.down, dashed: true, draggable: true, label: `${o.side === "buy" ? "B" : "S"} ${fmtSize(locale, rem)}` });
   }
   const pos = demo.state?.positions.find((p) => p.product === product && +p.qty > 0);
   if (pos) lines.push({ key: "pos", price: +pos.cost / +pos.qty, color: palette.accent, label: t("trade.position_line", { size: fmtSize(locale, pos.qty) }) });
@@ -244,18 +274,19 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
             {ticksShown
               ? <TickTape key="ticks" ticks={feed.ticks} bids={snap?.book.bids ?? []} asks={snap?.book.asks ?? []} depth={feed.depth} locale={locale} timeZone={timeZone} palette={palette}
-                  overlay={feed.ticks.length === 0 ? t("chart.waiting") : null} labels={tapeLabels} minNotional={minNotional} lines={lines} onChartMouse={onChartMouse} />
-              : <Chart key={feed.mode === "candles" ? "candles" : "bars"} candles={feed.candles} version={feed.candlesVersion} locale={locale} timeZone={timeZone}
-                  overlay={feed.mode === "candles" ? overlay : (feed.candles.length === 0 ? t("chart.waiting") : null)}
-                  incompleteLabel={t("chart.incomplete_bar")} palette={palette} barTimes={feed.mode === "candles" ? undefined : feed.barTimes}
-                  lines={lines} onChartMouse={onChartMouse} />}
+                  overlay={feed.ticks.length === 0 ? t("chart.waiting") : null} labels={tapeLabels} minNotional={minNotional} lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} />
+              : <Chart key={feed.mode} candles={feed.candles} version={feed.candlesVersion} locale={locale} timeZone={timeZone}
+                  overlay={overlay}
+                  incompleteLabel={t("chart.incomplete_bar")} palette={palette} barTimes={feed.mode.startsWith("n_trades:") ? feed.barTimes : undefined}
+                  lines={lines} onChartMouse={onChartMouse} onHover={onHover} onLineDrag={onLineDrag} />}
             {hintsOpen && <HotkeyHints bindings={prefs.bindings} onClose={() => setHintsOpen(false)} />}
           </ErrorBoundary>
         </section>
-        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onChartMouse} mine={mine} /></ErrorBoundary>
+        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onChartMouse} mine={mine} onHover={onHover} /></ErrorBoundary>
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
           <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
             <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}
+              onClosePosition={closePosition} onOpenPair={onProduct}
               trades={<Trades trades={snap?.trades ?? []} timeZone={timeZone} embedded />} />
           </section>
         </ErrorBoundary>

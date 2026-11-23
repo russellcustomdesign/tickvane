@@ -9,7 +9,7 @@ import { planChartUpdate, type WireCandle } from "./candles.ts";
 import { chartPrice, scaleOf } from "./format.ts";
 import type { Locale } from "../blocks/localization/index.ts";
 import { PALETTES, type Palette } from "./theme.ts";
-import type { ChartLine, ChartMouse } from "./chartTrade.ts";
+import type { ChartDrag, ChartHover, ChartLine, ChartMouse } from "./chartTrade.ts";
 import type { IPriceLine } from "lightweight-charts";
 
 interface Props {
@@ -24,6 +24,8 @@ interface Props {
   palette?: Palette;
   lines?: ChartLine[];
   onChartMouse?: ChartMouse;
+  onHover?: ChartHover;
+  onLineDrag?: ChartDrag;
 }
 
 const UP = "#2ebd85";
@@ -36,9 +38,11 @@ function toVol(c: WireCandle) {
   return { time: c[0] as UTCTimestamp, value: Number(c[5]), color: Number(c[4]) >= Number(c[1]) ? "rgba(46,189,133,0.45)" : "rgba(232,84,84,0.45)" };
 }
 
-export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse }: Props) {
+export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse, onHover, onLineDrag }: Props) {
   const mouseRef = useRef<ChartMouse | undefined>(onChartMouse);
   mouseRef.current = onChartMouse;
+  const cb = useRef({ onHover, onLineDrag, lines });
+  cb.current = { onHover, onLineDrag, lines };
   const priceLines = useRef<IPriceLine[]>([]);
   const timesRef = useRef<Map<number, number> | undefined>(barTimes);
   timesRef.current = barTimes;
@@ -133,6 +137,45 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
     for (const l of priceLines.current) { try { b.removePriceLine(l); } catch { /* chart gone */ } }
     priceLines.current = lines.map((ln) => b.createPriceLine({ price: ln.price, color: ln.color, lineWidth: 2, lineStyle: ln.dashed ? 2 : 0, axisLabelVisible: true, title: ln.label }));
   }, [lines]);
+
+  // hover price for keyboard chart actions; drag own order lines (left button, no modifiers) to move them
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let dragging: { i: number; key: string; price: number } | null = null;
+    const yOf = (e: MouseEvent) => e.clientY - el.getBoundingClientRect().top;
+    const priceAt = (e: MouseEvent) => { const p = bars.current?.coordinateToPrice(yOf(e)); return p === null || p === undefined ? null : Number(p); };
+    const near = (e: MouseEvent) => {
+      const b = bars.current;
+      if (!b) return -1;
+      return cb.current.lines.findIndex((l) => { if (!l.draggable) return false; const c = b.priceToCoordinate(l.price); return c !== null && c !== undefined && Math.abs(Number(c) - yOf(e)) <= 5; });
+    };
+    const down = (e: MouseEvent) => {
+      if (e.button !== 0 || e.altKey || e.ctrlKey || e.shiftKey) return;
+      const i = near(e);
+      if (i < 0) return;
+      e.preventDefault(); e.stopPropagation();
+      dragging = { i, key: cb.current.lines[i].key, price: cb.current.lines[i].price };
+    };
+    const move = (e: MouseEvent) => {
+      const p = priceAt(e);
+      if (dragging) {
+        if (p !== null) { dragging.price = p; priceLines.current[dragging.i]?.applyOptions({ price: p }); }
+        e.preventDefault(); e.stopPropagation();
+        return;
+      }
+      cb.current.onHover?.(p);
+      el.style.cursor = near(e) >= 0 && !e.altKey && !e.ctrlKey && !e.shiftKey ? "ns-resize" : "";
+    };
+    const up = () => {
+      const d = dragging;
+      dragging = null;
+      if (d && d.price !== cb.current.lines[d.i]?.price) cb.current.onLineDrag?.(d.key, d.price);
+    };
+    const leave = () => cb.current.onHover?.(null);
+    el.addEventListener("mousedown", down, true); window.addEventListener("mousemove", move, true); window.addEventListener("mouseup", up, true); el.addEventListener("mouseleave", leave);
+    return () => { el.removeEventListener("mousedown", down, true); window.removeEventListener("mousemove", move, true); window.removeEventListener("mouseup", up, true); el.removeEventListener("mouseleave", leave); };
+  }, []);
 
   // hotkey trading on the candle chart: modifiers + click / double click / right click at a price
   useEffect(() => {

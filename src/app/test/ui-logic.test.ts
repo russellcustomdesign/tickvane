@@ -167,6 +167,7 @@ test("hotkeys: defaults like the owner's terminal, matching, conflicts, labels",
   assert.equal(h.keyBinding({ ...m(true, false, false), code: "ControlLeft" }), null);
   assert.equal(h.isBindings(h.DEFAULT_BINDINGS), true);
   assert.equal(h.isBindings({ ...h.DEFAULT_BINDINGS, panic: "alt+click" }), false, "a key action cannot take a mouse binding");
+  assert.equal(h.isBindings({ ...h.DEFAULT_BINDINGS, buyLimit: "KeyB" }), true, "chart actions may use a key (acts at the cursor price)");
   assert.deepEqual([...h.conflicts({ ...h.DEFAULT_BINDINGS, cancelAll: "alt+KeyP" })].sort(), ["cancelAll", "panic"]);
   assert.equal(h.bindingLabel("ctrl+shift+Slash", { click: "Click", dblclick: "Double click", rightclick: "Right click" }), "Ctrl + Shift + /");
   assert.equal(h.bindingLabel("alt+rightclick", { click: "Click", dblclick: "Double click", rightclick: "Right click" }), "Alt + Right click");

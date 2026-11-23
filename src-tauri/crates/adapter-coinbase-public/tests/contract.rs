@@ -253,7 +253,7 @@ fn chart_mode_wire_is_valid_for_every_mode() {
         }
     }
     let snap = s.snapshot(20, 2, 5_000, 500);
-    for (mode, tail) in [(ChartMode::Candles, None), (ChartMode::Candles, Some(2)), (ChartMode::Ticks, None), (ChartMode::Ticks, Some(1)), (ChartMode::NTrades(2), None), (ChartMode::NTrades(2), Some(1))] {
+    for (mode, tail) in [(ChartMode::Candles, None), (ChartMode::Candles, Some(2)), (ChartMode::Ticks, None), (ChartMode::Ticks, Some(1)), (ChartMode::NTrades(2), None), (ChartMode::NTrades(2), Some(1)), (ChartMode::CandlesTf(300), None), (ChartMode::CandlesTf(3_600), Some(2))] {
         let txt = snapshot_json_mode("coinbase:spot:BTC-USD", "fixture", &s, &snap, mode, tail);
         let j = parse(&txt).unwrap_or_else(|e| panic!("{mode:?} {tail:?}: {e:?}\n{txt}"));
         assert_eq!(j.get("chart_mode").unwrap().str(), Some(mode.as_str().as_str()));
@@ -266,10 +266,12 @@ fn chart_mode_wire_is_valid_for_every_mode() {
                 assert_eq!(rows.len(), if tail.is_some() { 1 } else { 2 });
                 assert_eq!(j.get("bar_times").unwrap().arr().unwrap().len(), rows.len());
             }
-            ChartMode::Candles => assert!(!j.get("candles").unwrap().arr().unwrap().is_empty()),
+            ChartMode::Candles | ChartMode::CandlesTf(_) => assert!(!j.get("candles").unwrap().arr().unwrap().is_empty(), "{mode:?}"),
         }
     }
     assert_eq!(ChartMode::parse("n_trades:100"), Some(ChartMode::NTrades(100)));
     assert_eq!(ChartMode::parse("n_trades:0"), None);
     assert_eq!(ChartMode::parse("x"), None);
+    assert!(adapter_coinbase_public::rest::CHART_INTERVALS.iter().all(|i| adapter_coinbase_public::rest::granularity_for(*i).is_some()));
+    assert_eq!(adapter_coinbase_public::rest::granularity_for(43_200).map(|(g, k)| (g.seconds(), k)), Some((21_600, 2)));
 }

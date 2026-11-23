@@ -63,16 +63,18 @@ pub fn snapshot_json(instrument: &str, source: &str, s: &MarketSnapshot, candle_
 
 /// What the chart shows. Candles keep the original wire shape; tick modes reuse "candles" with the bar id as time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChartMode { Candles, Ticks, NTrades(u32) }
+pub enum ChartMode { Candles, CandlesTf(u32), Ticks, NTrades(u32) }
 
 impl ChartMode {
     pub fn as_str(&self) -> String {
-        match self { ChartMode::Candles => "candles".into(), ChartMode::Ticks => "ticks".into(), ChartMode::NTrades(n) => format!("n_trades:{n}") }
+        match self { ChartMode::Candles => "candles".into(), ChartMode::CandlesTf(s) => format!("candles:{s}"), ChartMode::Ticks => "ticks".into(), ChartMode::NTrades(n) => format!("n_trades:{n}") }
     }
     pub fn parse(s: &str) -> Option<ChartMode> {
         match s {
             "candles" => Some(ChartMode::Candles),
             "ticks" => Some(ChartMode::Ticks),
+            "candles:60" => Some(ChartMode::Candles),
+            _ if s.starts_with("candles:") => s["candles:".len()..].parse::<u32>().ok().filter(|n| [300, 900, 3_600, 14_400, 43_200, 86_400].contains(n)).map(ChartMode::CandlesTf),
             _ => s.strip_prefix("n_trades:").and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=10_000).contains(n)).map(ChartMode::NTrades),
         }
     }
@@ -91,7 +93,13 @@ pub fn snapshot_json_mode(instrument: &str, source: &str, session: &crate::sessi
 
 /// Like `snapshot_json_mode`, with the number of trades in a full tick refresh given (the whole ring after a mode switch).
 pub fn snapshot_json_mode_max(instrument: &str, source: &str, session: &crate::session::MarketSession, s: &MarketSnapshot, mode: ChartMode, tail: Option<usize>, ticks_max: usize) -> String {
-    let base = match mode { ChartMode::Candles => snapshot_json(instrument, source, s, tail), _ => {
+    let base = match mode { ChartMode::Candles => snapshot_json(instrument, source, s, tail), ChartMode::CandlesTf(i) => {
+        let mut tf = s.clone();
+        let mut c = session.candles_tf(i as i64);
+        if c.len() > 500 { c.drain(..c.len() - 500); }
+        tf.candles = c;
+        snapshot_json(instrument, source, &tf, tail)
+    } _ => {
         let mut empty = s.clone();
         empty.candles.clear();
         snapshot_json(instrument, source, &empty, Some(0))
@@ -99,7 +107,7 @@ pub fn snapshot_json_mode_max(instrument: &str, source: &str, session: &crate::s
     let base = base.trim_end_matches('}').to_string();
     let take = |len: usize| match tail { Some(k) => len.saturating_sub(k), None => 0 };
     let extra = match mode {
-        ChartMode::Candles => String::new(),
+        ChartMode::Candles | ChartMode::CandlesTf(_) => String::new(),
         ChartMode::NTrades(n) => {
             let bars = session.tick_bars(n);
             let from = take(bars.len());

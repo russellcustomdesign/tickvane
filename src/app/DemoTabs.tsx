@@ -18,17 +18,22 @@ interface Props {
   timeZone: string;
   trades: ReactNode;
   onError: (code: string) => void;
+  /** close a position at market (open pair only) */
+  onClosePosition: (product: string) => void;
+  /** switch to a pair */
+  onOpenPair: (product: string) => void;
 }
 
-type Tab = "balance" | "orders" | "closed" | "alerts" | "reports" | "trades";
+type Tab = "balance" | "positions" | "orders" | "closed" | "alerts" | "reports" | "trades";
 
-export function DemoTabs({ state, onState, product, mark, timeZone, trades, onError }: Props) {
+export function DemoTabs({ state, onState, product, mark, timeZone, trades, onError, onClosePosition, onOpenPair }: Props) {
   const { t, locale } = useI18n();
-  const [tab, setTab] = useState<Tab>("orders");
+  const [tab, setTab] = useState<Tab>("positions");
+  const positions = (state?.positions ?? []).filter((p) => +p.qty > 0);
   const [confirmReset, setConfirmReset] = useState(false);
   const open = state?.open ?? [];
   const tabs: [Tab, string][] = [
-    ["balance", t("demo.tab.balance")], ["orders", t("demo.tab.orders", { count: open.length })], ["closed", t("demo.tab.closed")],
+    ["balance", t("demo.tab.balance")], ["positions", t("demo.tab.positions", { count: positions.length })], ["orders", t("demo.tab.orders", { count: open.length })], ["closed", t("demo.tab.closed")],
     ["alerts", t("demo.tab.alerts")], ["reports", t("demo.tab.reports")], ["trades", t("demo.tab.trades")],
   ];
   const run = (p: Promise<DemoState>) => { p.then(onState).catch((e) => onError(typeof e === "string" ? e : "unknown")); };
@@ -56,6 +61,32 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
       </div>
       <div className="tabbody" role="tabpanel">
         {tab === "trades" && trades}
+
+        {tab === "positions" && (positions.length === 0 ? <p className="muted pad">{t("demo.empty.positions")}</p> : (
+          <table className="tbl positions">
+            <thead><tr><th>{t("demo.col.product")}</th><th className="r">{t("demo.col.position")}</th><th className="r">{t("demo.col.avg_cost")}</th><th className="r">{t("demo.col.mark")}</th><th className="r">{t("demo.col.value")}</th><th className="r">{t("demo.col.unrealized")}</th><th className="r">%</th><th /></tr></thead>
+            <tbody>{positions.map((p) => {
+              const q = +p.qty, avg = +p.cost / q, quote = p.product.split("-")[1] ?? "";
+              const live = p.product === product && !!mark;
+              const value = live ? q * +mark! : null;
+              const un = value === null ? null : value - +p.cost;
+              const pct = un === null || +p.cost === 0 ? null : (un / +p.cost) * 100;
+              return (
+                <tr key={p.product}>
+                  <td><button type="button" className="linklike" onClick={() => onOpenPair(p.product)} title={t("demo.open_pair")}>{p.product}</button></td>
+                  <td className="r">{fmtSize(locale, p.qty)}</td>
+                  <td className="r">{fmtPrice(locale, avg.toFixed(2))}</td>
+                  <td className="r">{live ? fmtPrice(locale, mark) : <span className="muted" title={t("demo.mark_open_pair")}>—</span>}</td>
+                  <td className="r">{value === null ? "—" : money(value, quote)}</td>
+                  <td className="r">{un === null ? <span className="muted">—</span> : signed(un, quote)}</td>
+                  <td className="r">{pct === null ? "" : <span className={pct >= 0 ? "up" : "down"}>{pct >= 0 ? "+" : "−"}{Math.abs(pct).toFixed(2)}%</span>}</td>
+                  <td className="r">{p.product === product
+                    ? <button type="button" className="ghost small bad" onClick={() => onClosePosition(p.product)}>{t("demo.close_position")}</button>
+                    : <button type="button" className="ghost small" onClick={() => onOpenPair(p.product)}>{t("demo.open_pair")}</button>}</td>
+                </tr>);
+            })}</tbody>
+          </table>
+        ))}
 
         {tab === "orders" && (open.length === 0 ? <p className="muted pad">{t("demo.empty.orders")}</p> : (
           <>

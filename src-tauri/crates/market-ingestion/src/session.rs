@@ -38,6 +38,8 @@ pub struct MarketSession {
     seq: SeqTracker,
     candles: CandleAggregator,
     history: Vec<Candle>,
+    /// longer chart interval: (interval seconds, candles from the venue, fetch time ms)
+    tf_history: Option<(i64, Vec<Candle>, i64)>,
     recent: VecDeque<TradeEvent>,
     recent_ids: Dedup,
     ticks: VecDeque<(u64, TradeEvent, Option<Side>)>,
@@ -79,6 +81,7 @@ impl MarketSession {
             history: vec![],
             recent: VecDeque::new(),
             recent_ids: Dedup::new(2_000),
+            tf_history: None,
             ticks: VecDeque::new(),
             fresh: Vec::new(),
             last_trade_price: None,
@@ -97,6 +100,42 @@ impl MarketSession {
         candles.sort_by_key(|c| c.start);
         candles.dedup_by_key(|c| c.start);
         self.history = candles;
+    }
+
+    /// History for a longer chart interval (`candles` may be finer, e.g. 6h for 12h: they are regrouped).
+    pub fn load_tf_history(&mut self, interval_s: i64, mut candles: Vec<Candle>, fetched_ms: i64) {
+        candles.sort_by_key(|c| c.start);
+        candles.dedup_by_key(|c| c.start);
+        let grouped = crate::bars::regroup(&candles, interval_s as i128 * 1_000_000_000);
+        self.tf_history = Some((interval_s, grouped, fetched_ms));
+    }
+    /// (interval, fetch time) of the loaded longer-interval history.
+    pub fn tf_loaded(&self) -> Option<(i64, i64)> { self.tf_history.as_ref().map(|(i, _, f)| (*i, *f)) }
+
+    /// Candles of a longer interval: venue history, with the live 1-minute candles since the fetch merged in
+    /// (they update the last bucket and open new ones). Without history: the 1-minute candles regrouped.
+    pub fn candles_tf(&self, interval_s: i64) -> Vec<Candle> {
+        let ns = interval_s as i128 * 1_000_000_000;
+        let minutes = self.candles();
+        let (mut out, cutoff) = match &self.tf_history {
+            Some((i, h, fetched)) if *i == interval_s => (h.clone(), (*fetched as i128 * 1_000_000).div_euclid(60_000_000_000) * 60_000_000_000),
+            _ => (vec![], i128::MIN),
+        };
+        let live: Vec<Candle> = minutes.into_iter().filter(|c| c.start >= cutoff).collect();
+        for b in crate::bars::regroup(&live, ns) {
+            match out.iter_mut().rev().find(|x| x.start == b.start) {
+                Some(x) => {
+                    if b.high > x.high { x.high = b.high; }
+                    if b.low < x.low { x.low = b.low; }
+                    x.close = b.close;
+                    x.volume = x.volume.add(&b.volume).unwrap_or(x.volume);
+                }
+                None => { if out.last().map(|l| b.start > l.start).unwrap_or(true) { out.push(b); } }
+            }
+        }
+        let n = out.len();
+        for (k, c) in out.iter_mut().enumerate() { c.complete = k + 1 < n; c.interval_ns = ns; }
+        out
     }
 
     /// Returns true when state must be rebuilt (missed messages).

@@ -204,3 +204,36 @@ fn nice_steps_and_deep_profile() {
     let j = market_ingestion::wire::with_depth("{\"v\":1}".into(), &s);
     assert!(j.starts_with("{\"v\":1,\"depth\":{\"step\":\"0.01\",\"bids\":[[") && j.ends_with("]]}}"), "{}", &j[..60]);
 }
+
+fn cdl(start_s: i64, interval_s: i64, o: &str, h: &str, l: &str, c: &str, v: &str) -> Candle {
+    Candle { instrument: key(), start: start_s as i128 * 1_000_000_000, interval_ns: interval_s as i128 * 1_000_000_000, open: d(o), high: d(h), low: d(l), close: d(c), volume: d(v), trades: 1, complete: true }
+}
+
+#[test]
+fn longer_intervals_regroup_and_take_live_minutes_after_the_fetch() {
+    use market_ingestion::bars::regroup;
+    // two 6h candles → one 12h candle (UTC aligned); the last bucket is still open
+    let six = vec![cdl(0, 21_600, "10", "12", "9", "11", "1"), cdl(21_600, 21_600, "11", "15", "10", "14", "2"), cdl(43_200, 21_600, "14", "14", "13", "13", "1")];
+    let g = regroup(&six, 43_200 * 1_000_000_000);
+    assert_eq!(g.len(), 2);
+    assert_eq!((g[0].open, g[0].high, g[0].low, g[0].close, g[0].volume, g[0].complete), (d("10"), d("15"), d("9"), d("14"), d("3"), true));
+    assert!(!g[1].complete);
+
+    let mut s = MarketSession::new(key(), 60_000_000_000);
+    // venue 1h history up to the bucket starting at 3600 (fetched at 4200 s)
+    s.load_tf_history(3_600, vec![cdl(0, 3_600, "100", "110", "95", "105", "10"), cdl(3_600, 3_600, "105", "106", "104", "105", "1")], 4_200_000);
+    assert_eq!(s.tf_loaded(), Some((3_600, 4_200_000)));
+    // live minutes: one before the fetch (ignored), one after in the same hour, one in the next hour
+    s.load_history(vec![cdl(4_140, 60, "1", "1000", "1", "1", "99"), cdl(4_200, 60, "105", "120", "104", "118", "2"), cdl(7_200, 60, "118", "119", "117", "117", "1")]);
+    let c = s.candles_tf(3_600);
+    assert_eq!(c.len(), 3);
+    assert_eq!((c[1].high, c[1].close, c[1].volume), (d("120"), d("118"), d("3")), "minute after the fetch updates the open hour; the one before is ignored");
+    assert_eq!((c[2].start, c[2].open, c[2].complete), (7_200 * 1_000_000_000, d("118"), false));
+    assert!(c[0].complete && c[1].complete);
+    // no venue history for 5m: the minutes are regrouped
+    assert_eq!(s.candles_tf(300).len(), 3);
+    use market_ingestion::wire::ChartMode;
+    assert_eq!(ChartMode::parse("candles:14400"), Some(ChartMode::CandlesTf(14_400)));
+    assert_eq!(ChartMode::parse("candles:123"), None);
+    assert_eq!(ChartMode::CandlesTf(43_200).as_str(), "candles:43200");
+}

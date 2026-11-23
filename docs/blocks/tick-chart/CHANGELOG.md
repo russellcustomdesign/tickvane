@@ -9,3 +9,6 @@ Newest first. Upgrade Requests go here before any change.
 - 2026-11-22: tape keeps 18% empty space right of the newest trade (owner request).
 - 2026-11-22: zoom at cursor, −/+ buttons, deep zoom-out, 50 000-trade history in the window.
 - 2026-11-22: live tape keeps the last price vertically centred (asks above and bids below always visible); wheel over the price scale/book zooms prices; double-click resets.
+
+## 2026-11-22
+- owner request: N-trade bars removed from the chart type list (engine support kept, not shown).

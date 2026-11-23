@@ -22,7 +22,7 @@ export interface WireSnapshot {
   candles: WireCandle[];
   candles_full: boolean;
   trades: WireTrade[];
-  /** "candles" | "ticks" | "n_trades:<N>" (absent in older backends = candles) */
+  /** "candles" (1m) | "candles:<seconds>" (5m … 24h) | "ticks" (absent in older backends = candles) */
   chart_mode?: string;
   /** n_trades: [bar id, first trade time ms] */
   bar_times?: [number, number][];

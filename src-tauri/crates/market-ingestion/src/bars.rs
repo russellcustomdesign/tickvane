@@ -103,3 +103,26 @@ impl NTradeBars {
     pub fn current(&self) -> Option<&TradeBar> { self.current.as_ref() }
     pub fn completed(&self) -> &[TradeBar] { &self.completed }
 }
+
+/// Group candles (sorted by start) into buckets of `interval_ns` aligned to Unix time (UTC). A bucket is complete
+/// only when all its source candles are complete and a later bucket exists.
+pub fn regroup(candles: &[Candle], interval_ns: i128) -> Vec<Candle> {
+    let mut out: Vec<Candle> = vec![];
+    for c in candles {
+        let start = floor_to(c.start, interval_ns);
+        match out.last_mut() {
+            Some(b) if b.start == start => {
+                if c.high > b.high { b.high = c.high; }
+                if c.low < b.low { b.low = c.low; }
+                b.close = c.close;
+                b.volume = b.volume.add(&c.volume).unwrap_or(b.volume);
+                b.trades += c.trades;
+                b.complete = b.complete && c.complete;
+            }
+            _ => out.push(Candle { start, interval_ns, ..c.clone() }),
+        }
+    }
+    let n = out.len();
+    for (i, b) in out.iter_mut().enumerate() { if i + 1 == n { b.complete = false; } else if i + 1 < n { b.complete = true; } }
+    out
+}

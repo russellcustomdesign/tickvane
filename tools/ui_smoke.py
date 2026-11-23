@@ -72,10 +72,10 @@ with sync_playwright() as p:
         pg.keyboard.press("Escape")
         pg.select_option(".step select", "10"); pg.wait_for_timeout(50)
         modes_ok = True
-        for m in ["ticks", "n_trades:100", "candles"]:
+        for m in ["ticks", "candles:300", "candles:14400", "candles:86400", "candles"]:
             pg.select_option(".chart-head select", m); pg.wait_for_timeout(120)
             if pg.locator(".crash").count(): modes_ok = False
-            if screens and m == "n_trades:100": pg.screenshot(path=f"{screens}/ntrades-{loc}.png")
+            if screens and m == "candles:14400": pg.screenshot(path=f"{screens}/candles4h-{loc}.png")
             if m == "ticks":
                 set_theme(pg, "dark")
                 pg.mouse.move(500, 400); pg.wait_for_timeout(80)
@@ -121,7 +121,7 @@ with sync_playwright() as p:
         pg.locator(".bids").hover(); pg.mouse.wheel(0, 600); pg.wait_for_timeout(60)
         book_ok = book_ok and pg.evaluate("document.querySelector('.bids').scrollTop") > 0
         # chart / book trading with hotkeys
-        tab = lambda name: pg.click(f".tabbar button >> nth={['balance','orders','closed','alerts','reports','trades'].index(name)}")
+        tab = lambda name: pg.click(f".tabbar button >> nth={['balance','positions','orders','closed','alerts','reports','trades'].index(name)}")
         demo_ok = pg.locator(".tradebar .presets button.on").count() == 1
         pg.locator(".bids .book-row").nth(5).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
         tab("orders"); pg.wait_for_timeout(60)
@@ -138,6 +138,11 @@ with sync_playwright() as p:
         pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
         tab("closed"); pg.wait_for_timeout(60)
         demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() >= 2
+        tab("positions"); pg.wait_for_timeout(60)
+        demo_ok = demo_ok and pg.locator(".tbl.positions tbody tr").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/positions-{loc}.png")
+        pg.click(".tbl.positions button.bad"); pg.wait_for_timeout(150)
+        demo_ok = demo_ok and pg.locator(".tradebar [role=status].ok").count() == 1
         pg.keyboard.press("Alt+KeyP"); pg.wait_for_timeout(150)
         demo_ok = demo_ok and "panic" not in (pg.locator(".tradebar [role=status].bad").all_inner_texts() or [""])[0].lower()
         tab("reports"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".report-totals").count() == 1
@@ -165,18 +170,39 @@ with sync_playwright() as p:
         pg.locator(".chart-panel .chart-canvas").first.dblclick(modifiers=["Control"], position={"x": 300, "y": 120}); pg.wait_for_timeout(150)
         tab("orders"); pg.wait_for_timeout(60)
         demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() == 1 and pg.evaluate("(window.__priceLines || []).length") >= 1
+        # drag the order line 30 px down: the order moves
+        cbox = pg.locator(".chart-panel .chart-canvas").first.bounding_box()
+        before_px = pg.locator(".tabbody .tbl tbody tr td").nth(4).inner_text()
+        pg.mouse.move(cbox["x"] + 300, cbox["y"] + 120); pg.mouse.down(); pg.mouse.move(cbox["x"] + 300, cbox["y"] + 150, steps=5); pg.mouse.up(); pg.wait_for_timeout(150)
+        after_px = pg.locator(".tabbody .tbl tbody tr td").nth(4).inner_text()
+        drag_ok = before_px != after_px
         pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(150)
-        demo_ok = demo_ok and pg.locator(".tabbody .tbl").count() == 0
+        demo_ok = demo_ok and drag_ok and pg.locator(".tabbody .tbl").count() == 0
+        # a chart action on a plain key: rebind "buy" to B, point at the chart, press B
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2")
+        pg.click(".hk tbody tr >> nth=1 >> button"); pg.keyboard.press("KeyB"); pg.wait_for_timeout(60); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
+        pg.mouse.move(cbox["x"] + 300, cbox["y"] + 140); pg.wait_for_timeout(40); pg.keyboard.press("KeyB"); pg.wait_for_timeout(150)
+        key_ok = pg.locator(".tabbody .tbl tbody tr").count() == 1
+        pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(120)
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.click(".hk > button"); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
+        # chart type is kept per pair
+        pg.select_option(".chart-head select", "ticks"); pg.wait_for_timeout(80)
+        pg.click(".pairtabs .picker-btn"); pg.fill("#instrument-search", "eth"); pg.keyboard.press("Enter"); pg.wait_for_timeout(150)
+        eth_mode = pg.input_value(".chart-head select")
+        pg.click(".pairtab >> nth=0 >> .pairtab-name"); pg.wait_for_timeout(150)
+        mode_ok = eth_mode == "candles" and pg.input_value(".chart-head select") == "ticks"
+        pg.click(".pairtab >> nth=1 >> .pairtab-x"); pg.select_option(".chart-head select", "candles"); pg.wait_for_timeout(80)
+        demo_ok = demo_ok and key_ok and mode_ok
         tab("trades")
         clipped += pg.evaluate(CLIP_JS)
         invokes = pg.evaluate("window.__invokes")
         if screens: pg.screenshot(path=f"{screens}/workspace-{loc}.png")
         crash = pg.locator(".crash").count()
         r = {"page_errors": errs, "crash_boxes": crash, "clipped": sorted(set(clipped)), "eth_results": found, "dom_rows_of_804": dom_rows, "last_pair_reachable": last_visible == 1, "meta": meta, "sort_ok": sort_ok, "sorted_first": [by_change, by_change_asc, by_volume, by_price],
-             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok,
+             "step_call": ["set_book_step", {"step": "10"}] in invokes, "chart_modes": modes_ok, "resize_ok": resize_ok, "book_ok": book_ok, "demo_ok": demo_ok, "drag_ok": drag_ok, "key_ok": key_ok, "mode_ok": mode_ok,
              "mode_calls": [a["mode"] for c, a in pg.evaluate("window.__invokes") if c == "set_chart_mode"]}
         results[loc] = r
-        if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or not demo_ok or "ticks" not in r["mode_calls"]:
+        if errs or crash or r["clipped"] or found != 1 or not sort_ok or dom_rows > 60 or last_visible != 1 or "804" not in meta.replace("\u00a0", "").replace(",", "").replace(" ", "") or not r["step_call"] or not modes_ok or not resize_ok or not book_ok or not demo_ok or "ticks" not in r["mode_calls"] or "candles:86400" not in r["mode_calls"]:
             problems.append(loc)
         pg.close()
     b.close()

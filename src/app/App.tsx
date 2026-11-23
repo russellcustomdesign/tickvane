@@ -45,7 +45,9 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [orderSize, setOrderSize] = useState<number>(() => settings.get<number>("ui.orderSize"));
   const [orderType, setOrderType] = useState<"limit" | "market">(() => settings.get<"limit" | "market">("ui.orderType"));
   const [bindings, setBindings] = useState<Bindings>(() => settings.get<Bindings>("ui.hotkeys"));
+  const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
   const prefs: TradePrefs = {
+    chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
     tabs, onCloseTab: closePair,
     presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },
     orderSize, onOrderSize: (v) => { setOrderSize(v); void settings.set("ui.orderSize", v); },
