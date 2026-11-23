@@ -1,0 +1,17 @@
+# Status: `tick-chart`
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2/S3: MarketSession tick ring (6000 trades, stable global trade index), tick_bars(N) with stable bar ids (index / N) and the cut oldest bar dropped, tick_points; wire ChartMode (candles | ticks | n_trades:N) via snapshot_json_mode; app command set_chart_mode; UI chart-type selector (1m candles, ticks, 10/50/100/500-trade bars), TickChart line view, N-trade bars reuse the candle chart with bar-time labels
+  - Tests: ingestion n_trade_bars_have_stable_ids_and_drop_a_cut_first_bar; adapter chart_mode_wire_is_valid_for_every_mode; UI mergeTicks; ui_smoke switches all modes in en/ru/es — PASS
+  - 2026-11-22: tick tape (canvas) at owner request (reference screenshots: CScalp/MoonBot-style dot tapes): dot per trade coloured by inferred aggressor (book quote rule, then tick rule), size by trade size vs. median, same-millisecond trades in one column (sweeps show as vertical streaks), buy/sell volume per column, order book profile on the same price scale, large book levels drawn as lines, crosshair with column details, zoom/scroll/back-to-live; dark/light theme. Tests: Rust aggressor inference (ingestion 10/10), TS tape helpers + theme, smoke screenshots dark/light in 3 languages
+  - 2026-11-22: owner PC live run (ETH-USD): tape works but too many large overlapping dots. Readability pass: dot size vs. 99th percentile of sizes on screen (sqrt scale), large trades as translucent rings drawn under small ones, size labels on the top 1%, "highlight trades from N quote" filter (smaller trades as faint specks)
+  - 2026-11-22: owner request — zoom out to look at tick history: wheel zooms at the cursor, −/+ buttons, zoom-out down to many columns per pixel (volume summed per pixel), history kept in the window up to 50 000 trades (core ring 50 000, whole ring sent once after switching to ticks, later refreshes merged), "History: N trades since HH:MM:SS" label. Tests: mergeFullTicks; smoke zooms out/in and back to live
+  - 2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile.
+- Open issues:
+  - History is limited to the last 50 000 trades since the window opened (no historical tick backfill yet).
+  - 200 trades/s performance target not measured.
+  - Aggressor side is inferred; agreement with Coinbase reported side measured live (ASSUMPTIONS #9).
+- Next step: S6: verify on owner PC; measure trade throughput (ADR 0001 spike)

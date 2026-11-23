@@ -1,0 +1,14 @@
+[package]
+name = "adapter-coinbase-public"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Coinbase Advanced Trade public market data: message parsing, subscriptions, sequence checks (block adapter-coinbase-public, contract v1)."
+
+[dependencies]
+domain-types = { path = "../domain-types" }
+
+[dev-dependencies]
+market-ingestion = { path = "../market-ingestion" }
+venue-registry = { path = "../venue-registry" }

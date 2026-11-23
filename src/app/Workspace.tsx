@@ -1,0 +1,161 @@
+// Block `workspace-shell` (M1 scope): top bar with venue, instrument, mode, data source, freshness, time zone;
+// chart, order book and trades panels. Trading controls arrive in M2.
+import { useEffect, useRef, useState } from "react";
+import { DEFAULT_LAYOUT, fitLayout, KEEP, LIMITS, type Layout } from "./layout.ts";
+import { Splitter } from "./Splitter.tsx";
+import { LOCALES, LOCALE_LABELS, type Locale } from "../blocks/localization/index.ts";
+import { Chart } from "./Chart.tsx";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
+import { OrderBook } from "./OrderBook.tsx";
+import { Trades } from "./Trades.tsx";
+import { setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus } from "./feed.ts";
+import { TickTape } from "./TickTape.tsx";
+import { PALETTES, type Palette, type ThemeSetting } from "./theme.ts";
+import { InstrumentPicker } from "./InstrumentPicker.tsx";
+import { priceSteps } from "./search.ts";
+import { latencyText, price, zoneName } from "./format.ts";
+import { useI18n } from "./i18n.tsx";
+import { LogoMark } from "./Logo.tsx";
+
+
+function connLabel(t: (k: string, p?: Record<string, string | number>) => string, s?: ConnStatus): { text: string; cls: string } {
+  switch (s?.state) {
+    case "connected": return { text: t("venue.conn.connected"), cls: "ok" };
+    case "connecting": return { text: t("venue.conn.connecting"), cls: "warn" };
+    case "reconnecting": return { text: t("venue.conn.reconnecting"), cls: "warn" };
+    case "resyncing": return { text: t("status.resyncing"), cls: "warn" };
+    case "venue_error": return { text: t("error.venue.invalid_request", { venue: "Coinbase" }), cls: "bad" };
+    case "disconnected": return { text: t("venue.conn.disconnected"), cls: "bad" };
+    default: return { text: t("venue.conn.connecting"), cls: "warn" };
+  }
+}
+
+export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout }: {
+  venue: string; product: string; onProduct: (p: string) => void; onBack: () => void; timeZone: string;
+  favorites: string[]; onToggleFavorite: (id: string) => void;
+  themeSetting?: ThemeSetting; onTheme?: (t: ThemeSetting) => void; palette?: Palette;
+  layout?: Layout; onLayout?: (l: Layout) => void;
+}) {
+  // panel sizes: dragged live here, saved to settings when the drag ends
+  const grid = useRef<HTMLDivElement>(null);
+  const [gridSize, setGridSize] = useState({ w: 1200, h: 700 });
+  useEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setGridSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const [live, setLive] = useState<Layout>(layout);
+  useEffect(() => setLive(layout), [layout]);
+  const fit = fitLayout(live, gridSize.w, gridSize.h);
+  const bookMax = Math.max(LIMITS.bookMin, Math.min(LIMITS.bookMax, gridSize.w - KEEP.chartW));
+  const tradesMax = Math.max(LIMITS.tradesMin, Math.min(LIMITS.tradesMax, gridSize.h - KEEP.chartH));
+  const { t, locale, setLocale } = useI18n();
+  const feed = useMarketFeed(product);
+  const snap = feed.snapshot;
+  const [picked, setPicked] = useState<string | null>(null);
+  const { products, error: productsError } = useProducts();
+  const info = products?.find((p) => p.id === product) ?? null;
+  const steps = priceSteps(info?.quote_inc);
+  const [step, setStep] = useState("");
+  useEffect(() => { setStep(""); setPicked(null); }, [product]);
+  const chooseStep = (s: string) => { setStep(s); setBookStep(s).catch(() => setStep("")); };
+  const [chartMode, setMode] = useState("candles");
+  useEffect(() => { setChartMode(chartMode).catch(() => undefined); }, [chartMode, product]);
+  const modeOptions: [string, string][] = [
+    ["candles", t("chart.mode.candles_1m")],
+    ["ticks", t("chart.mode.ticks")],
+    ...[10, 50, 100, 500].map((n): [string, string] => [`n_trades:${n}`, t("chart.mode.n_trades", { count: n })]),
+  ];
+  const ticksShown = feed.mode === "ticks";
+  const [minNotional, setMinNotional] = useState(0);
+  const quote = product.split("-")[1] ?? "";
+  const tapeLabels = {
+    buy: t("chart.tape.buy"), sell: t("chart.tape.sell"), trades: (n: number) => t("chart.tape.trades", { count: n }),
+    live: t("chart.tape.live"), hint: t("chart.tape.hint"), chart: t("chart.mode.ticks"),
+    history: (n: number, since: string) => t("chart.tape.history", { count: n, since }),
+    zoomIn: t("chart.tape.zoom_in"), zoomOut: t("chart.tape.zoom_out"),
+  };
+  const sideCheck = snap?.side_check;
+
+  const fresh = snap?.freshness;
+  const freshText = !fresh || fresh.state === "no_data" ? t("chart.waiting")
+    : fresh.state === "fresh" ? t("app.freshness.fresh", { ms: latencyText(snap?.latency_ms) })
+    : t("app.freshness.stale", { count: Math.round((fresh.age_ms ?? 0) / 1000) });
+  const book = connLabel(t, feed.status["book"]);
+  const trades = connLabel(t, feed.status["trades"]);
+  const hist = feed.status["history"];
+  const overlay = feed.candles.length === 0
+    ? (hist?.state === "failed" ? t("workspace.history.failed", { detail: hist.detail }) : hist?.state === "loading" ? t("workspace.history.loading") : t("chart.waiting"))
+    : null;
+
+  return (
+    <div className="workspace">
+      <header className="topbar">
+        <LogoMark size={24} />
+        <button type="button" className="ghost" onClick={onBack}>← {t("workspace.back")}</button>
+        <span className="venue-name">{venue === "coinbase" ? "Coinbase Advanced" : venue}</span>
+        <InstrumentPicker current={product} products={products} error={productsError} favorites={favorites} onPick={onProduct} onToggleFavorite={onToggleFavorite} />
+        <span className="chip chip-market">{t("market.spot")}</span>
+        <span className="chip chip-demo" title={t("app.mode.demo")}>● {t("app.mode.demo")}</span>
+        <span className="chip chip-muted">{t("app.mode.manual")}</span>
+        <span className="spacer" />
+        <span className="meta">{t("app.source.label", { source: t("app.source.live") })}</span>
+        <span className={`meta fresh-${fresh?.state ?? "no_data"}`}>{freshText}</span>
+      </header>
+
+      <div className="notice" role="note">
+        <span>{t("app.preview_notice")}</span>
+        <span className="spacer" />
+        <span>{t("app.timezone", { zone: zoneName(locale, timeZone) })}</span>
+        <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)} aria-label={t("settings.language")}>
+          {LOCALES.map((l) => <option key={l} value={l}>{LOCALE_LABELS[l]}</option>)}
+        </select>
+        <select className="theme-select" value={themeSetting} onChange={(e) => onTheme?.(e.target.value as ThemeSetting)} aria-label={t("settings.theme")}>
+          {(["dark", "light", "system"] as const).map((th) => <option key={th} value={th}>{t(`settings.theme.${th}`)}</option>)}
+        </select>
+      </div>
+
+      <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
+        <Splitter orientation="vertical" className="split-book" direction={-1} value={fit.bookW} min={LIMITS.bookMin} max={bookMax}
+          label={t("workspace.resize.book")} style={{ right: fit.bookW - 3 }}
+          onChange={(v) => setLive((l) => ({ ...l, bookW: v }))} onCommit={(v) => onLayout?.({ ...fit, bookW: v })} onReset={() => onLayout?.({ ...fit, bookW: DEFAULT_LAYOUT.bookW })} />
+        <Splitter orientation="horizontal" className="split-trades" direction={-1} value={fit.tradesH} min={LIMITS.tradesMin} max={tradesMax}
+          label={t("workspace.resize.trades")} style={{ bottom: fit.tradesH - 3, right: fit.bookW }}
+          onChange={(v) => setLive((l) => ({ ...l, tradesH: v }))} onCommit={(v) => onLayout?.({ ...fit, tradesH: v })} onReset={() => onLayout?.({ ...fit, tradesH: DEFAULT_LAYOUT.tradesH })} />
+        <section className="panel chart-panel" aria-label="chart">
+          <div className="chart-head">
+            <h2>{product}</h2>
+            <select value={chartMode} onChange={(e) => setMode(e.target.value)} aria-label={t("chart.mode.label")}>
+              {modeOptions.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            </select>
+            <span className="muted small">{t("chart.source_latency", { source: "Coinbase WebSocket", ms: latencyText(snap?.latency_ms) })}</span>
+            {picked && <span className="muted small">↔ {price(locale, picked)}</span>}
+            <span className="spacer" />
+            <span className="small"><span className="muted">{t("workspace.conn.book")}:</span> <span className={book.cls}>{book.text}</span></span>
+            <span className="small"><span className="muted">{t("workspace.conn.trades")}:</span> <span className={trades.cls}>{trades.text}</span></span>
+            {snap && snap.gaps > 0 && <span className="muted small">{t("status.gaps", { count: snap.gaps })}</span>}
+            {ticksShown && (
+              <select className="tape-filter" value={minNotional} onChange={(e) => setMinNotional(+e.target.value)} aria-label={t("chart.tape.min_label")} title={t("chart.tape.min_hint")}>
+                {[0, 100, 1000, 10000, 50000].map((v) => <option key={v} value={v}>{v === 0 ? t("chart.tape.min_all") : t("chart.tape.min_from", { value: new Intl.NumberFormat(locale, { notation: "compact" }).format(v), quote })}</option>)}
+              </select>
+            )}
+            {ticksShown && <span className="legend small"><i className="dot up" /> {t("chart.tape.buy")} <i className="dot down" /> {t("chart.tape.sell")}</span>}
+            {ticksShown && sideCheck && sideCheck[1] >= 50 && <span className="muted small" title={t("chart.tape.side_check_hint")}>{t("chart.tape.side_check", { pct: Math.round((sideCheck[0] / sideCheck[1]) * 100) })}</span>}
+          </div>
+          <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
+            {ticksShown
+              ? <TickTape key="ticks" ticks={feed.ticks} bids={snap?.book.bids ?? []} asks={snap?.book.asks ?? []} depth={feed.depth} locale={locale} timeZone={timeZone} palette={palette}
+                  overlay={feed.ticks.length === 0 ? t("chart.waiting") : null} labels={tapeLabels} minNotional={minNotional} />
+              : <Chart key={feed.mode === "candles" ? "candles" : "bars"} candles={feed.candles} version={feed.candlesVersion} locale={locale} timeZone={timeZone}
+                  overlay={feed.mode === "candles" ? overlay : (feed.candles.length === 0 ? t("chart.waiting") : null)}
+                  incompleteLabel={t("chart.incomplete_bar")} palette={palette} barTimes={feed.mode === "candles" ? undefined : feed.barTimes} />}
+          </ErrorBoundary>
+        </section>
+        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} /></ErrorBoundary>
+        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><Trades trades={snap?.trades ?? []} timeZone={timeZone} /></ErrorBoundary>
+      </div>
+    </div>
+  );
+}

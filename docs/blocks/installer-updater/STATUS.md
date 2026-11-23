@@ -1,0 +1,15 @@
+# Status: `installer-updater`
+- Stage: S2 Contract frozen
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: tauri.conf.json bundle target NSIS, RGBA icons generated (32/128/256 + ico)
+  - 2026-11-22: icons regenerated from the chosen Tickvane logo; productName Tickvane
+  - 2026-11-22: owner check list written: docs/INSTALLER_CHECK.md (build, SmartScreen, install, persistence across restarts, settings file, uninstall).
+  - 2026-11-22: owner PC: npm run app:build → Tickvane_0.1.0_x64-setup.exe (2.29 MiB, NSIS, unsigned); installed; started from Start menu; live candles, book, trades; settings kept after restart (INSTALLER_CHECK steps 1–5 PASS). Uninstall step pending.
+- Open issues:
+  - Uninstall step (6) not yet confirmed.
+  - Unsigned (SmartScreen warning) — code signing before commercial release (M5).
+  - Updater not implemented.
+- Next step: S6: build NSIS installer and install on a clean Windows 11

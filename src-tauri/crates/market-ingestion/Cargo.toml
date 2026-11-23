@@ -1,0 +1,10 @@
+[package]
+name = "market-ingestion"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Order books, candle and N-trade aggregation, sequence and freshness tracking, subscription coalescing (block market-ingestion, contract v1)."
+
+[dependencies]
+domain-types = { path = "../domain-types" }

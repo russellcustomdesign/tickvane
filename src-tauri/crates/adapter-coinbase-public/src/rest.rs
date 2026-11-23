@@ -1,0 +1,147 @@
+//! Public REST endpoints (no JWT needed). Docs checked 2026-11-22:
+//! GET /api/v3/brokerage/market/products/{product_id}/candles?start&end&granularity&limit (limit max 350).
+
+use crate::json::{self, Json};
+use crate::{spot_key_pub, VENUE};
+use domain_types::{Candle, Decimal, ErrorCode, UnixNanos, VenueError};
+
+pub const REST_BASE: &str = "https://api.coinbase.com/api/v3/brokerage";
+pub const MAX_CANDLES: u32 = 350;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Granularity { OneMinute, FiveMinute, FifteenMinute, ThirtyMinute, OneHour, TwoHour, FourHour, SixHour, OneDay }
+
+impl Granularity {
+    pub fn api_name(&self) -> &'static str {
+        match self {
+            Granularity::OneMinute => "ONE_MINUTE", Granularity::FiveMinute => "FIVE_MINUTE", Granularity::FifteenMinute => "FIFTEEN_MINUTE",
+            Granularity::ThirtyMinute => "THIRTY_MINUTE", Granularity::OneHour => "ONE_HOUR", Granularity::TwoHour => "TWO_HOUR",
+            Granularity::FourHour => "FOUR_HOUR", Granularity::SixHour => "SIX_HOUR", Granularity::OneDay => "ONE_DAY",
+        }
+    }
+    pub fn seconds(&self) -> i64 {
+        match self {
+            Granularity::OneMinute => 60, Granularity::FiveMinute => 300, Granularity::FifteenMinute => 900, Granularity::ThirtyMinute => 1800,
+            Granularity::OneHour => 3600, Granularity::TwoHour => 7200, Granularity::FourHour => 14_400, Granularity::SixHour => 21_600, Granularity::OneDay => 86_400,
+        }
+    }
+}
+
+/// URL for the most recent `count` candles ending at `end_s` (Unix seconds).
+pub fn candles_url(product_id: &str, g: Granularity, end_s: i64, count: u32) -> String {
+    let count = count.clamp(1, MAX_CANDLES);
+    let start = end_s - g.seconds() * count as i64;
+    format!("{REST_BASE}/market/products/{product_id}/candles?start={start}&end={end_s}&granularity={}&limit={count}", g.api_name())
+}
+
+fn bad(msg: &str) -> VenueError { VenueError::new(ErrorCode::InvalidRequest, VENUE).with_provider("PARSE", msg) }
+
+/// Parse the candles response. Candles whose bucket has not ended at `now_ns` are marked incomplete.
+pub fn parse_candles(product_id: &str, g: Granularity, body: &str, now_ns: UnixNanos) -> Result<Vec<Candle>, VenueError> {
+    let j = json::parse(body).map_err(|e| bad(&format!("json at {}: {}", e.pos, e.msg)))?;
+    if let Some(msg) = j.get("message").and_then(Json::str) {
+        return Err(VenueError::new(ErrorCode::InvalidRequest, VENUE).with_provider(j.get("error").and_then(Json::str).unwrap_or("ERROR"), msg));
+    }
+    let instrument = spot_key_pub(product_id)?;
+    let interval = g.seconds() as i128 * 1_000_000_000;
+    let mut out = vec![];
+    for c in j.get("candles").and_then(Json::arr).ok_or_else(|| bad("missing candles"))? {
+        let f = |k: &str| -> Result<Decimal, VenueError> {
+            let t = c.get(k).and_then(Json::text).ok_or_else(|| bad(&format!("missing {k}")))?;
+            Decimal::parse(t).map_err(|e| bad(&format!("bad {k} '{t}': {e}")))
+        };
+        let start_s: i64 = c.get("start").and_then(Json::text).and_then(|s| s.parse().ok()).ok_or_else(|| bad("start"))?;
+        let start = start_s as i128 * 1_000_000_000;
+        out.push(Candle {
+            instrument: instrument.clone(), start, interval_ns: interval,
+            open: f("open")?, high: f("high")?, low: f("low")?, close: f("close")?, volume: f("volume")?,
+            trades: 0, complete: now_ns >= start + interval,
+        });
+    }
+    out.sort_by_key(|c| c.start);
+    Ok(out)
+}
+
+/// Public product list. Docs checked 2026-11-22: GET /market/products (no JWT); fields product_id, price,
+/// price_percentage_change_24h ("9.43%"), volume_24h, base_increment, quote_increment, base_name, quote_name,
+/// status, trading_disabled, product_type, base_display_symbol, quote_display_symbol.
+pub fn products_url(product_type: &str) -> String {
+    format!("{REST_BASE}/market/products?product_type={product_type}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductInfo {
+    pub id: String,
+    pub base: String,
+    pub quote: String,
+    pub base_name: String,
+    pub quote_name: String,
+    pub product_type: String,
+    pub status: String,
+    pub trading_disabled: bool,
+    pub price: Option<Decimal>,
+    /// Percent, e.g. 9.43 for "9.43%".
+    pub change_24h_pct: Option<Decimal>,
+    pub volume_24h: Option<Decimal>,
+    pub quote_increment: Option<Decimal>,
+    pub base_increment: Option<Decimal>,
+}
+
+fn opt_dec(j: &Json, k: &str) -> Option<Decimal> {
+    let t = j.get(k).and_then(Json::text)?.trim().trim_end_matches('%').trim();
+    if t.is_empty() { return None; }
+    Decimal::parse(t).ok()
+}
+fn s(j: &Json, k: &str) -> String { j.get(k).and_then(Json::str).unwrap_or("").to_string() }
+
+/// Products sorted by 24 h volume (quote volume not given: base volume × price), then id.
+pub fn parse_products(body: &str) -> Result<Vec<ProductInfo>, VenueError> {
+    let j = json::parse(body).map_err(|e| bad(&format!("json at {}: {}", e.pos, e.msg)))?;
+    if let Some(msg) = j.get("message").and_then(Json::str) {
+        return Err(VenueError::new(ErrorCode::InvalidRequest, VENUE).with_provider(j.get("error").and_then(Json::str).unwrap_or("ERROR"), msg));
+    }
+    let mut out = vec![];
+    for p in j.get("products").and_then(Json::arr).ok_or_else(|| bad("missing products"))? {
+        let id = s(p, "product_id");
+        if spot_key_pub(&id).is_err() { continue; } // skip ids we cannot key (logged by caller via count)
+        let (b, q) = id.split_once('-').unwrap_or((&id, ""));
+        let base = Some(s(p, "base_display_symbol")).filter(|x| !x.is_empty()).unwrap_or_else(|| b.to_string());
+        let quote = Some(s(p, "quote_display_symbol")).filter(|x| !x.is_empty()).unwrap_or_else(|| q.to_string());
+        out.push(ProductInfo {
+            base, quote,
+            base_name: s(p, "base_name"),
+            quote_name: s(p, "quote_name"),
+            product_type: s(p, "product_type"),
+            status: s(p, "status"),
+            trading_disabled: matches!(p.get("trading_disabled"), Some(Json::Bool(true))) || matches!(p.get("is_disabled"), Some(Json::Bool(true))),
+            price: opt_dec(p, "price"),
+            change_24h_pct: opt_dec(p, "price_percentage_change_24h"),
+            volume_24h: opt_dec(p, "volume_24h"),
+            quote_increment: opt_dec(p, "quote_increment"),
+            base_increment: opt_dec(p, "base_increment"),
+            id,
+        });
+    }
+    let notional = |p: &ProductInfo| match (p.volume_24h, p.price) { (Some(v), Some(px)) => v.mul(&px).ok(), _ => None };
+    out.sort_by(|a, b| notional(b).cmp(&notional(a)).then(a.id.cmp(&b.id)));
+    Ok(out)
+}
+
+fn esc(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c { '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)), c => o.push(c) }
+    }
+    o.push('"');
+    o
+}
+fn od(d: &Option<Decimal>) -> String { d.map(|x| format!("\"{x}\"")).unwrap_or_else(|| "null".into()) }
+
+/// UI wire format: [{"id","base","quote","name","status","disabled","price","change_pct","volume","quote_inc","base_inc"}]
+pub fn products_json(ps: &[ProductInfo]) -> String {
+    let items: Vec<String> = ps.iter().map(|p| format!(
+        "{{\"id\":{},\"base\":{},\"quote\":{},\"name\":{},\"status\":{},\"disabled\":{},\"price\":{},\"change_pct\":{},\"volume\":{},\"quote_inc\":{},\"base_inc\":{}}}",
+        esc(&p.id), esc(&p.base), esc(&p.quote), esc(&p.base_name), esc(&p.status), p.trading_disabled,
+        od(&p.price), od(&p.change_24h_pct), od(&p.volume_24h), od(&p.quote_increment), od(&p.base_increment))).collect();
+    format!("[{}]", items.join(","))
+}

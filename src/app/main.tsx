@@ -1,0 +1,49 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { SettingsStore, APP_SETTINGS, type SettingsBackend } from "../blocks/settings/index.ts";
+import { invoke } from "@tauri-apps/api/core";
+import { App } from "./App.tsx";
+import { DEFAULT_LAYOUT, isLayout } from "./layout.ts";
+import "./styles.css";
+
+// Settings live in %APPDATA%\Tickvane\settings.json (Rust side, atomic writes, backups).
+// Older builds kept them in the webview's localStorage: the first start moves them into the file.
+// Without the desktop shell (UI tests in a browser) the webview storage is used.
+const KEY = "ctt.settings";
+const local: SettingsBackend = {
+  read: async () => { try { return localStorage.getItem(KEY); } catch { return null; } },
+  write: async (text) => { try { localStorage.setItem(KEY, text); } catch { /* storage unavailable: keep in memory */ } },
+  backup: async (text) => { try { localStorage.setItem(`${KEY}.backup.${Date.now()}`, text); } catch { /* ignore */ } },
+};
+const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const fileBackend: SettingsBackend = {
+  read: async () => {
+    const text = await invoke<string | null>("settings_read");
+    if (text !== null && text !== undefined) return text;
+    const old = await local.read();
+    if (old) { await invoke("settings_write", { text: old }); try { localStorage.removeItem(KEY); } catch { /* ignore */ } }
+    return old;
+  },
+  write: (text) => invoke<void>("settings_write", { text }),
+  backup: (text) => invoke<void>("settings_backup", { text }),
+};
+const backend = isDesktop ? fileBackend : local;
+
+async function start() {
+  const settings = new SettingsStore(backend);
+  settings.register(APP_SETTINGS);
+  settings.register({
+    namespace: "ui",
+    version: 1,
+    settings: [
+      { name: "lastVenue", default: "", validate: (v): v is string => typeof v === "string" && v.length <= 32 },
+      { name: "lastProduct", default: "BTC-USD", validate: (v): v is string => typeof v === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(v) },
+      { name: "layout", default: () => ({ ...DEFAULT_LAYOUT }), validate: isLayout },
+      { name: "favorites", default: () => ["BTC-USD", "ETH-USD"], validate: (v): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(x)) },
+    ],
+  });
+  await settings.load();
+  createRoot(document.getElementById("root")!).render(<StrictMode><App settings={settings} /></StrictMode>);
+}
+
+void start();

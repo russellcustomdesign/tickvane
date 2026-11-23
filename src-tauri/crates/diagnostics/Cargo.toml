@@ -1,0 +1,10 @@
+[package]
+name = "diagnostics"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Clock health, latency metrics, rotating redacted logs, diagnostics export (block diagnostics, contract v1)."
+
+[dependencies]
+storage-audit = { path = "../storage-audit" }

@@ -1,0 +1,20 @@
+# Project status
+- Updated: 2026-11-22
+- Prompt pack: v2.0.0
+- Current milestone: M1 — Shell + public Coinbase Spot
+- Code: 13 of 16 M1 blocks have code (5 of them awaiting their first build).
+  - `domain-types` S2 (serde pending; UR-1 approved)
+  - `localization` S4
+  - `settings` S4 (verified on Windows)
+  - `storage-audit` S2 (SQLite + export pending; verified on Windows)
+  - `venue-registry` S3 (verified on Windows)
+  - `diagnostics` S3 (verified on Windows)
+  - `market-ingestion` S2
+  - `adapter-coinbase-public` S2 (protocol layer; network client pending)
+  - other 37 blocks S1
+- Checks: TS 15/15, Rust 8/8, clippy clean, i18n PASS, no-float PASS, registry 14/14
+- App runs on the owner PC with live public Coinbase data (dev build). Installer not built yet.
+- Verified on owner Windows 11: full `npm run check` green (2026-11-22).
+- Waiting on owner: nothing blocking.
+- Next: owner runs INSTALLER_CHECK.md → close M1 → M2 (demo orders, risk, capture, replay, backtest).
+- Last report: docs/reports/2026-11-22-7.md

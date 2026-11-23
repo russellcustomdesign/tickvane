@@ -1,0 +1,261 @@
+//! One instrument's live market state for the UI: book + candles + recent trades + health.
+//! Venue-neutral: the app feeds it normalized events from an adapter.
+
+use crate::bars::{CandleAggregator, Dedup};
+use crate::book::{BookView, Integrity, OrderBook};
+use crate::stream::{freshness, Freshness, SeqCheck, SeqTracker};
+use domain_types::{BookEvent, Candle, Decimal, InstrumentKey, Side, TradeEvent, UnixNanos};
+use std::collections::VecDeque;
+
+/// Trades kept for tick views (tick line and N-trade bars).
+/// Levels used for the book imbalance figure.
+pub const IMBALANCE_DEPTH: usize = 20;
+
+/// Trades kept for the tick tape and N-trade bars (history since the window opened).
+pub const TICK_RING: usize = 50_000;
+
+/// One N-trade bar. `id` = global trade index / N, so ids stay stable as old trades leave the ring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TickBar { pub id: u64, pub first_ts: UnixNanos, pub last_ts: UnixNanos, pub open: Decimal, pub high: Decimal, pub low: Decimal, pub close: Decimal, pub volume: Decimal, pub trades: u32, pub complete: bool }
+
+
+/// One trade for the tick view. `aggressor`: Bid = buyer initiated, Ask = seller initiated (inferred, see `classify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TickPoint { pub k: u64, pub ts: UnixNanos, pub price: Decimal, pub size: Decimal, pub aggressor: Option<Side> }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SideCheck { pub compared: u64, pub equal: u64 }
+
+pub struct MarketSession {
+    pub instrument: InstrumentKey,
+    book: OrderBook,
+    seq: SeqTracker,
+    candles: CandleAggregator,
+    history: Vec<Candle>,
+    recent: VecDeque<TradeEvent>,
+    recent_ids: Dedup,
+    ticks: VecDeque<(u64, TradeEvent, Option<Side>)>,
+    last_trade_price: Option<Decimal>,
+    last_aggressor: Option<Side>,
+    /// Live check of ASSUMPTIONS #9: how often the venue's reported side equals the side inferred from the book.
+    pub side_check: SideCheck,
+    next_k: u64,
+    pub gaps: u64,
+    pub reconnects: u64,
+    last_event_ms: Option<i64>,
+    last_latency_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MarketSnapshot {
+    pub book: BookView,
+    pub freshness: Freshness,
+    pub latency_ms: Option<i64>,
+    pub gaps: u64,
+    pub reconnects: u64,
+    /// Oldest first. The last one may be incomplete (`complete == false`).
+    pub candles: Vec<Candle>,
+    /// Newest first.
+    pub trades: Vec<TradeEvent>,
+}
+
+const RECENT_CAP: usize = 200;
+
+impl MarketSession {
+    pub fn new(instrument: InstrumentKey, interval_ns: i128) -> MarketSession {
+        MarketSession {
+            candles: CandleAggregator::new(instrument.clone(), interval_ns),
+            instrument,
+            book: OrderBook::new(),
+            seq: SeqTracker::default(),
+            history: vec![],
+            recent: VecDeque::new(),
+            recent_ids: Dedup::new(2_000),
+            ticks: VecDeque::new(),
+            last_trade_price: None,
+            last_aggressor: None,
+            side_check: SideCheck::default(),
+            next_k: 0,
+            gaps: 0,
+            reconnects: 0,
+            last_event_ms: None,
+            last_latency_ms: None,
+        }
+    }
+
+    /// Completed candles from the venue's history endpoint (any order).
+    pub fn load_history(&mut self, mut candles: Vec<Candle>) {
+        candles.sort_by_key(|c| c.start);
+        candles.dedup_by_key(|c| c.start);
+        self.history = candles;
+    }
+
+    /// Returns true when state must be rebuilt (missed messages).
+    pub fn on_sequence(&mut self, seq: u64) -> bool {
+        if let SeqCheck::Gap { .. } = self.seq.observe(seq) {
+            self.gaps += 1;
+            self.book.mark_out_of_sync("sequence gap");
+            return true;
+        }
+        false
+    }
+
+    pub fn on_reconnect(&mut self) {
+        self.reconnects += 1;
+        self.seq.reset();
+        self.book.mark_out_of_sync("reconnecting");
+    }
+
+    fn touch(&mut self, ts_exchange: Option<UnixNanos>, recv_ms: i64) {
+        self.last_event_ms = Some(recv_ms);
+        if let Some(t) = ts_exchange {
+            if t > 0 { self.last_latency_ms = Some(recv_ms - (t / 1_000_000) as i64); }
+        }
+    }
+
+    pub fn on_book(&mut self, ev: &BookEvent, recv_ms: i64) {
+        if ev.instrument != self.instrument { return; }
+        self.book.apply(ev);
+        self.touch(ev.ts_exchange, recv_ms);
+    }
+
+    pub fn on_trades(&mut self, trades: &[TradeEvent], recv_ms: i64) {
+        let mut sorted: Vec<&TradeEvent> = trades.iter().filter(|t| t.instrument == self.instrument).collect();
+        sorted.sort_by_key(|t| t.ts_exchange);
+        for t in sorted {
+            self.candles.push(t);
+            if self.recent_ids.insert(&t.trade_id) {
+                self.recent.push_front(t.clone());
+                if self.recent.len() > RECENT_CAP { self.recent.pop_back(); }
+                let aggr = self.classify(t.price);
+                if let (Some(a), Some(r)) = (aggr, t.reported_side) {
+                    self.side_check.compared += 1;
+                    if a == r { self.side_check.equal += 1; }
+                }
+                self.ticks.push_back((self.next_k, t.clone(), aggr));
+                self.next_k += 1;
+                if self.ticks.len() > TICK_RING { self.ticks.pop_front(); }
+            }
+            self.touch(Some(t.ts_exchange), recv_ms);
+        }
+    }
+
+    /// Aggressor side inferred from the book (quote rule), falling back to the tick rule:
+    /// price at/above best ask → buyer hit the ask (Bid = buy); at/below best bid → seller hit the bid (Ask = sell);
+    /// inside the spread → compare with the previous trade price (up = buy, down = sell, same = previous side).
+    fn classify(&mut self, price: Decimal) -> Option<Side> {
+        let by_quote = match (self.book.best_bid(), self.book.best_ask()) {
+            (_, Some((a, _))) if price >= a => Some(Side::Bid),
+            (Some((b, _)), _) if price <= b => Some(Side::Ask),
+            _ => None,
+        };
+        let side = by_quote.or_else(|| match self.last_trade_price {
+            Some(prev) if price > prev => Some(Side::Bid),
+            Some(prev) if price < prev => Some(Side::Ask),
+            Some(_) => self.last_aggressor,
+            None => None,
+        });
+        self.last_trade_price = Some(price);
+        if side.is_some() { self.last_aggressor = side; }
+        side
+    }
+
+    /// Deep book for the chart profile: the whole book within ±`range_permille`‰ of mid, grouped into about
+    /// `buckets` price buckets per side with a nice step. None until both sides are known.
+    pub fn depth_profile(&self, range_permille: u32, buckets: usize) -> Option<(Decimal, BookView)> {
+        let (b, _) = self.book.best_bid()?;
+        let (a, _) = self.book.best_ask()?;
+        let mid = a.add(&b).ok()?.div(&Decimal::parse("2").ok()?, a.scale() + 1, domain_types::Rounding::HalfEven).ok()?;
+        let range = mid.mul(&Decimal::new(range_permille as i128, 3).ok()?).ok()?;
+        let raw = range.div(&Decimal::new(buckets.max(1) as i128, 0).ok()?, 12, domain_types::Rounding::Ceiling).ok()?;
+        let step = crate::book::nice_step(&raw);
+        let mut v = self.book.view(buckets, Some(step));
+        let lo = mid.sub(&range).ok()?;
+        let hi = mid.add(&range).ok()?;
+        v.bids.retain(|l| l.price >= lo);
+        v.asks.retain(|l| l.price <= hi);
+        Some((step, v))
+    }
+
+    /// Call periodically so bars close on time even without trades.
+    pub fn tick(&mut self, now_ns: UnixNanos) { self.candles.advance_time(now_ns); }
+
+    pub fn integrity(&self) -> Integrity { self.book.integrity() }
+
+    /// Bars of `n` trades from the tick ring, oldest first. The oldest group is dropped when it may be
+    /// cut by the ring; the newest may be incomplete.
+    pub fn tick_bars(&self, n: u32) -> Vec<TickBar> {
+        let n = n.max(1) as u64;
+        let mut out: Vec<TickBar> = vec![];
+        for (k, t, _) in &self.ticks {
+            let id = k / n;
+            match out.last_mut() {
+                Some(b) if b.id == id => {
+                    if t.price > b.high { b.high = t.price; }
+                    if t.price < b.low { b.low = t.price; }
+                    b.close = t.price;
+                    b.last_ts = t.ts_exchange;
+                    b.volume = b.volume.add(&t.size).unwrap_or(b.volume);
+                    b.trades += 1;
+                }
+                _ => out.push(TickBar { id, first_ts: t.ts_exchange, last_ts: t.ts_exchange, open: t.price, high: t.price, low: t.price, close: t.price, volume: t.size, trades: 1, complete: false }),
+            }
+        }
+        for b in out.iter_mut() { b.complete = b.trades as u64 == n; }
+        let cut = self.ticks.front().map(|(k, _, _)| k % n != 0).unwrap_or(false);
+        if cut && !out.is_empty() { out.remove(0); }
+        out
+    }
+
+    /// Last `max` trades as (index, time, price), oldest first.
+    pub fn tick_points(&self, max: usize) -> Vec<TickPoint> {
+        let skip = self.ticks.len().saturating_sub(max);
+        self.ticks.iter().skip(skip).map(|(k, t, a)| TickPoint { k: *k, ts: t.ts_exchange, price: t.price, size: t.size, aggressor: *a }).collect()
+    }
+
+    /// Merge rule: history for buckets it covers; local bars after it. If the open local bar shares a bucket
+    /// with the newest history bar, open comes from history and high/low/close/volume are combined.
+    pub fn candles(&self) -> Vec<Candle> {
+        let mut out: Vec<Candle> = self.history.clone();
+        let last_hist = out.last().map(|c| c.start);
+        let local = self.candles.completed().iter().chain(self.candles.current());
+        for c in local {
+            match last_hist {
+                Some(h) if c.start < h => {}
+                Some(h) if c.start == h => {
+                    let hc = out.last_mut().unwrap();
+                    if c.high > hc.high { hc.high = c.high; }
+                    if c.low < hc.low { hc.low = c.low; }
+                    hc.close = c.close;
+                    hc.volume = hc.volume.add(&c.volume).unwrap_or(hc.volume);
+                    hc.trades += c.trades;
+                    hc.complete = c.complete;
+                }
+                _ => out.push(c.clone()),
+            }
+        }
+        out
+    }
+
+    pub fn snapshot(&self, depth: usize, now_ms: i64, stale_after_ms: i64, max_candles: usize) -> MarketSnapshot {
+        self.snapshot_with_step(depth, None, now_ms, stale_after_ms, max_candles)
+    }
+
+    /// Same as `snapshot`, with the book grouped by a price step (bids down, asks up).
+    pub fn snapshot_with_step(&self, depth: usize, step: Option<Decimal>, now_ms: i64, stale_after_ms: i64, max_candles: usize) -> MarketSnapshot {
+        let mut candles = self.candles();
+        if candles.len() > max_candles { candles.drain(..candles.len() - max_candles); }
+        // imbalance stays a top-of-book measure (first 20 levels) however deep the shown book is
+        let mut book = self.book.view(depth, step);
+        if depth > IMBALANCE_DEPTH { book.imbalance = self.book.view(IMBALANCE_DEPTH, step).imbalance; }
+        MarketSnapshot {
+            book,
+            freshness: freshness(self.last_event_ms, now_ms, stale_after_ms),
+            latency_ms: self.last_latency_ms,
+            gaps: self.gaps,
+            reconnects: self.reconnects,
+            candles,
+            trades: self.recent.iter().take(50).cloned().collect(),
+        }
+    }
+}

@@ -1,0 +1,14 @@
+# Status: `venue-registry`
+- Stage: S3 Implemented
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: contract in src-tauri/crates/venue-registry (VenueManifest, MarketCapabilities, Registry.register/check/by_kind/capabilities/create_adapter/generate_matrix, Unavailable reasons with localization keys)
+  - S3: Coinbase (spot, dated futures, perp-style futures) and Uniswap (dex-swap, chain 1) manifests; both Planned; capabilities marked Documented; docs/CAPABILITY_MATRIX.md generated and golden-tested
+  - Tests 8/8: public data without credentials, NeedsAuth, NeedsEligibility (missing futures permissions), NotSupported, NoMarket, invalid manifests refused, fake venue added by registration only (AC6), reasons localized in 3 languages; clippy clean
+- Open issues:
+  - Adapter conformance test suite (every adapter must pass) is written together with adapter-coinbase-public; needed for S4.
+  - Coinbase order types/flags and Uniswap channels are from docs, not yet exercised (Evidence: Documented). adapter blocks must confirm and record docs_checked date.
+- Next step: S4: adapter conformance suite with the first adapter
+- Docs checked: links listed in manifests; not yet re-checked from a networked machine

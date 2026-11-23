@@ -1,0 +1,283 @@
+//! Live public Coinbase market data → MarketSession → UI events.
+//!
+//! Two WebSocket connections per instrument (see adapter docs and ASSUMPTIONS #8):
+//!   A: `level2` only — sequence numbers are checked here; a gap forces a reconnect, which brings a fresh snapshot.
+//!   B: `market_trades` + `heartbeats` — no gap logic; trades are de-duplicated by id.
+//! An emitter task sends a snapshot to the UI every 100 ms (`market://snapshot`), with all candles every 5 s.
+//! `market://status` reports connection state per connection.
+//! Starting a new feed bumps a generation counter; tasks of an older generation stop themselves.
+
+use adapter_coinbase_public::{self as cb, rest, Channel, Event};
+use domain_types::{Decimal, InstrumentKey};
+use futures_util::{SinkExt, StreamExt};
+use market_ingestion::{wire, MarketSession};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, State};
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+const SOURCE: &str = "coinbase/ws";
+const STALE_AFTER_MS: i64 = 5_000;
+const HISTORY_CANDLES: u32 = 300;
+
+#[derive(Default)]
+pub struct FeedState {
+    generation: Arc<AtomicU64>,
+    /// Order book price grouping chosen in the UI (None = raw levels).
+    step: Arc<Mutex<Option<Decimal>>>,
+    /// What the chart shows: 1-minute candles, tick line or N-trade bars.
+    mode: Arc<Mutex<Option<wire::ChartMode>>>,
+    /// Send the whole series on the next emit (history loaded, chart mode changed).
+    send_full: Arc<AtomicBool>,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn status(app: &AppHandle, conn: &str, state: &str, detail: &str) {
+    let payload = format!("{{\"conn\":{},\"state\":{},\"detail\":{},\"ts_ms\":{}}}", wire::esc(conn), wire::esc(state), wire::esc(detail), now_ms());
+    let _ = app.emit("market://status", payload);
+}
+
+/// Venue cards for the welcome screen, from the venue registry (single source of truth).
+#[tauri::command]
+pub fn venues() -> String {
+    let reg = venue_registry::manifests::default_registry();
+    let mut items = vec![];
+    for kind in [venue_registry::VenueKind::Cex, venue_registry::VenueKind::Dex] {
+        for m in reg.by_kind(kind) {
+            let markets: Vec<String> = m.markets.iter().map(|c| wire::esc(c.market.as_str())).collect();
+            items.push(format!(
+                "{{\"id\":{},\"name\":{},\"kind\":{},\"state\":{},\"markets\":[{}]}}",
+                wire::esc(m.id), wire::esc(m.display_name), wire::esc(if kind == venue_registry::VenueKind::Cex { "cex" } else { "dex" }),
+                wire::esc(&format!("{:?}", m.state).to_lowercase()), markets.join(",")
+            ));
+        }
+    }
+    format!("[{}]", items.join(","))
+}
+
+#[tauri::command]
+pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) -> Result<(), String> {
+    let key = InstrumentKey::spot(cb::VENUE, &product).map_err(|e| format!("bad product id: {e:?}"))?;
+    let gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let current = state.generation.clone();
+    if let Ok(mut st) = state.step.lock() { *st = None; }
+    let step = state.step.clone();
+    let mode = state.mode.clone();
+    state.send_full.store(true, Ordering::SeqCst);
+    let session = Arc::new(Mutex::new(MarketSession::new(key.clone(), 60_000_000_000)));
+    let send_full = state.send_full.clone();
+
+    // History first (REST), then live connections.
+    {
+        let (app, session, product, send_full) = (app.clone(), session.clone(), product.clone(), send_full.clone());
+        tauri::async_runtime::spawn(async move {
+            load_history(&app, &session, &product).await;
+            send_full.store(true, Ordering::SeqCst); // show history at once, not at the next periodic refresh
+        });
+    }
+    tauri::async_runtime::spawn(book_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
+    tauri::async_runtime::spawn(trades_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
+    tauri::async_runtime::spawn(emitter(app, session, key.to_string(), gen, current, send_full, step, mode));
+    Ok(())
+}
+
+/// Order book price step: "" for raw levels, otherwise a positive decimal such as "0.1" or "10".
+#[tauri::command]
+pub fn set_book_step(state: State<'_, FeedState>, step: String) -> Result<(), String> {
+    let value = if step.trim().is_empty() {
+        None
+    } else {
+        let d = Decimal::parse(step.trim()).map_err(|e| format!("bad step: {e}"))?;
+        if d.is_negative() || d.is_zero() { return Err("step must be positive".into()); }
+        Some(d)
+    };
+    if let Ok(mut st) = state.step.lock() { *st = value; }
+    Ok(())
+}
+
+/// Chart mode: "candles", "ticks" or "n_trades:<N>" (N 1..=10000). The next snapshot carries the whole series.
+#[tauri::command]
+pub fn set_chart_mode(state: State<'_, FeedState>, mode: String) -> Result<(), String> {
+    let m = wire::ChartMode::parse(&mode).ok_or_else(|| format!("bad chart mode: {mode}"))?;
+    if let Ok(mut g) = state.mode.lock() { *g = Some(m); }
+    state.send_full.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Spot products from the public REST list, as UI JSON (see adapter rest::products_json).
+#[tauri::command]
+pub async fn products() -> Result<String, String> {
+    let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let resp = client.get(rest::products_url("SPOT")).send().await.map_err(|e| e.to_string())?;
+    let body = resp.bytes().await.map_err(|e| e.to_string())?;
+    let list = rest::parse_products(&String::from_utf8_lossy(&body))
+        .map_err(|e| format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default()))?;
+    Ok(rest::products_json(&list))
+}
+
+#[tauri::command]
+pub fn stop_feed(state: State<'_, FeedState>) {
+    state.generation.fetch_add(1, Ordering::SeqCst);
+}
+
+async fn load_history(app: &AppHandle, session: &Arc<Mutex<MarketSession>>, product: &str) {
+    status(app, "history", "loading", "");
+    let url = rest::candles_url(product, rest::Granularity::OneMinute, now_ms() / 1000, HISTORY_CANDLES);
+    let client = match reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(15)).build() {
+        Ok(c) => c,
+        Err(e) => { status(app, "history", "failed", &e.to_string()); return; }
+    };
+    let body = match client.get(&url).send().await {
+        Ok(r) => match r.bytes().await { Ok(b) => String::from_utf8_lossy(&b).into_owned(), Err(e) => { status(app, "history", "failed", &e.to_string()); return; } },
+        Err(e) => { status(app, "history", "failed", &e.to_string()); return; }
+    };
+    match rest::parse_candles(product, rest::Granularity::OneMinute, &body, now_ms() as i128 * 1_000_000) {
+        Ok(c) => {
+            let n = c.len();
+            if let Ok(mut s) = session.lock() { s.load_history(c); }
+            status(app, "history", "loaded", &n.to_string());
+        }
+        Err(e) => status(app, "history", "failed", &format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default())),
+    }
+}
+
+fn backoff(attempt: u32) -> Duration {
+    Duration::from_millis((1000u64 << attempt.min(5)).min(30_000))
+}
+
+async fn book_connection(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: String, gen: u64, current: Arc<AtomicU64>) {
+    run_connection(app, session, product, gen, current, "book", vec![Channel::Level2], true).await
+}
+
+async fn trades_connection(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: String, gen: u64, current: Arc<AtomicU64>) {
+    run_connection(app, session, product, gen, current, "trades", vec![Channel::Heartbeats, Channel::MarketTrades], false).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_connection(
+    app: AppHandle,
+    session: Arc<Mutex<MarketSession>>,
+    product: String,
+    gen: u64,
+    current: Arc<AtomicU64>,
+    name: &'static str,
+    channels: Vec<Channel>,
+    check_sequence: bool,
+) {
+    let alive = |c: &Arc<AtomicU64>| c.load(Ordering::SeqCst) == gen;
+    let mut attempt: u32 = 0;
+    let mut first = true;
+    while alive(&current) {
+        status(&app, name, if first { "connecting" } else { "reconnecting" }, "");
+        let ws = match connect_async(cb::PUBLIC_WS_URL).await {
+            Ok((ws, _)) => ws,
+            Err(e) => {
+                status(&app, name, "disconnected", &e.to_string());
+                tokio::time::sleep(backoff(attempt)).await;
+                attempt += 1;
+                continue;
+            }
+        };
+        if check_sequence && !first {
+            if let Ok(mut s) = session.lock() { s.on_reconnect(); }
+        }
+        first = false;
+        let (mut tx, mut rx) = ws.split();
+        let mut ok = true;
+        for ch in &channels {
+            if let Err(e) = tx.send(Message::Text(cb::subscribe_message(*ch, &[product.as_str()], true).into())).await {
+                status(&app, name, "disconnected", &e.to_string());
+                ok = false;
+                break;
+            }
+        }
+        if !ok { tokio::time::sleep(backoff(attempt)).await; attempt += 1; continue; }
+        status(&app, name, "connected", "");
+        attempt = 0;
+
+        let mut check = tokio::time::interval(Duration::from_millis(500));
+        loop {
+            tokio::select! {
+                msg = rx.next() => {
+                    match msg {
+                        Some(Ok(Message::Text(text))) => {
+                            let recv = now_ms();
+                            match cb::parse_message(text.as_str()) {
+                                Ok(m) => {
+                                    let mut resync = false;
+                                    if let Ok(mut s) = session.lock() {
+                                        if check_sequence {
+                                            if let Some(q) = m.sequence_num { resync = s.on_sequence(q); }
+                                        }
+                                        for ev in m.events {
+                                            match ev {
+                                                Event::Book(b) => s.on_book(&b, recv),
+                                                Event::Trades { trades, .. } => s.on_trades(&trades, recv),
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                    if resync {
+                                        status(&app, name, "resyncing", "sequence gap");
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    status(&app, name, "venue_error", &format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default()));
+                                }
+                            }
+                        }
+                        Some(Ok(Message::Close(_))) | None => { status(&app, name, "disconnected", "closed by venue"); break; }
+                        Some(Err(e)) => { status(&app, name, "disconnected", &e.to_string()); break; }
+                        Some(Ok(_)) => {}
+                    }
+                }
+                _ = check.tick() => {
+                    if !alive(&current) { let _ = tx.close().await; return; }
+                }
+            }
+        }
+        let _ = tx.close().await;
+        if alive(&current) { tokio::time::sleep(backoff(attempt)).await; attempt += 1; }
+    }
+}
+
+/// Levels per side in the order book panel.
+const BOOK_DEPTH: usize = 100;
+
+#[allow(clippy::too_many_arguments)]
+async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, instrument: String, gen: u64, current: Arc<AtomicU64>, send_full: Arc<AtomicBool>, step: Arc<Mutex<Option<Decimal>>>, mode: Arc<Mutex<Option<wire::ChartMode>>>) {
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let mut n: u64 = 0;
+    let mut shown_mode: Option<wire::ChartMode> = None;
+    while current.load(Ordering::SeqCst) == gen {
+        tick.tick().await;
+        let now = now_ms();
+        let group = step.lock().map(|g| *g).unwrap_or(None);
+        let chart = mode.lock().map(|m| *m).unwrap_or(None).unwrap_or(wire::ChartMode::Candles);
+        let payload = match session.lock() {
+            Ok(mut s) => {
+                s.tick(now as i128 * 1_000_000);
+                let snap = s.snapshot_with_step(BOOK_DEPTH, group, now, STALE_AFTER_MS, 500);
+                // all candles every 5 s or when history just arrived; last 2 otherwise
+                let full = n % 50 == 0 || send_full.swap(false, Ordering::SeqCst);
+                // after a chart-mode switch the whole tick history goes out once; later full refreshes send the recent part
+                let switched = shown_mode != Some(chart);
+                shown_mode = Some(chart);
+                let full = full || switched;
+                let tail = if full { None } else if chart == wire::ChartMode::Ticks { Some(200) } else { Some(2) };
+                let ticks_max = if switched { market_ingestion::session::TICK_RING } else { wire::TICKS_SENT };
+                let json = wire::snapshot_json_mode_max(&instrument, SOURCE, &s, &snap, chart, tail, ticks_max);
+                // deep book for the tape's profile, about 3 times a second
+                if chart == wire::ChartMode::Ticks && (n % 3 == 0 || switched) { wire::with_depth(json, &s) } else { json }
+            }
+            Err(_) => continue,
+        };
+        let _ = app.emit("market://snapshot", payload);
+        n += 1;
+    }
+}

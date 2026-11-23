@@ -1,0 +1,14 @@
+# Status: `storage-audit`
+- Stage: S2 Contract frozen
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: Rust crate src-tauri/crates/storage-audit (std-only): SHA-256, redact(), AuditLog with FileSink/MemorySink and verify_lines, migration runner over SqlExec trait with backup and checksums
+  - Tests 7/7: NIST SHA-256 vectors incl. 1M "a"; redaction of JWT/PEM/Bearer/secret fields while tx hashes and order fields stay; tamper detection (edit, delete, reorder, truncate); restart continues chain; migrations order/idempotency/backup/checksum/unknown/failure; clippy clean
+  - Tests caught 2 issues: a wrong expected SHA-256 value written by hand (code was right, vector fixed to NIST value) and a double mask on "Authorization: Bearer" (code fixed)
+- Open issues:
+  - SQLite implementation of SqlExec (rusqlite) needs a networked machine.
+  - Export/import bundle (workspaces, presets, strategies, settings) not yet implemented.
+- Next step: S3: rusqlite SqlExec + export/import bundle
+- Docs checked: n/a

@@ -1,0 +1,28 @@
+[package]
+name = "crypto-terminal"
+version = "0.1.0"
+description = "Crypto Trading Terminal (desktop app shell)"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+
+# The app is built on the owner's PC (needs crates.io). Core blocks live in ./crates (offline workspace).
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+futures-util = { version = "0.3", features = ["sink"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+
+domain-types = { path = "crates/domain-types" }
+venue-registry = { path = "crates/venue-registry" }
+market-ingestion = { path = "crates/market-ingestion" }
+adapter-coinbase-public = { path = "crates/adapter-coinbase-public" }
+storage-audit = { path = "crates/storage-audit" }
+
+[profile.release]
+codegen-units = 1
+lto = true

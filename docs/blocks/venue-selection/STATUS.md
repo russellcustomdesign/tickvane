@@ -1,0 +1,13 @@
+# Status: `venue-selection`
+- Stage: S4 Tested
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: Welcome screen (src/app/Welcome.tsx): language buttons, CEX/DEX columns from venue-registry via `venues` command, risk disclaimer, Coinbase marked Preview, Uniswap Planned
+  - Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection
+  - tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS
+  - 2026-11-22: Tickvane logo and tagline on the welcome screen
+- Open issues:
+  - Connection wizard comes with credentials (M3/M4).
+- Next step: S6: verify on owner PC in 3 languages

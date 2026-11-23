@@ -1,0 +1,39 @@
+// Mock of @tauri-apps/api/core for UI smoke tests (no Rust backend).
+const products = [
+  { id: "BTC-USD", base: "BTC", quote: "USD", name: "Bitcoin", status: "online", disabled: false, price: "60719.88", change_pct: "2.31", volume: "12000", quote_inc: "0.01", base_inc: "0.00000001" },
+  { id: "ETH-USD", base: "ETH", quote: "USD", name: "Ethereum", status: "online", disabled: false, price: "3012.5", change_pct: "-1.25", volume: "95000", quote_inc: "0.01", base_inc: "0.00000001" },
+  { id: "SOL-USD", base: "SOL", quote: "USD", name: "Solana", status: "online", disabled: false, price: "142.17", change_pct: "0.4", volume: "800000", quote_inc: "0.01", base_inc: "0.001" },
+  { id: "OLD-USD", base: "OLD", quote: "USD", name: "Old Coin With A Very Long Name That Must Not Break The Row", status: "delisted", disabled: true, price: null, change_pct: null, volume: "0", quote_inc: "0.0001", base_inc: "1" },
+];
+// ~800 extra pairs, like the real Coinbase spot list, to exercise the virtualized picker
+for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, quote: "USDC", name: `Test token ${i}`, status: "online", disabled: false, price: "1.2345", change_pct: "0.1", volume: "1", quote_inc: "0.0001", base_inc: "0.01" });
+window.__invokes = [];
+export async function invoke(cmd, args) {
+  window.__invokes.push([cmd, args ?? null]);
+  if (cmd === "venues") return JSON.stringify([
+    { id: "coinbase", name: "Coinbase Advanced", kind: "cex", state: "planned", markets: ["spot", "futures", "futures"] },
+    { id: "uniswap", name: "Uniswap", kind: "dex", state: "planned", markets: ["dex-swap"] }]);
+  if (cmd === "products") return JSON.stringify(products);
+  if (cmd === "set_chart_mode" && window.__snapCb && window.__baseSnap) {
+    const mode = args.mode, base = window.__baseSnap;
+    let extra = { chart_mode: mode, candles: base.candles, bar_times: [], ticks: [] };
+    if (mode === "ticks") {
+      // a calm tape with a few sell sweeps (many trades in one millisecond walking down the book) and big prints
+      const ticks = []; let p = 60700, k = 0, ms = 1795377000000, seed = 7;
+      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      for (let i = 0; i < 1400; i++) {
+        ms += 20 + Math.floor(rnd() * 250);
+        if (i % 150 === 120) { for (let j = 0; j < 14; j++) ticks.push([k++, ms, (p - j * 1.5).toFixed(2), (0.05 + rnd() * 0.6).toFixed(5), "s"]); p -= 20; continue; }
+        const up = rnd() > 0.5; p += (up ? 1 : -1) * Math.round(rnd() * 3 * 100) / 100;
+        ticks.push([k++, ms, p.toFixed(2), (0.0004 * Math.exp(rnd() * rnd() * 10)).toFixed(5), up ? "b" : "s"]);
+      }
+      const bids = Array.from({ length: 20 }, (_, i) => [(p - 0.5 - i * 2).toFixed(2), (i === 7 ? 18 : 0.2 + rnd() * 2).toFixed(4), "0"]);
+      const asks = Array.from({ length: 20 }, (_, i) => [(p + 0.5 + i * 2).toFixed(2), (i === 11 ? 14 : 0.2 + rnd() * 2).toFixed(4), "0"]);
+      const depth = { step: "2", bids: Array.from({ length: 300 }, (_, i) => [(Math.floor(p / 2) * 2 - i * 2).toFixed(2), (i === 30 ? 40 : i === 9 ? 18 : 0.5 + rnd() * 4).toFixed(4)]), asks: Array.from({ length: 300 }, (_, i) => [(Math.ceil(p / 2) * 2 + i * 2).toFixed(2), (i === 22 ? 35 : 0.5 + rnd() * 4).toFixed(4)]) };
+      extra = { chart_mode: mode, candles: [], bar_times: [], ticks, side_check: [930, 1000], book: { ...base.book, bids, asks }, depth };
+    }
+    if (mode.startsWith("n_trades:")) extra = { chart_mode: mode, candles: base.candles.map((c, i) => [i, ...c.slice(1)]), bar_times: base.candles.map((c, i) => [i, c[0] * 1000]), ticks: [] };
+    setTimeout(() => window.__snapCb({ payload: JSON.stringify({ ...base, ...extra, candles_full: true }) }), 10);
+  }
+  return null;
+}

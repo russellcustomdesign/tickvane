@@ -1,0 +1,15 @@
+# Status: `market-ingestion`
+- Stage: S2 Contract frozen
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: crate src-tauri/crates/market-ingestion: OrderBook (snapshot/absolute updates, integrity Empty/Synced/OutOfSync, crossed/invalid detection, top-N view, cumulative, spread, mid, imbalance, price-step grouping bids down/asks up, clusters), CandleAggregator (dedup by trade id, late trades not rewriting closed bars, close on time), NTradeBars, SeqTracker, freshness, SubscriptionManager (coalescing, priority cap, diff)
+  - Tests 8/8; mutation-tested: removing the crossed-book check and rounding bids up are both caught
+  - Owner Windows 11 PC 2026-11-22: tests pass (market-ingestion 8/8, adapter 7/7); newer cargo flagged unused dependency venue-registry in adapter → moved to dev-dependencies
+  - 2026-11-22: MarketSession (history + live merge, health) and wire JSON for UI; tests 10/10 incl. history merge, dedup, staleness, valid exact JSON
+  - Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection
+- Open issues:
+  - DataSource trait (Live | Replay | Backtest) not yet in code.
+  - "aggregation equals REST candles" test needs real REST candle data (networked machine).
+- Next step: S3: DataSource trait; then compare local candles with Coinbase REST candles on a recorded session

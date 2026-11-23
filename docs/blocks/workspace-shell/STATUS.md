@@ -1,0 +1,22 @@
+# Status: `workspace-shell`
+- Stage: S3 Implemented
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: Tauri 2 app in src-tauri (main.rs, feed.rs, tauri.conf.json, capabilities core:default, CSP), React UI src/app (App, Workspace, i18n provider, settings with localStorage backend, restore last venue/instrument)
+  - UI bundled with esbuild in sandbox (imports/syntax OK); mocked preview rendered in ru and es without clipping
+  - Owner Windows 11 PC 2026-11-22: UI TypeScript type check passes
+  - Owner Windows 11 PC 2026-11-22: Tauri app compiled and opened; welcome screen works. Workspace went blank → root cause: chart update() with an older history bar throws in lightweight-charts; fixed (skip older bars, full redraw when history appears), error boundaries added, full candle refresh right after history load. Replayed the failing sequence against a strict chart mock: no crash.
+  - Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection
+  - src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test
+  - tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS
+  - 2026-11-22: branded Tickvane (icons from logo variant 2, productName, window title "Tickvane — Preview", identifier com.tickvane.desktop)
+  - 2026-11-22: resizable panels: drag the dividers (order book width, trades height), arrow keys, double-click resets; sizes saved in settings (ui.layout) and fitted to the window so the chart keeps 380×160 px. Tests: layout validation/fit; smoke drags both dividers and checks saved settings in 3 languages.
+  - 2026-11-22: owner PC: installed build, panel sizes saved (bookW 324, tradesH 202) and restored after restart. PASS.
+- Open issues:
+  - No automated UI tests yet (needed for S4).
+  - Settings use webview storage; %APPDATA% file backend pending.
+  - Panels not yet resizable/persisted.
+  - Installer not built yet.
+- Next step: S3/S6: first build and live run on owner PC

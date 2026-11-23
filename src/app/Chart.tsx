@@ -1,0 +1,130 @@
+// Block `candle-chart` (M1 scope): live 1-minute candles + volume, time zone aware, incomplete-bar label.
+// Library: TradingView Lightweight Charts v5 (ADR 0001). The attribution logo stays on (licence).
+import { useEffect, useRef } from "react";
+import {
+  createChart, CandlestickSeries, HistogramSeries, ColorType,
+  type IChartApi, type ISeriesApi, type UTCTimestamp, type Time,
+} from "lightweight-charts";
+import { planChartUpdate, type WireCandle } from "./candles.ts";
+import { chartPrice, scaleOf } from "./format.ts";
+import type { Locale } from "../blocks/localization/index.ts";
+import { PALETTES, type Palette } from "./theme.ts";
+
+interface Props {
+  /** For N-trade bars: bar id → first trade time (ms); the chart's "time" is then the bar id. */
+  barTimes?: Map<number, number>;
+  candles: WireCandle[];
+  version: number;
+  locale: Locale;
+  timeZone: string;
+  overlay: string | null;
+  incompleteLabel: string;
+  palette?: Palette;
+}
+
+const UP = "#2ebd85";
+const DOWN = "#e85454";
+
+function toBar(c: WireCandle) {
+  return { time: c[0] as UTCTimestamp, open: Number(c[1]), high: Number(c[2]), low: Number(c[3]), close: Number(c[4]) };
+}
+function toVol(c: WireCandle) {
+  return { time: c[0] as UTCTimestamp, value: Number(c[5]), color: Number(c[4]) >= Number(c[1]) ? "rgba(46,189,133,0.45)" : "rgba(232,84,84,0.45)" };
+}
+
+export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark }: Props) {
+  const timesRef = useRef<Map<number, number> | undefined>(barTimes);
+  timesRef.current = barTimes;
+  const box = useRef<HTMLDivElement>(null);
+  const chart = useRef<IChartApi | null>(null);
+  const bars = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const vols = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const shownVersion = useRef(-1);
+  const precision = useRef(-1);
+  const firstTime = useRef(-1);
+  const lastTime = useRef(-1);
+
+  useEffect(() => {
+    if (!box.current) return;
+    const c = createChart(box.current, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "#0f1620" }, textColor: "#9fb0c3", fontFamily: "Segoe UI, system-ui, sans-serif" },
+      grid: { vertLines: { color: "#1b2533" }, horzLines: { color: "#1b2533" } },
+      rightPriceScale: { borderColor: "#263244" },
+      timeScale: { borderColor: "#263244", timeVisible: true, secondsVisible: false },
+    });
+    bars.current = c.addSeries(CandlestickSeries, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false });
+    vols.current = c.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "" });
+    vols.current.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    chart.current = c;
+    return () => { c.remove(); chart.current = null; bars.current = null; vols.current = null; shownVersion.current = -1; precision.current = -1; firstTime.current = -1; lastTime.current = -1; };
+  }, []);
+
+  useEffect(() => {
+    const P = palette;
+    chart.current?.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: P.panel }, textColor: P.text },
+      grid: { vertLines: { color: P.grid }, horzLines: { color: P.grid } },
+      rightPriceScale: { borderColor: P.axis },
+      timeScale: { borderColor: P.axis },
+    });
+    bars.current?.applyOptions({ upColor: P.up, downColor: P.down, wickUpColor: P.up, wickDownColor: P.down });
+  }, [palette]);
+
+  // Time labels in the selected time zone (engine time is UTC).
+  useEffect(() => {
+    const fmtFull = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
+    const fmtTick = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
+    // Candles: time is Unix seconds. N-trade bars: time is the bar id, mapped to its first trade time.
+    const ms = (t: Time) => {
+      if (typeof t !== "number") return Date.now();
+      const m = timesRef.current;
+      return m ? (m.get(t) ?? Date.now()) : t * 1000;
+    };
+    chart.current?.applyOptions({
+      localization: {
+        locale,
+        timeFormatter: (t: Time) => fmtFull.format(ms(t)),
+        priceFormatter: (v: number) => chartPrice(locale, v, Math.max(precision.current, 0)),
+      },
+      timeScale: { tickMarkFormatter: (t: Time) => fmtTick.format(ms(t)) },
+    });
+  }, [locale, timeZone]);
+
+  useEffect(() => {
+    if (!bars.current || !vols.current || candles.length === 0) return;
+    const p = Math.max(...candles.slice(-50).map((c) => Math.max(scaleOf(c[1]), scaleOf(c[2]), scaleOf(c[3]), scaleOf(c[4]))));
+    if (p > precision.current) {
+      precision.current = p;
+      bars.current.applyOptions({ priceFormat: { type: "price", precision: p, minMove: 1 / 10 ** p } });
+      chart.current?.applyOptions({ localization: { locale, priceFormatter: (v: number) => chartPrice(locale, v, precision.current) } });
+    }
+    const b = bars.current, v = vols.current;
+    const full = () => {
+      b.setData(candles.map(toBar));
+      v.setData(candles.map(toVol));
+      shownVersion.current = version;
+      firstTime.current = candles[0][0];
+    };
+    const plan = planChartUpdate(candles, version, shownVersion.current, firstTime.current, lastTime.current);
+    if (plan.full) {
+      full();
+    } else {
+      try {
+        for (const c of plan.updates) { b.update(toBar(c)); v.update(toVol(c)); }
+      } catch {
+        full();
+      }
+    }
+    lastTime.current = candles[candles.length - 1][0];
+  }, [candles, version]);
+
+  const last = candles[candles.length - 1];
+  return (
+    <div className="chart-wrap">
+      <div ref={box} className="chart-canvas" />
+      {last && !last[6] && <div className="chart-badge">{incompleteLabel}</div>}
+      {overlay && <div className="chart-overlay">{overlay}</div>}
+    </div>
+  );
+}

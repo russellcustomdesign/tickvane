@@ -1,0 +1,3264 @@
+{
+  "project": "Crypto Trading Terminal",
+  "prompt_pack_version": "2.0.0",
+  "updated": "2026-11-22",
+  "current_milestone": "M1",
+  "stages": {
+    "S0": "Planned",
+    "S1": "Specified",
+    "S2": "Contract frozen",
+    "S3": "Implemented",
+    "S4": "Tested",
+    "S5": "Integrated",
+    "S6": "Verified in build",
+    "S7": "Live-verified"
+  },
+  "milestones": {
+    "M1": "Оболочка + публичный Coinbase Spot",
+    "M2": "Демо-ордера, запись, реплей, бэктест",
+    "M3": "Стратегии + AI → paper",
+    "M4": "Приватный Coinbase + Uniswap",
+    "M5": "Релиз, расширение, мобильный"
+  },
+  "domains": {
+    "core": "Ядро",
+    "venues": "Площадки",
+    "market": "Рыночные данные",
+    "trading": "Торговля и риск",
+    "strategy": "Стратегии и симуляция",
+    "ai": "AI-ассистент",
+    "mobile": "Мобильный компаньон"
+  },
+  "acceptance": {
+    "AC1": [
+      "installer-updater",
+      "venue-selection",
+      "adapter-coinbase-public",
+      "candle-chart",
+      "tick-chart",
+      "orderbook-view",
+      "instrument-discovery"
+    ],
+    "AC2": [
+      "chart-order-entry",
+      "execution-engine",
+      "strategy-authoring",
+      "ai-tools",
+      "run-manager",
+      "replay"
+    ],
+    "AC3": [
+      "adapter-uniswap",
+      "dex-liquidity-view",
+      "wallet-signing"
+    ],
+    "AC4": [
+      "market-ingestion",
+      "execution-engine",
+      "risk-gateway",
+      "emergency-controls",
+      "adapter-coinbase-private",
+      "domain-types"
+    ],
+    "AC5": [
+      "localization",
+      "venue-selection",
+      "activity-log",
+      "strategy-authoring",
+      "ai-chat",
+      "backtesting"
+    ],
+    "AC6": [
+      "candle-chart",
+      "indicators",
+      "venue-registry",
+      "workspace-shell"
+    ],
+    "AC7": [
+      "adapter-coinbase-private",
+      "wallet-signing"
+    ],
+    "AC8": [
+      "*"
+    ]
+  },
+  "required_capabilities": {
+    "venue selection": "venue-selection",
+    "credentials": "credentials",
+    "exchange adapters": [
+      "adapter-coinbase-public",
+      "adapter-coinbase-private",
+      "adapter-uniswap"
+    ],
+    "instrument discovery": "instrument-discovery",
+    "market data ingestion": "market-ingestion",
+    "candle charts": "candle-chart",
+    "tick charts": "tick-chart",
+    "order book": "orderbook-view",
+    "DEX liquidity views": "dex-liquidity-view",
+    "chart-based order entry": "chart-order-entry",
+    "order presets": "order-presets",
+    "risk checks": "risk-gateway",
+    "execution and reconciliation": "execution-engine",
+    "orders": "orders-positions",
+    "positions": "orders-positions",
+    "strategy authoring": "strategy-authoring",
+    "strategy runtime": "strategy-runtime",
+    "backtesting": "backtesting",
+    "replay": "replay",
+    "optimization": "optimization",
+    "AI chat": "ai-chat",
+    "news inputs": "news-inputs",
+    "notifications": "notifications",
+    "localization": "localization",
+    "settings": "settings"
+  },
+  "blocks": [
+    {
+      "id": "domain-types",
+      "name_ru": "Общие типы домена",
+      "name_en": "Shared domain types",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [],
+      "used_by": [
+        "adapter-coinbase-public",
+        "adapter-uniswap",
+        "candle-chart",
+        "companion-api",
+        "credentials",
+        "dataset-catalog",
+        "diagnostics",
+        "execution-engine",
+        "indicators",
+        "instrument-discovery",
+        "localization",
+        "market-ingestion",
+        "news-inputs",
+        "notifications",
+        "order-presets",
+        "risk-gateway",
+        "settings",
+        "storage-audit",
+        "strategy-schema",
+        "venue-registry",
+        "workspace-shell"
+      ],
+      "master_sections": [
+        "8.1",
+        "8.3"
+      ],
+      "stage": "S2",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Single source of shared primitives: fixed-precision Decimal, Price/Size/Money, InstrumentKey(venue, market, native_id, network), event envelope, IDs, error taxonomy. Generates matching Rust and TypeScript types from one definition.",
+      "contract": [
+        "Decimal, Price, Size, Money (string-serialized, no binary floats)",
+        "InstrumentKey { venue, market_type, contract_type?, native_id, chain_id? }",
+        "Envelope<T> { source, ts_exchange, ts_received, seq?, payload }",
+        "VenueError { code, provider_code, provider_message, retryable }",
+        "IntentId, ClientOrderId, StrategyVersionId (ULID)"
+      ],
+      "owns": [
+        "schema version of shared types"
+      ],
+      "definition_of_done": [
+        "Rust crate + TS mirror kept identical by shared test vectors run in both suites (UR-1, approved 2026-11-22)",
+        "serde round-trip golden fixtures",
+        "lint rule bans f32/f64 in price/size paths"
+      ],
+      "tests": [
+        "property tests for decimal parse/round/scale",
+        "golden JSON fixtures for every type"
+      ],
+      "extension_points": [
+        "new market_type / contract_type values are additive enums with Unknown fallback"
+      ],
+      "must_not": [
+        "contain venue-specific fields",
+        "use floats for prices or sizes"
+      ],
+      "prompt_path": "docs/blocks/domain-types/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: Rust crate src-tauri/crates/domain-types (Decimal, Price, Size, Money, InstrumentKey, Envelope, DataSource, ErrorCode, VenueError, ULID ids) + TS mirror src/blocks/domain-types",
+        "Contract tests green: cargo test 8/8 (incl. 55 shared vectors, 20k-case property test); TS node:test 6/6 on the same vectors; clippy -D warnings clean; check_no_float PASS",
+        "Owner Windows 11 machine 2026-11-22: npm run check all green (TS 15/15, i18n, no-float, registry 14/14, cargo test 8/8, clippy clean)",
+        "2026-11-22 additive contract change: market module (Side, LevelUpdate, BookEvent, TradeEvent, Candle) shared by adapters and market-ingestion"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Public types in code; contract tests compile and pass (Rust + TS share one vector file). Tests already green, but S3 waits for serde + UR-1."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "UR-1 approved by owner; needs-review flag cleared."
+        }
+      ],
+      "open_issues": [
+        "serde golden fixtures need crate domain-types-serde, built on a networked machine (no registry access in sandbox).",
+        "TS mirror of the market module is added when the chart UI consumes it."
+      ],
+      "next_step": "S3 after domain-types-serde with golden JSON fixtures (needs a networked machine)"
+    },
+    {
+      "id": "workspace-shell",
+      "name_ru": "Оболочка рабочего пространства",
+      "name_en": "Workspace shell",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types",
+        "localization",
+        "settings",
+        "notifications"
+      ],
+      "used_by": [
+        "installer-updater"
+      ],
+      "master_sections": [
+        "4",
+        "8.1"
+      ],
+      "stage": "S3",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Tauri 2 app shell: window, dockable resizable panels, tabs (Workspace, Strategies, Backtest/Replay, Settings), routing of user actions to blocks, the always-visible mode banner (data source, Demo/Live, Manual/Auto).",
+      "contract": [
+        "PanelRegistry.register(panel_id, component, required_capabilities)",
+        "ActionBus.dispatch(Action) typed actions",
+        "Workspace layout schema v1 with migrations",
+        "ModeBanner reads mode from execution-engine contract (M2+)"
+      ],
+      "owns": [
+        "Workspace layout"
+      ],
+      "definition_of_done": [
+        "app launches to venue selector",
+        "panels resize and layout persists across restart",
+        "banner shows data source and freshness"
+      ],
+      "tests": [
+        "layout migration test v0→v1",
+        "e2e smoke: launch, open workspace, close, relaunch restores"
+      ],
+      "extension_points": [
+        "new panels register without editing shell code"
+      ],
+      "must_not": [
+        "hold business state of other blocks",
+        "call venue adapters directly"
+      ],
+      "prompt_path": "docs/blocks/workspace-shell/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: Tauri 2 app in src-tauri (main.rs, feed.rs, tauri.conf.json, capabilities core:default, CSP), React UI src/app (App, Workspace, i18n provider, settings with localStorage backend, restore last venue/instrument)",
+        "UI bundled with esbuild in sandbox (imports/syntax OK); mocked preview rendered in ru and es without clipping",
+        "Owner Windows 11 PC 2026-11-22: UI TypeScript type check passes",
+        "Owner Windows 11 PC 2026-11-22: Tauri app compiled and opened; welcome screen works. Workspace went blank → root cause: chart update() with an older history bar throws in lightweight-charts; fixed (skip older bars, full redraw when history appears), error boundaries added, full candle refresh right after history load. Replayed the failing sequence against a strict chart mock: no crash.",
+        "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
+        "src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test",
+        "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
+        "2026-11-22: branded Tickvane (icons from logo variant 2, productName, window title \"Tickvane — Preview\", identifier com.tickvane.desktop)",
+        "2026-11-22: resizable panels: drag the dividers (order book width, trades height), arrow keys, double-click resets; sizes saved in settings (ui.layout) and fitted to the window so the chart keeps 380×160 px. Tests: layout validation/fit; smoke drags both dividers and checks saved settings in 3 languages.",
+        "2026-11-22: owner PC: installed build, panel sizes saved (bookW 324, tradesH 202) and restored after restart. PASS."
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Shell and workspace written; awaiting first build."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Shell runs on owner PC with live data; no automated UI tests yet (S4)."
+        }
+      ],
+      "open_issues": [
+        "No automated UI tests yet (needed for S4).",
+        "Settings use webview storage; %APPDATA% file backend pending.",
+        "Panels not yet resizable/persisted.",
+        "Installer not built yet."
+      ],
+      "next_step": "S3/S6: first build and live run on owner PC"
+    },
+    {
+      "id": "localization",
+      "name_ru": "Локализация (EN/RU/ES)",
+      "name_en": "Localization",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types"
+      ],
+      "used_by": [
+        "activity-log",
+        "ai-chat",
+        "candle-chart",
+        "dex-liquidity-view",
+        "mobile-client",
+        "notifications",
+        "orderbook-view",
+        "orders-positions",
+        "strategy-authoring",
+        "tick-chart",
+        "venue-selection",
+        "workspace-shell",
+        "market-scanner"
+      ],
+      "master_sections": [
+        "2"
+      ],
+      "stage": "S4",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Locale catalogs (en-US, ru-RU, es-US) with stable keys, plurals and interpolation; locale formatting of numbers, dates, percentages; localized decimal input parsing; exchange-error mapping; missing-key detection; pseudo-locale.",
+      "contract": [
+        "t(key, params) -> string",
+        "formatDecimal/formatDate/formatPercent(locale)",
+        "parseDecimalInput(locale, text) -> Ok(Decimal) | Ambiguous | Invalid",
+        "mapVenueError(VenueError) -> {key, params}",
+        "event LocaleChanged"
+      ],
+      "owns": [
+        "locale catalogs",
+        "locale preference (stored via settings)"
+      ],
+      "definition_of_done": [
+        "all M1 screens translated in 3 languages",
+        "switch applies instantly and keeps state",
+        "CI fails on missing or unused keys",
+        "pseudo-locale shows no clipping on M1 screens"
+      ],
+      "tests": [
+        "key parity across catalogs",
+        "ru '1 234,56' and en '1,234.56' parse equal",
+        "'1,234' in ru flagged ambiguous",
+        "plural forms ru: 1/2/5 orders"
+      ],
+      "extension_points": [
+        "new locale = new catalog + formatter config"
+      ],
+      "must_not": [
+        "translate symbols, IDs, API fields, schema keys"
+      ],
+      "prompt_path": "docs/blocks/localization/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: contract in src/blocks/localization/index.ts (t, setLocale, onLocaleChanged, formatDecimal, formatPercent, parseDecimalInput, formatDateTime, mapVenueError, pseudoCatalog)",
+        "S3: catalogs en-US/ru-RU/es-US, 83 keys incl. all 14 venue error codes and planned M1 screen strings",
+        "S4: node:test 9/9 (ru plurals 1/2/5/21/1.5, exact grouping, ambiguous input, pseudo-locale, error mapping, time zone); tools/check_i18n.ts PASS and mutation-tested (caught missing key, missing plural, placeholder drift)",
+        "Owner Windows 11 machine 2026-11-22: npm run check all green (TS 15/15, i18n, no-float, registry 14/14, cargo test 8/8, clippy clean)",
+        "2026-11-22: mode labels set by owner (ru ДЕМО ТРЕЙД / РЕАЛ ТРЕЙД), 8 settings strings added; catalogs 91 keys",
+        "2026-11-22: +6 venue.unavailable.* keys (97 keys)",
+        "Owner Windows 11 PC 2026-11-22: npm run check green incl. first UI type check (typecheck:ui)",
+        "2026-11-22: 123 keys (search, step, tagline, crash message)"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Contract implemented in code."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Catalogs and formatting complete for M1 scope."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S4",
+          "note": "Unit and contract tests green; i18n CI check added and mutation-tested."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S4",
+          "note": "Owner chose mode labels; settings strings added. Stage unchanged."
+        }
+      ],
+      "open_issues": [
+        "Screen-level clipping check with pseudo-locale happens when M1 screens exist (S6).",
+        "Assumptions 3, 4, 7 in docs/ASSUMPTIONS.md need owner confirmation."
+      ],
+      "next_step": "S5: wire into workspace-shell (locale picker on welcome screen and in Settings, persisted via settings)"
+    },
+    {
+      "id": "settings",
+      "name_ru": "Настройки",
+      "name_en": "Settings",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types"
+      ],
+      "used_by": [
+        "ai-provider",
+        "instrument-discovery",
+        "licensing",
+        "order-presets",
+        "risk-gateway",
+        "venue-selection",
+        "workspace-shell"
+      ],
+      "master_sections": [
+        "2",
+        "8.3"
+      ],
+      "stage": "S4",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Typed settings store with schema versions and migrations: locale, time zone, theme, UI scale, history retention, hotkeys, risk defaults.",
+      "contract": [
+        "get<T>(key)",
+        "set<T>(key, value) -> Result",
+        "subscribe(key, cb)",
+        "settings schema vN + migrate()"
+      ],
+      "owns": [
+        "settings"
+      ],
+      "definition_of_done": [
+        "settings persist and migrate",
+        "time zone always visible in UI header"
+      ],
+      "tests": [
+        "migration tests",
+        "invalid value rejected with localized error"
+      ],
+      "extension_points": [
+        "blocks register their own setting namespaces"
+      ],
+      "must_not": [
+        "store secrets (use credentials block)"
+      ],
+      "prompt_path": "docs/blocks/settings/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: contract src/blocks/settings/index.ts (SettingsStore register/load/get/set/reset/subscribe/exportText, SettingsBackend, NamespaceDef with migrations)",
+        "S3: app namespace v1 (locale, timeZone, theme, uiScale 90–150, historyRetentionDays, emergencyStopHotkey); migration v0→v1; corruption recovery with backup; unknown keys preserved; secrets refused",
+        "S4: node:test 8/8 incl. restart persistence, migration, corrupted file, ordered writes; a test found and fixed a bug (migrated file was not re-saved)",
+        "Owner Windows 11 PC 2026-11-22: npm run check green with settings (TS 23/23), no DEP0205 warnings after tsx 4.23.12",
+        "2026-11-22: file backend: %APPDATA%\\Tickvane\\settings.json written atomically (temp file + rename), max 1 MiB, unreadable files backed up to backups/ (newest 5 kept); first start moves settings from the old webview storage into the file. Rust tests storage-audit settings_file 3/3. App commands settings_read/write/backup/dir — awaiting owner PC check.",
+        "2026-11-22: owner PC: %APPDATA%\\Tickvane\\settings.json present with theme, last venue/product, layout, favorites; survives restart. PASS."
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Contract in code."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "App namespace, migrations, recovery."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S4",
+          "note": "Tests green; migration re-save bug fixed."
+        }
+      ],
+      "open_issues": [
+        "Tauri file backend (writes to %APPDATA%) is added with workspace-shell; until then MemoryBackend."
+      ],
+      "next_step": "S5: wire into workspace-shell (file backend, locale picker drives localization.setLocale)"
+    },
+    {
+      "id": "storage-audit",
+      "name_ru": "Хранилище и аудит",
+      "name_en": "Storage and audit log",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types"
+      ],
+      "used_by": [
+        "activity-log",
+        "credentials",
+        "dataset-catalog",
+        "diagnostics",
+        "execution-engine",
+        "licensing",
+        "risk-gateway",
+        "strategy-authoring",
+        "stream-capture"
+      ],
+      "master_sections": [
+        "6",
+        "8.3",
+        "10.8"
+      ],
+      "stage": "S2",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "SQLite metadata store, forward-only migration runner with pre-migration backup, append-only hash-chained audit log, redaction at write time.",
+      "contract": [
+        "Db.migrate() with backup",
+        "AuditLog.append(AuditEvent) -> seq",
+        "AuditLog.query(filter)",
+        "export/import bundle (workspaces, presets, strategies, settings)"
+      ],
+      "owns": [
+        "SQLite file",
+        "migration registry",
+        "audit log"
+      ],
+      "definition_of_done": [
+        "migrations from empty DB",
+        "audit chain verifiable",
+        "export/import round-trip"
+      ],
+      "tests": [
+        "tamper detection on audit chain",
+        "secret-shaped strings redacted"
+      ],
+      "extension_points": [
+        "each block registers its own migrations under its namespace"
+      ],
+      "must_not": [
+        "allow updates or deletes in the audit log"
+      ],
+      "prompt_path": "docs/blocks/storage-audit/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: Rust crate src-tauri/crates/storage-audit (std-only): SHA-256, redact(), AuditLog with FileSink/MemorySink and verify_lines, migration runner over SqlExec trait with backup and checksums",
+        "Tests 7/7: NIST SHA-256 vectors incl. 1M \"a\"; redaction of JWT/PEM/Bearer/secret fields while tx hashes and order fields stay; tamper detection (edit, delete, reorder, truncate); restart continues chain; migrations order/idempotency/backup/checksum/unknown/failure; clippy clean",
+        "Tests caught 2 issues: a wrong expected SHA-256 value written by hand (code was right, vector fixed to NIST value) and a double mask on \"Authorization: Bearer\" (code fixed)",
+        "Owner Windows 11 PC 2026-11-22: cargo test storage-audit 7/7, clippy clean"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Contract in code; audit chain, redaction and migration runner tested."
+        }
+      ],
+      "open_issues": [
+        "SQLite implementation of SqlExec (rusqlite) needs a networked machine.",
+        "Export/import bundle (workspaces, presets, strategies, settings) not yet implemented."
+      ],
+      "next_step": "S3: rusqlite SqlExec + export/import bundle"
+    },
+    {
+      "id": "notifications",
+      "name_ru": "Уведомления",
+      "name_en": "Notifications",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types",
+        "localization"
+      ],
+      "used_by": [
+        "activity-log",
+        "companion-api",
+        "workspace-shell",
+        "market-scanner"
+      ],
+      "master_sections": [
+        "4.6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Toasts, in-view banners and alert routing with localized messages and a target (account, market, view).",
+      "contract": [
+        "notify({level, key, params, target, sticky})",
+        "event NotificationRaised"
+      ],
+      "owns": [
+        "alert rules (M2+)"
+      ],
+      "definition_of_done": [
+        "stale stream and disconnect banners appear inside the affected view"
+      ],
+      "tests": [
+        "localized message rendering in 3 locales"
+      ],
+      "extension_points": [
+        "new channels (sound, OS toast, mobile push in M5)"
+      ],
+      "must_not": [
+        "swallow errors without a diagnostics record"
+      ],
+      "prompt_path": "docs/blocks/notifications/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "S2: freeze public types and contract-test stubs"
+    },
+    {
+      "id": "diagnostics",
+      "name_ru": "Диагностика и время",
+      "name_en": "Diagnostics and clock health",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types",
+        "storage-audit"
+      ],
+      "used_by": [
+        "adapter-coinbase-public",
+        "market-ingestion"
+      ],
+      "master_sections": [
+        "8.3",
+        "10.1",
+        "10.3",
+        "10.5"
+      ],
+      "stage": "S3",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Structured logs with rotation, latency/CPU/memory/disk metrics, clock-skew checks against venue time, redacted diagnostics export.",
+      "contract": [
+        "metrics.record(name, value, tags)",
+        "ClockHealth { skew_ms, status }",
+        "exportDiagnostics() -> zip path"
+      ],
+      "owns": [
+        "log files",
+        "metrics history"
+      ],
+      "definition_of_done": [
+        "p95 event-to-render latency measured and shown",
+        "skew >2 s warns, >30 s blocks private calls",
+        "export contains no secrets"
+      ],
+      "tests": [
+        "redaction test on export",
+        "simulated skew triggers states"
+      ],
+      "extension_points": [
+        "new metric sources register by name"
+      ],
+      "must_not": [
+        "send data off the machine without opt-in"
+      ],
+      "prompt_path": "docs/blocks/diagnostics/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: contract in src-tauri/crates/diagnostics (ClockMonitor/ClockSample/ClockHealth, Metrics/Window/Budget, RotatingLog, export_diagnostics)",
+        "S3: clock skew by median of last 7 samples, judged by |offset| minus round-trip uncertainty (warn >2 s, block private calls >30 s, re-check every 10 min); budgets from master §10.1; rotating redacted logs; text diagnostics bundle",
+        "Tests 6/6: thresholds, slow network gives no false alarm, outlier ignored, check interval, percentiles and budgets, rotation keeps N files, no secrets in logs or export; clippy clean after MSRV fix (is_none_or needs Rust 1.82)",
+        "Owner Windows 11 PC 2026-11-22: cargo test diagnostics 6/6, full npm run check green"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Contract in code."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Clock health, metrics budgets, rotating logs, export; zip wrapper pending."
+        }
+      ],
+      "open_issues": [
+        "Export is a single redacted .txt; the .zip wrapper named in the contract comes with the shell.",
+        "Real event-to-render latency, CPU and memory are recorded once the shell and chart exist (S5/S6)."
+      ],
+      "next_step": "S4 after zip wrapper; S5 when the shell records metrics and shows clock status"
+    },
+    {
+      "id": "credentials",
+      "name_ru": "Учётные данные (хранилище ОС)",
+      "name_en": "Credentials vault",
+      "domain": "core",
+      "milestone": "M3",
+      "depends_on": [
+        "domain-types",
+        "storage-audit"
+      ],
+      "used_by": [
+        "adapter-coinbase-private",
+        "adapter-uniswap",
+        "ai-provider",
+        "licensing"
+      ],
+      "master_sections": [
+        "3",
+        "6",
+        "8.3",
+        "10.2"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Store and retrieve exchange keys, Uniswap API key and AI key in Windows Credential Manager; validate key type and permissions through adapters; never return secrets to UI after save.",
+      "contract": [
+        "put(scope, secret) -> CredentialRef",
+        "use(CredentialRef, op) inside backend only",
+        "describe(CredentialRef) -> {type, permissions, created}",
+        "revoke(CredentialRef)"
+      ],
+      "owns": [
+        "credential references (secrets stay in OS vault)"
+      ],
+      "definition_of_done": [
+        "AI key and exchange keys stored in separate scopes",
+        "secrets never appear in logs, IPC responses, exports or AI context"
+      ],
+      "tests": [
+        "IPC allow-list test",
+        "log and export grep for secret patterns",
+        "AI context builder cannot resolve CredentialRef"
+      ],
+      "extension_points": [
+        "new venues add scopes"
+      ],
+      "must_not": [
+        "expose secrets to the webview or AI",
+        "store seed phrases or wallet keys at all"
+      ],
+      "prompt_path": "docs/blocks/credentials/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M3; then S2"
+    },
+    {
+      "id": "installer-updater",
+      "name_ru": "Установщик и обновления",
+      "name_en": "Installer and updater",
+      "domain": "core",
+      "milestone": "M1",
+      "depends_on": [
+        "workspace-shell"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "8.3",
+        "10.4"
+      ],
+      "stage": "S2",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "M1: unsigned Windows installer from the Tauri bundler for testing on a clean machine. M5: code signing, signed update manifest, staged rollout, rollback.",
+      "contract": [
+        "build script produces installer artifact + checksum",
+        "M5: update channel config, rollback command"
+      ],
+      "owns": [
+        "release artifacts",
+        "update manifest (M5)"
+      ],
+      "definition_of_done": [
+        "M1: installs and runs on clean Windows 11 without dev tools",
+        "M5: signed, passes SmartScreen, update + rollback tested"
+      ],
+      "tests": [
+        "clean-VM install checklist",
+        "M5: tampered manifest rejected"
+      ],
+      "extension_points": [
+        "release channels (stable, beta)"
+      ],
+      "must_not": [
+        "apply an update while strategies run without confirmation"
+      ],
+      "prompt_path": "docs/blocks/installer-updater/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: tauri.conf.json bundle target NSIS, RGBA icons generated (32/128/256 + ico)",
+        "2026-11-22: icons regenerated from the chosen Tickvane logo; productName Tickvane",
+        "2026-11-22: owner check list written: docs/INSTALLER_CHECK.md (build, SmartScreen, install, persistence across restarts, settings file, uninstall).",
+        "2026-11-22: owner PC: npm run app:build → Tickvane_0.1.0_x64-setup.exe (2.29 MiB, NSIS, unsigned); installed; started from Start menu; live candles, book, trades; settings kept after restart (INSTALLER_CHECK steps 1–5 PASS). Uninstall step pending."
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Bundle config and icons."
+        }
+      ],
+      "open_issues": [
+        "Uninstall step (6) not yet confirmed.",
+        "Unsigned (SmartScreen warning) — code signing before commercial release (M5).",
+        "Updater not implemented."
+      ],
+      "next_step": "S6: build NSIS installer and install on a clean Windows 11"
+    },
+    {
+      "id": "venue-registry",
+      "name_ru": "Реестр площадок и возможностей",
+      "name_en": "Venue registry and capability matrix",
+      "domain": "venues",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types"
+      ],
+      "used_by": [
+        "adapter-coinbase-private",
+        "adapter-coinbase-public",
+        "adapter-uniswap",
+        "execution-engine",
+        "instrument-discovery",
+        "market-ingestion",
+        "venue-catalog",
+        "venue-selection"
+      ],
+      "master_sections": [
+        "3"
+      ],
+      "stage": "S3",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Registers adapters, holds each venue's capability map (market types, order types, data channels, auth, regions) and lifecycle state (planned, implemented, verified). Generates the capability matrix document.",
+      "contract": [
+        "registerAdapter(manifest, factory)",
+        "capabilities(venue, market) -> CapabilityMap",
+        "VenueState = planned | implemented | verified",
+        "generateMatrix() -> docs/CAPABILITY_MATRIX.md"
+      ],
+      "owns": [
+        "capability matrix",
+        "venue manifests"
+      ],
+      "definition_of_done": [
+        "Coinbase and Uniswap manifests registered",
+        "UI disables any action not in the capability map, with a reason"
+      ],
+      "tests": [
+        "contract test suite every adapter must pass",
+        "registering a fake adapter needs no edits elsewhere"
+      ],
+      "extension_points": [
+        "adapter registration is the only step to add a venue"
+      ],
+      "must_not": [
+        "contain venue-specific logic"
+      ],
+      "prompt_path": "docs/blocks/venue-registry/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: contract in src-tauri/crates/venue-registry (VenueManifest, MarketCapabilities, Registry.register/check/by_kind/capabilities/create_adapter/generate_matrix, Unavailable reasons with localization keys)",
+        "S3: Coinbase (spot, dated futures, perp-style futures) and Uniswap (dex-swap, chain 1) manifests; both Planned; capabilities marked Documented; docs/CAPABILITY_MATRIX.md generated and golden-tested",
+        "Tests 8/8: public data without credentials, NeedsAuth, NeedsEligibility (missing futures permissions), NotSupported, NoMarket, invalid manifests refused, fake venue added by registration only (AC6), reasons localized in 3 languages; clippy clean",
+        "Owner Windows 11 PC 2026-11-22: cargo test venue-registry 8/8 incl. capability matrix golden test, clippy clean; full npm run check green"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Contract in code."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "MVP manifests and generated capability matrix."
+        }
+      ],
+      "open_issues": [
+        "Adapter conformance test suite (every adapter must pass) is written together with adapter-coinbase-public; needed for S4.",
+        "Coinbase order types/flags and Uniswap channels are from docs, not yet exercised (Evidence: Documented). adapter blocks must confirm and record docs_checked date."
+      ],
+      "next_step": "S4: adapter conformance suite with the first adapter"
+    },
+    {
+      "id": "venue-selection",
+      "name_ru": "Экран выбора площадки",
+      "name_en": "Venue selection (welcome)",
+      "domain": "venues",
+      "milestone": "M1",
+      "depends_on": [
+        "venue-registry",
+        "localization",
+        "settings"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "4.1"
+      ],
+      "stage": "S4",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Welcome page: greeting, language picker, CEX column left and DEX column right, cards with market types, connection state and availability; opens the connection wizard; restores the last layout.",
+      "contract": [
+        "VenueSelected event",
+        "WizardStep components per adapter manifest"
+      ],
+      "owns": [
+        "last selected venue"
+      ],
+      "definition_of_done": [
+        "cards reflect registry state",
+        "planned venues shown as planned"
+      ],
+      "tests": [
+        "render in 3 locales without clipping"
+      ],
+      "extension_points": [
+        "new venue cards appear from registry automatically"
+      ],
+      "must_not": [
+        "hard-code venue lists"
+      ],
+      "prompt_path": "docs/blocks/venue-selection/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: Welcome screen (src/app/Welcome.tsx): language buttons, CEX/DEX columns from venue-registry via `venues` command, risk disclaimer, Coinbase marked Preview, Uniswap Planned",
+        "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
+        "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
+        "2026-11-22: Tickvane logo and tagline on the welcome screen"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Welcome screen written."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Welcome screen verified live; automated UI test pending."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S4",
+          "note": "Renders in 3 languages without clipping (smoke test)."
+        }
+      ],
+      "open_issues": [
+        "Connection wizard comes with credentials (M3/M4)."
+      ],
+      "next_step": "S6: verify on owner PC in 3 languages"
+    },
+    {
+      "id": "adapter-coinbase-public",
+      "name_ru": "Coinbase: публичные данные",
+      "name_en": "Coinbase adapter — public",
+      "domain": "venues",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types",
+        "venue-registry",
+        "diagnostics"
+      ],
+      "used_by": [
+        "adapter-coinbase-private",
+        "market-scanner"
+      ],
+      "master_sections": [
+        "3",
+        "8.3",
+        "12"
+      ],
+      "stage": "S3",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Product discovery, candles and snapshots via REST; market_trades, level2, heartbeats and status via WebSocket; sequence checks, rate limits, reconnect and resubscribe.",
+      "contract": [
+        "listProducts() -> Instrument[]",
+        "candles(key, interval, range)",
+        "subscribe(key, channels) -> Stream<Envelope>",
+        "BookSnapshot / BookUpdate with seq"
+      ],
+      "owns": [
+        "Coinbase public config",
+        "rate-limit state"
+      ],
+      "definition_of_done": [
+        "BTC-USD trades and L2 live without credentials",
+        "gap in seq triggers resnapshot",
+        "heartbeats keep idle subscriptions open"
+      ],
+      "tests": [
+        "recorded WS fixtures replayed: normal, gap, out-of-order, disconnect",
+        "rate-limit backoff test"
+      ],
+      "extension_points": [
+        "new channels added to capability map"
+      ],
+      "must_not": [
+        "require credentials for public data"
+      ],
+      "prompt_path": "docs/blocks/adapter-coinbase-public/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: crate src-tauri/crates/adapter-coinbase-public: strict JSON parser (numbers kept as text), RFC 3339 → ns, subscribe/unsubscribe builder, parse_message for l2_data, market_trades, heartbeats, subscriptions, venue error frames",
+        "Docs checked 2026-11-22: level2 API page and WebSocket overview (docs.cdp.coinbase.com). Endpoint wss://advanced-trade-ws.coinbase.com; subscribe within 5 s; heartbeats keep channels open; new_quantity absolute, 0 removes; sides bid/offer",
+        "Tests 7/7 on a hand-made fixture (fixtures/coinbase/ws/session_btc_usd.jsonl): book build, sequence gap → out of sync, reconnect snapshot → synced, candles with duplicate trade, time vectors computed independently; mutation-tested (removing the gap is caught)",
+        "Owner Windows 11 PC 2026-11-22: tests pass (market-ingestion 8/8, adapter 7/7); newer cargo flagged unused dependency venue-registry in adapter → moved to dev-dependencies",
+        "2026-11-22: REST public candles (url + parser; docs checked: /market/products/{id}/candles, no JWT, max 350); tests 10/10; wire_demo example",
+        "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
+        "2026-11-22: public products list (REST) + tests; 12/12 tests"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Protocol layer parsed and tested on fixture."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Network client (in app) works live; recorded real fixture pending."
+        }
+      ],
+      "open_issues": [
+        "Replace hand-made fixture with a real capture (stream-capture, M2).",
+        "Rate-limit backoff tests pending.",
+        "ASSUMPTIONS #9 (trade side meaning) still open."
+      ],
+      "next_step": "S3: WebSocket client + REST products/candles on the owner PC, first live capture"
+    },
+    {
+      "id": "adapter-coinbase-private",
+      "name_ru": "Coinbase: приватный API и фьючерсы",
+      "name_en": "Coinbase adapter — private and futures",
+      "domain": "venues",
+      "milestone": "M4",
+      "depends_on": [
+        "adapter-coinbase-public",
+        "credentials",
+        "venue-registry"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "3",
+        "5",
+        "12"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S7",
+      "responsibility": "CDP key validation and JWT signing, accounts and portfolios, orders (create/edit/cancel/preview), fills, user channel, futures balance summary, CFM eligibility checks, dated vs perpetual-style contracts.",
+      "contract": [
+        "validateKey(ref) -> {type, permissions}",
+        "placeOrder(intent) -> Ack",
+        "editOrder / cancelOrders",
+        "userStream() -> Order/Fill/Position events",
+        "futuresEligibility(portfolio)"
+      ],
+      "owns": [
+        "portfolio mapping",
+        "private config"
+      ],
+      "definition_of_done": [
+        "sandbox contract tests green",
+        "missing futures permission produces localized, specific message",
+        "Live checks listed, pending owner approval"
+      ],
+      "tests": [
+        "sandbox X-Sandbox error variants",
+        "JWT expiry and skew handling",
+        "client_order_id idempotency"
+      ],
+      "extension_points": [
+        "INTX would be a separate adapter, not a flag"
+      ],
+      "must_not": [
+        "request more than view+trade permissions",
+        "submit Live orders without engine Live activation"
+      ],
+      "prompt_path": "docs/blocks/adapter-coinbase-private/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M4; then S2"
+    },
+    {
+      "id": "adapter-uniswap",
+      "name_ru": "Uniswap: котировки и пулы",
+      "name_en": "Uniswap adapter",
+      "domain": "venues",
+      "milestone": "M4",
+      "depends_on": [
+        "domain-types",
+        "venue-registry",
+        "credentials"
+      ],
+      "used_by": [
+        "dex-liquidity-view",
+        "wallet-signing"
+      ],
+      "master_sections": [
+        "3",
+        "12"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Trading API quotes with API key, approval/Permit2 checks, swap transaction building, status tracking; pool and token catalog by chain ID + address; history from RPC or indexer with quality flags.",
+      "contract": [
+        "quote(req) -> Quote {expires_at, route, price_impact, gas, min_out}",
+        "checkApproval(token, amount, wallet)",
+        "buildSwap(quote) -> UnsignedTx",
+        "trackTx(hash) -> Pending|Confirmed|Failed"
+      ],
+      "owns": [
+        "verified token/pool catalog",
+        "Uniswap config"
+      ],
+      "definition_of_done": [
+        "quote with price impact for WETH/USDC",
+        "expired quote refresh path",
+        "unknown token requires explicit address confirmation"
+      ],
+      "tests": [
+        "fixtures for quote, approval-needed, expired, route-unavailable"
+      ],
+      "extension_points": [
+        "other chains via chain_id config"
+      ],
+      "must_not": [
+        "handle private keys or seed phrases"
+      ],
+      "prompt_path": "docs/blocks/adapter-uniswap/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M4; then S2"
+    },
+    {
+      "id": "instrument-discovery",
+      "name_ru": "Поиск инструментов",
+      "name_en": "Instrument discovery",
+      "domain": "venues",
+      "milestone": "M1",
+      "depends_on": [
+        "venue-registry",
+        "domain-types",
+        "settings"
+      ],
+      "used_by": [
+        "market-scanner"
+      ],
+      "master_sections": [
+        "4.2"
+      ],
+      "stage": "S3",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Search, filter and favorites across the selected venue and market; Spot/Futures toggle; cross-venue watchlist model.",
+      "contract": [
+        "search(query, filters) -> Instrument[]",
+        "favorites CRUD",
+        "InstrumentSelected event"
+      ],
+      "owns": [
+        "favorites",
+        "watchlists"
+      ],
+      "definition_of_done": [
+        "search across all Coinbase spot products",
+        "access status shown per product"
+      ],
+      "tests": [
+        "search fixtures",
+        "favorites persist"
+      ],
+      "extension_points": [
+        "filters by market_type from capability map"
+      ],
+      "must_not": [
+        "fetch data outside adapters"
+      ],
+      "prompt_path": "docs/blocks/instrument-discovery/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2/S3: public products REST (adapter rest::products_url/parse_products/products_json; docs checked 2026-11-22), app command `products`, UI InstrumentPicker (symbol/pair/name search, favourites stored in settings ui.favorites, disabled products shown greyed)",
+        "Rust test public_products_parse_sort_and_wire; src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test",
+        "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
+        "2026-11-22: owner PC live run — picker shows ~hundreds of Coinbase spot pairs with prices and 24h change; fixed: USDC pairs looked like duplicates (Coinbase displays them as /USD) → now shows real product ids (BTC-USDC); count shows \"N of M\" when capped at 200",
+        "2026-11-22: picker list virtualized — all pairs searchable and scrollable (no 200 cap); smoke: 804 pairs, 21 DOM rows, last pair reachable",
+        "2026-11-22: owner request — sort buttons in the list header: 24h volume (in USD, other quotes converted via the venue's own pairs), price (USD), 24h change; click cycle highest first → lowest first → venue order; volume column added. Tests: TS sorting + rates; smoke clicks every sort in 3 languages"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Contract and REST parser."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Picker UI with favourites; awaiting live check."
+        }
+      ],
+      "open_issues": [
+        "Spot only; futures list comes with private API (M4).",
+        "Cross-venue watchlist model not yet (M5 expansion)."
+      ],
+      "next_step": "S4/S6: verify on owner PC with the real product list"
+    },
+    {
+      "id": "venue-catalog",
+      "name_ru": "Каталог площадок (расширение)",
+      "name_en": "Venue expansion catalog",
+      "domain": "venues",
+      "milestone": "M5",
+      "depends_on": [
+        "venue-registry"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "3"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Dynamic registry of candidate CEX/DEX venues with volume, depth, spreads, API coverage, regions; ranked within segments; every value has source, timestamp and methodology; unverified data marked.",
+      "contract": [
+        "CatalogEntry { venue, segment, metrics, source, as_of, verified }",
+        "rank(segment)"
+      ],
+      "owns": [
+        "catalog dataset"
+      ],
+      "definition_of_done": [
+        "catalog screen with planned venues and data provenance"
+      ],
+      "tests": [
+        "stale data flagged",
+        "ranking deterministic"
+      ],
+      "extension_points": [
+        "new data providers as modules"
+      ],
+      "must_not": [
+        "show a venue as available before its adapter is verified"
+      ],
+      "prompt_path": "docs/blocks/venue-catalog/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M5; then S2"
+    },
+    {
+      "id": "market-ingestion",
+      "name_ru": "Приём и нормализация данных",
+      "name_en": "Market data ingestion",
+      "domain": "market",
+      "milestone": "M1",
+      "depends_on": [
+        "domain-types",
+        "venue-registry",
+        "diagnostics"
+      ],
+      "used_by": [
+        "ai-tools",
+        "candle-chart",
+        "dex-liquidity-view",
+        "orderbook-view",
+        "replay",
+        "stream-capture",
+        "tick-chart",
+        "market-scanner"
+      ],
+      "master_sections": [
+        "3",
+        "8.3",
+        "10.1"
+      ],
+      "stage": "S2",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Normalizes adapter streams into common events, coalesces duplicate subscriptions, prioritizes visible views, maintains order books from snapshot+updates, detects gaps and staleness, local candle aggregation, swappable data source (live/replay).",
+      "contract": [
+        "subscribe(key, kinds, priority) -> Subscription",
+        "BookState with integrity flag",
+        "Freshness { last_event_age_ms, status }",
+        "DataSource trait: Live | Replay | Backtest"
+      ],
+      "owns": [
+        "in-memory books and candle aggregators"
+      ],
+      "definition_of_done": [
+        "one socket feeds multiple views",
+        "stale >5 s marks views stale",
+        "integrity loss suspends dependent trading (M2+)"
+      ],
+      "tests": [
+        "coalescing test",
+        "book rebuild after gap",
+        "aggregation equals REST candles on fixture"
+      ],
+      "extension_points": [
+        "new event kinds additive"
+      ],
+      "must_not": [
+        "contain venue-specific parsing"
+      ],
+      "prompt_path": "docs/blocks/market-ingestion/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: crate src-tauri/crates/market-ingestion: OrderBook (snapshot/absolute updates, integrity Empty/Synced/OutOfSync, crossed/invalid detection, top-N view, cumulative, spread, mid, imbalance, price-step grouping bids down/asks up, clusters), CandleAggregator (dedup by trade id, late trades not rewriting closed bars, close on time), NTradeBars, SeqTracker, freshness, SubscriptionManager (coalescing, priority cap, diff)",
+        "Tests 8/8; mutation-tested: removing the crossed-book check and rounding bids up are both caught",
+        "Owner Windows 11 PC 2026-11-22: tests pass (market-ingestion 8/8, adapter 7/7); newer cargo flagged unused dependency venue-registry in adapter → moved to dev-dependencies",
+        "2026-11-22: MarketSession (history + live merge, health) and wire JSON for UI; tests 10/10 incl. history merge, dedup, staleness, valid exact JSON",
+        "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
+        "2026-11-22: snapshot_with_step (grouped book) + test"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Book, bars, sequence, freshness, coalescing implemented and tested."
+        }
+      ],
+      "open_issues": [
+        "DataSource trait (Live | Replay | Backtest) not yet in code.",
+        "\"aggregation equals REST candles\" test needs real REST candle data (networked machine)."
+      ],
+      "next_step": "S3: DataSource trait; then compare local candles with Coinbase REST candles on a recorded session"
+    },
+    {
+      "id": "candle-chart",
+      "name_ru": "Свечной график",
+      "name_en": "Candle chart",
+      "domain": "market",
+      "milestone": "M1",
+      "depends_on": [
+        "market-ingestion",
+        "localization",
+        "domain-types"
+      ],
+      "used_by": [
+        "chart-order-entry"
+      ],
+      "master_sections": [
+        "4.3",
+        "8.2"
+      ],
+      "stage": "S3",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "OHLCV 1m–1D, volume, crosshair, zoom, history scroll, overlays, fill markers, labels for source, latency, time zone and incomplete bar; overlay API for indicators and order lines.",
+      "contract": [
+        "ChartOverlay plugin interface",
+        "PriceClicked event",
+        "OrderLine overlay contract (M2)"
+      ],
+      "owns": [
+        "chart view state"
+      ],
+      "definition_of_done": [
+        "live BTC-USD candles with incomplete-bar label",
+        "50k candles pan at ≥50 FPS"
+      ],
+      "tests": [
+        "render snapshot tests",
+        "overlay plugin contract test"
+      ],
+      "extension_points": [
+        "indicators and order lines are overlays; chart code untouched"
+      ],
+      "must_not": [
+        "compute indicators itself (engine does)"
+      ],
+      "prompt_path": "docs/blocks/candle-chart/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: src/app/Chart.tsx on lightweight-charts v5: candles + volume, time zone formatters, incomplete-bar label, precision from price scale, attribution logo kept",
+        "2026-11-22: bug found on first live run (older bar update), fixed and replayed in mock",
+        "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
+        "src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Chart written."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Live chart verified; overlay contract and UI tests pending."
+        }
+      ],
+      "open_issues": [
+        "Overlay plugin contract not in code yet.",
+        "Only 1m interval.",
+        "ADR 0001 spike numbers (50k candles FPS, 200 trades/s) not measured yet.",
+        "Overlay contract test pending (needed for S4)."
+      ],
+      "next_step": "S6: live check on owner PC; then overlay contract"
+    },
+    {
+      "id": "tick-chart",
+      "name_ru": "Тиковый график",
+      "name_en": "Tick chart",
+      "domain": "market",
+      "milestone": "M1",
+      "depends_on": [
+        "market-ingestion",
+        "localization"
+      ],
+      "used_by": [
+        "chart-order-entry"
+      ],
+      "master_sections": [
+        "4.3"
+      ],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
+      "max_stage": "S6",
+      "responsibility": "Tick-by-tick trades display and bars formed from N trades, with the same overlay contract as the candle chart.",
+      "contract": [
+        "TickChart(key, mode: ticks | n_trades(N))",
+        "same ChartOverlay interface"
+      ],
+      "owns": [
+        "tick view state"
+      ],
+      "definition_of_done": [
+        "≥200 trades/s without data loss"
+      ],
+      "tests": [
+        "N-trade bar construction fixtures"
+      ],
+      "extension_points": [
+        "shares overlays with candle-chart"
+      ],
+      "must_not": [
+        "drop events silently"
+      ],
+      "prompt_path": "docs/blocks/tick-chart/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2/S3: MarketSession tick ring (6000 trades, stable global trade index), tick_bars(N) with stable bar ids (index / N) and the cut oldest bar dropped, tick_points; wire ChartMode (candles | ticks | n_trades:N) via snapshot_json_mode; app command set_chart_mode; UI chart-type selector (1m candles, ticks, 10/50/100/500-trade bars), TickChart line view, N-trade bars reuse the candle chart with bar-time labels",
+        "Tests: ingestion n_trade_bars_have_stable_ids_and_drop_a_cut_first_bar; adapter chart_mode_wire_is_valid_for_every_mode; UI mergeTicks; ui_smoke switches all modes in en/ru/es — PASS",
+        "2026-11-22: tick tape (canvas) at owner request (reference screenshots: CScalp/MoonBot-style dot tapes): dot per trade coloured by inferred aggressor (book quote rule, then tick rule), size by trade size vs. median, same-millisecond trades in one column (sweeps show as vertical streaks), buy/sell volume per column, order book profile on the same price scale, large book levels drawn as lines, crosshair with column details, zoom/scroll/back-to-live; dark/light theme. Tests: Rust aggressor inference (ingestion 10/10), TS tape helpers + theme, smoke screenshots dark/light in 3 languages",
+        "2026-11-22: owner PC live run (ETH-USD): tape works but too many large overlapping dots. Readability pass: dot size vs. 99th percentile of sizes on screen (sqrt scale), large trades as translucent rings drawn under small ones, size labels on the top 1%, \"highlight trades from N quote\" filter (smaller trades as faint specks)",
+        "2026-11-22: owner request — zoom out to look at tick history: wheel zooms at the cursor, −/+ buttons, zoom-out down to many columns per pixel (volume summed per pixel), history kept in the window up to 50 000 trades (core ring 50 000, whole ring sent once after switching to ticks, later refreshes merged), \"History: N trades since HH:MM:SS\" label. Tests: mergeFullTicks; smoke zooms out/in and back to live",
+        "2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile."
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Tick line and N-trade bars implemented; awaiting live check."
+        }
+      ],
+      "open_issues": [
+        "History is limited to the last 50 000 trades since the window opened (no historical tick backfill yet).",
+        "200 trades/s performance target not measured.",
+        "Aggressor side is inferred; agreement with Coinbase reported side measured live (ASSUMPTIONS #9)."
+      ],
+      "next_step": "S6: verify on owner PC; measure trade throughput (ADR 0001 spike)"
+    },
+    {
+      "id": "orderbook-view",
+      "name_ru": "Стакан и тепловая карта",
+      "name_en": "Order book and heatmap",
+      "domain": "market",
+      "milestone": "M1",
+      "depends_on": [
+        "market-ingestion",
+        "localization"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "4.4"
+      ],
+      "stage": "S4",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Up to 20x20 levels, size, cumulative, spread, imbalance, large-liquidity clusters, price-step aggregation; M2 adds heatmap from recorded L2.",
+      "contract": [
+        "PriceClicked event",
+        "aggregation presets per timeframe",
+        "Heatmap(range) via dataset-catalog (M2)"
+      ],
+      "owns": [
+        "book view settings"
+      ],
+      "definition_of_done": [
+        "live 20x20 book with integrity indicator",
+        "aggregation step switch keeps live data"
+      ],
+      "tests": [
+        "cumulative and imbalance math on fixtures"
+      ],
+      "extension_points": [
+        "new book visualizations as views"
+      ],
+      "must_not": [
+        "maintain its own book state (ingestion owns it)"
+      ],
+      "prompt_path": "docs/blocks/orderbook-view/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "S2: src/app/OrderBook.tsx: 20×20 levels, cumulative depth bars, spread (abs + %), imbalance, out-of-sync banner, click to pick price",
+        "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
+        "2026-11-22: price-step selector (presets = tick size ×10…×10000) → set_book_step → MarketSession.snapshot_with_step; Rust test session_snapshot_groups_book_by_step",
+        "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
+        "2026-11-22: owner PC live run — price step 100 works on BTC-USD; spread percent now keeps 2 significant digits (was 0%)",
+        "2026-11-22: owner request (M1): more prices for manual trading — book panel shows up to 100 levels per side, each half scrolls (asks open at the spread), bars by level size, large levels (≥ 4 × median) bold; imbalance stays top-20. Smoke checks 100 rows, scroll, best ask at spread."
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S2",
+          "note": "Order book view written."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "Live book verified; aggregation selector, heatmap, UI tests pending."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S4",
+          "note": "Book math tests (Rust) + UI smoke in 3 languages green."
+        }
+      ],
+      "open_issues": [
+        "Heatmap from recorded L2 (M2, needs stream-capture).",
+        "Step selector not yet verified on owner PC."
+      ],
+      "next_step": "S6: live check on owner PC"
+    },
+    {
+      "id": "dex-liquidity-view",
+      "name_ru": "Ликвидность DEX",
+      "name_en": "DEX liquidity view",
+      "domain": "market",
+      "milestone": "M4",
+      "depends_on": [
+        "adapter-uniswap",
+        "market-ingestion",
+        "localization"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "4.5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Buy/sell depth curves from sampled quotes, price impact, pool liquidity, up to 20 sizes per side within rate limits, timestamps and available operations.",
+      "contract": [
+        "DepthCurve { side, points[{size, price, impact, quoted_at}] }"
+      ],
+      "owns": [
+        "sampling schedule"
+      ],
+      "definition_of_done": [
+        "curves for WETH/USDC with timestamps and rate-limit-aware sampling"
+      ],
+      "tests": [
+        "sampling respects rate limits"
+      ],
+      "extension_points": [
+        "other DEX adapters provide the same curve contract"
+      ],
+      "must_not": [
+        "present sampled quotes as an order book"
+      ],
+      "prompt_path": "docs/blocks/dex-liquidity-view/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M4; then S2"
+    },
+    {
+      "id": "stream-capture",
+      "name_ru": "Запись потоков",
+      "name_en": "Stream capture",
+      "domain": "market",
+      "milestone": "M2",
+      "depends_on": [
+        "market-ingestion",
+        "storage-audit"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "7"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Record live trades, L2 and candles to Parquet with provenance; retention limits; capture health.",
+      "contract": [
+        "startCapture(keys, kinds)",
+        "CaptureSegment { range, gaps, bytes }"
+      ],
+      "owns": [
+        "Parquet capture files"
+      ],
+      "definition_of_done": [
+        "captured session replays identically to live order of events"
+      ],
+      "tests": [
+        "gap recorded when socket drops"
+      ],
+      "extension_points": [
+        "new event kinds"
+      ],
+      "must_not": [
+        "exceed retention without warning"
+      ],
+      "prompt_path": "docs/blocks/stream-capture/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "dataset-catalog",
+      "name_ru": "Каталог датасетов",
+      "name_en": "Dataset catalog",
+      "domain": "market",
+      "milestone": "M2",
+      "depends_on": [
+        "domain-types",
+        "storage-audit"
+      ],
+      "used_by": [
+        "backtesting",
+        "replay"
+      ],
+      "master_sections": [
+        "7"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Tracks every dataset's provenance, market, range, gaps, data type and version; CSV/Parquet import with validation.",
+      "contract": [
+        "register(dataset) -> DatasetId",
+        "coverage(key, range) -> {gaps, types}",
+        "import(file, mapping)"
+      ],
+      "owns": [
+        "dataset metadata"
+      ],
+      "definition_of_done": [
+        "imports CSV candles and captured Parquet",
+        "coverage report shown before a backtest"
+      ],
+      "tests": [
+        "malformed CSV rejected with localized reason"
+      ],
+      "extension_points": [
+        "official history providers as importers"
+      ],
+      "must_not": [
+        "silently fill gaps"
+      ],
+      "prompt_path": "docs/blocks/dataset-catalog/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "risk-gateway",
+      "name_ru": "Риск-шлюз",
+      "name_en": "Risk gateway",
+      "domain": "trading",
+      "milestone": "M2",
+      "depends_on": [
+        "domain-types",
+        "settings",
+        "storage-audit"
+      ],
+      "used_by": [
+        "execution-engine",
+        "run-manager"
+      ],
+      "master_sections": [
+        "5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S7",
+      "responsibility": "Mandatory pre-trade checks for every manual and automatic intent: order size, position size, combined exposure, leverage, daily loss, spread, quote freshness, Live activation, strategy and account limits.",
+      "contract": [
+        "check(intent, RiskContext) -> Approved | Rejected{reasons[]}",
+        "limits CRUD with audit",
+        "LiveActivation { account, expires_at, approved_by }"
+      ],
+      "owns": [
+        "risk limits",
+        "Live activation records"
+      ],
+      "definition_of_done": [
+        "no execution path bypasses the gateway (architecture test)",
+        "every rejection has localized reason"
+      ],
+      "tests": [
+        "each limit boundary",
+        "stale quote rejection",
+        "bypass attempt fails compile/contract test"
+      ],
+      "extension_points": [
+        "new checks as ordered rule modules"
+      ],
+      "must_not": [
+        "be optional or skippable in any mode"
+      ],
+      "prompt_path": "docs/blocks/risk-gateway/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "execution-engine",
+      "name_ru": "Исполнение и сверка",
+      "name_en": "Execution and reconciliation",
+      "domain": "trading",
+      "milestone": "M2",
+      "depends_on": [
+        "risk-gateway",
+        "domain-types",
+        "storage-audit",
+        "venue-registry"
+      ],
+      "used_by": [
+        "backtesting",
+        "chart-order-entry",
+        "emergency-controls",
+        "orders-positions",
+        "replay",
+        "run-manager",
+        "strategy-runtime",
+        "wallet-signing"
+      ],
+      "master_sections": [
+        "5",
+        "7"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S7",
+      "responsibility": "Turns approved intents into venue orders through swappable execution adapters (Paper, Sim, Live). Persists intent IDs before submit, reconciles on timeout, disconnect and restart, handles partial and out-of-order fills, suspends on unreliable data, separate Demo and Live ledgers.",
+      "contract": [
+        "submit(intent) -> IntentState",
+        "modify / cancel(intent_id)",
+        "ExecutionAdapter trait: Paper | Sim | Live",
+        "event OrderUpdated / FillReceived / TradingSuspended{reason}"
+      ],
+      "owns": [
+        "intents",
+        "orders",
+        "fills",
+        "ledgers (Demo, Live)"
+      ],
+      "definition_of_done": [
+        "paper order lifecycle incl. partial fill and cancel",
+        "restart mid-order reconciles correctly"
+      ],
+      "tests": [
+        "timeout then late ack: no duplicate",
+        "out-of-order fills",
+        "suspend/resume after reconciliation"
+      ],
+      "extension_points": [
+        "new execution adapters per venue"
+      ],
+      "must_not": [
+        "retry a submission before reconciliation",
+        "mix Demo and Live balances"
+      ],
+      "prompt_path": "docs/blocks/execution-engine/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "orders-positions",
+      "name_ru": "Ордера, позиции, P&L",
+      "name_en": "Orders, positions, balances, P&L",
+      "domain": "trading",
+      "milestone": "M2",
+      "depends_on": [
+        "execution-engine",
+        "localization"
+      ],
+      "used_by": [
+        "ai-tools",
+        "companion-api",
+        "emergency-controls"
+      ],
+      "master_sections": [
+        "4.6",
+        "5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Panels and read models for open orders, fills, positions, balances, P&L and fees, per account and mode.",
+      "contract": [
+        "read models: OrdersView, PositionsView, BalancesView, PnL",
+        "PriceClicked / OrderSelected events"
+      ],
+      "owns": [
+        "read-model caches"
+      ],
+      "definition_of_done": [
+        "P&L matches ledger on fixtures",
+        "contract units correct for futures (M4)"
+      ],
+      "tests": [
+        "P&L math fixtures incl. fees",
+        "multiplier conversion"
+      ],
+      "extension_points": [
+        "new columns and views"
+      ],
+      "must_not": [
+        "write to the ledger"
+      ],
+      "prompt_path": "docs/blocks/orders-positions/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "order-presets",
+      "name_ru": "Пресеты ордеров",
+      "name_en": "Order presets",
+      "domain": "trading",
+      "milestone": "M2",
+      "depends_on": [
+        "domain-types",
+        "settings"
+      ],
+      "used_by": [
+        "chart-order-entry"
+      ],
+      "master_sections": [
+        "5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Saved presets: side, type, price or offset, fixed size or balance %, SL, TP, cancel rules, optional strategy link; hotkey bindings.",
+      "contract": [
+        "Preset schema v1",
+        "resolve(preset, market_state) -> OrderIntent draft"
+      ],
+      "owns": [
+        "presets"
+      ],
+      "definition_of_done": [
+        "preset resolves to a correct draft for each order type in capability map"
+      ],
+      "tests": [
+        "% of balance rounding to venue increments"
+      ],
+      "extension_points": [
+        "new fields additive"
+      ],
+      "must_not": [
+        "submit orders itself"
+      ],
+      "prompt_path": "docs/blocks/order-presets/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "chart-order-entry",
+      "name_ru": "Ордера с графика",
+      "name_en": "Chart-based order entry",
+      "domain": "trading",
+      "milestone": "M2",
+      "depends_on": [
+        "candle-chart",
+        "tick-chart",
+        "order-presets",
+        "execution-engine"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Context menu, hotkeys and presets on the chart; preview of fees, slippage, price and size; draggable order lines; reflects real results including fills during edits.",
+      "contract": [
+        "OrderLine overlay",
+        "OrderTicket preview { fees, slippage_est, final_size }",
+        "confirm step for Live"
+      ],
+      "owns": [
+        "ticket UI state"
+      ],
+      "definition_of_done": [
+        "right-click → preview → paper order → line on chart → drag to modify → fill marker"
+      ],
+      "tests": [
+        "integration: chart → risk → execution → chart"
+      ],
+      "extension_points": [
+        "new entry gestures"
+      ],
+      "must_not": [
+        "skip preview in Live"
+      ],
+      "prompt_path": "docs/blocks/chart-order-entry/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "emergency-controls",
+      "name_ru": "Аварийные кнопки",
+      "name_en": "Emergency controls",
+      "domain": "trading",
+      "milestone": "M2",
+      "depends_on": [
+        "execution-engine",
+        "orders-positions"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "5",
+        "10.6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S7",
+      "responsibility": "Global hotkey and permanent controls: pause new automated orders, cancel working orders, close positions; each shows target account and market and is confirmed separately.",
+      "contract": [
+        "pauseAll(scope)",
+        "cancelWorking(scope)",
+        "closePositions(scope)",
+        "EmergencyState event"
+      ],
+      "owns": [
+        "emergency state"
+      ],
+      "definition_of_done": [
+        "hotkey works from any window and focus state"
+      ],
+      "tests": [
+        "pause blocks new intents from all strategies",
+        "scope display correct"
+      ],
+      "extension_points": [
+        "mobile trigger only after M5 auth"
+      ],
+      "must_not": [
+        "combine pause, cancel and close into one unconfirmed action"
+      ],
+      "prompt_path": "docs/blocks/emergency-controls/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "activity-log",
+      "name_ru": "Журнал действий",
+      "name_en": "Activity log",
+      "domain": "trading",
+      "milestone": "M2",
+      "depends_on": [
+        "storage-audit",
+        "notifications",
+        "localization"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "4.6",
+        "6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "User-facing chronological log of orders, risk decisions, strategy actions, connection events and errors, with original provider error codes in details.",
+      "contract": [
+        "ActivityEntry { ts, kind, key, params, raw_ref }",
+        "filter/search"
+      ],
+      "owns": [
+        "activity view (backed by audit log)"
+      ],
+      "definition_of_done": [
+        "every order state change and risk rejection visible"
+      ],
+      "tests": [
+        "localized rendering of exchange errors keeps raw code"
+      ],
+      "extension_points": [
+        "new entry kinds"
+      ],
+      "must_not": [
+        "show secrets"
+      ],
+      "prompt_path": "docs/blocks/activity-log/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "wallet-signing",
+      "name_ru": "Подписание в кошельке",
+      "name_en": "Wallet signing",
+      "domain": "trading",
+      "milestone": "M4",
+      "depends_on": [
+        "adapter-uniswap",
+        "execution-engine"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "3",
+        "5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S7",
+      "responsibility": "Hands prepared approvals, Permit2 messages and swaps to the user's external wallet (WalletConnect or similar), tracks to confirmation, handles rejection, expiry and failure.",
+      "contract": [
+        "requestSignature(UnsignedTx | Permit2) -> Signed | Rejected | Expired",
+        "SwapOperation state machine"
+      ],
+      "owns": [
+        "swap operation records"
+      ],
+      "definition_of_done": [
+        "prepared swap opens wallet prompt; rejected, expired and failed paths handled"
+      ],
+      "tests": [
+        "state machine fixtures for every terminal state"
+      ],
+      "extension_points": [
+        "other wallet connectors"
+      ],
+      "must_not": [
+        "hold keys or auto-sign"
+      ],
+      "prompt_path": "docs/blocks/wallet-signing/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M4; then S2"
+    },
+    {
+      "id": "indicators",
+      "name_ru": "Индикаторы",
+      "name_en": "Indicators",
+      "domain": "strategy",
+      "milestone": "M2",
+      "depends_on": [
+        "domain-types"
+      ],
+      "used_by": [
+        "ai-tools",
+        "strategy-runtime",
+        "strategy-schema"
+      ],
+      "master_sections": [
+        "6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Deterministic indicator library computed in the engine (SMA, EMA, RSI, ATR, VWAP, volume, book imbalance) as testable modules used by charts, strategies and AI.",
+      "contract": [
+        "Indicator trait { id, params_schema, update(event) -> value }",
+        "registry list()"
+      ],
+      "owns": [
+        "indicator registry"
+      ],
+      "definition_of_done": [
+        "values match reference fixtures to defined precision"
+      ],
+      "tests": [
+        "reference vectors per indicator",
+        "no look-ahead test"
+      ],
+      "extension_points": [
+        "new indicator = module + fixtures + registry entry"
+      ],
+      "must_not": [
+        "read future events"
+      ],
+      "prompt_path": "docs/blocks/indicators/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "strategy-schema",
+      "name_ru": "Схема стратегий",
+      "name_en": "Strategy schema",
+      "domain": "strategy",
+      "milestone": "M2",
+      "depends_on": [
+        "domain-types",
+        "indicators"
+      ],
+      "used_by": [
+        "news-inputs",
+        "strategy-authoring",
+        "strategy-runtime"
+      ],
+      "master_sections": [
+        "6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Language-independent JSON Schema for strategies: id, version, venue, instruments, inputs, cadence, triggers, conditions, sizing, entries, exits, stops; operators documented; versioning rules.",
+      "contract": [
+        "strategy.schema.json vN",
+        "validate(doc) -> errors[] with localized messages",
+        "docs/STRATEGY_OPERATORS.md"
+      ],
+      "owns": [
+        "schema versions"
+      ],
+      "definition_of_done": [
+        "3 templates validate: MA cross, volume breakout, book imbalance"
+      ],
+      "tests": [
+        "invalid docs rejected with precise paths"
+      ],
+      "extension_points": [
+        "new operators additive with version bump"
+      ],
+      "must_not": [
+        "allow embedded code"
+      ],
+      "prompt_path": "docs/blocks/strategy-schema/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "strategy-runtime",
+      "name_ru": "Движок стратегий",
+      "name_en": "Strategy runtime",
+      "domain": "strategy",
+      "milestone": "M2",
+      "depends_on": [
+        "strategy-schema",
+        "indicators",
+        "execution-engine"
+      ],
+      "used_by": [
+        "backtesting",
+        "run-manager",
+        "strategy-authoring"
+      ],
+      "master_sections": [
+        "6",
+        "7"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Deterministic event-driven evaluation of a strategy version into typed place/modify/cancel intents, with swappable clock and data source; records inputs needed to replay each decision.",
+      "contract": [
+        "run(version, DataSource, Clock, ExecutionAdapter) -> RunHandle",
+        "DecisionRecord { inputs, rule_path, intent }"
+      ],
+      "owns": [
+        "decision records"
+      ],
+      "definition_of_done": [
+        "same inputs → identical intents (determinism test)"
+      ],
+      "tests": [
+        "golden runs for 3 templates"
+      ],
+      "extension_points": [
+        "new trigger types"
+      ],
+      "must_not": [
+        "call venue APIs directly",
+        "bypass risk gateway"
+      ],
+      "prompt_path": "docs/blocks/strategy-runtime/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "backtesting",
+      "name_ru": "Бэктестинг",
+      "name_en": "Backtesting",
+      "domain": "strategy",
+      "milestone": "M2",
+      "depends_on": [
+        "strategy-runtime",
+        "execution-engine",
+        "dataset-catalog"
+      ],
+      "used_by": [
+        "ai-tools",
+        "optimization"
+      ],
+      "master_sections": [
+        "7"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Historical simulation with fees, slippage, latency, partial fills, pauses, liquidity, funding and expiry; conservative intrabar assumptions; coverage and assumptions report; CSV export.",
+      "contract": [
+        "backtest(config) -> Report { equity, drawdown, pnl, trades, profit_factor, assumptions, coverage, seed }"
+      ],
+      "owns": [
+        "backtest runs and reports"
+      ],
+      "definition_of_done": [
+        "reproducible: same config + seed → identical report"
+      ],
+      "tests": [
+        "intrabar ambiguity uses worst case",
+        "L2-dependent test without L2 marked approximate"
+      ],
+      "extension_points": [
+        "fill models as modules"
+      ],
+      "must_not": [
+        "hide data gaps"
+      ],
+      "prompt_path": "docs/blocks/backtesting/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "replay",
+      "name_ru": "Реплей",
+      "name_en": "Replay",
+      "domain": "strategy",
+      "milestone": "M2",
+      "depends_on": [
+        "dataset-catalog",
+        "market-ingestion",
+        "execution-engine"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "7"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Plays recorded data through the normal ingestion path with speed, pause and step; chart, book, trades and execution stay in sync.",
+      "contract": [
+        "ReplaySource implements DataSource",
+        "controls: play(speed), pause, step(n)"
+      ],
+      "owns": [
+        "replay sessions"
+      ],
+      "definition_of_done": [
+        "chart, book and paper fills synchronized during replay"
+      ],
+      "tests": [
+        "step-by-step equals continuous play state"
+      ],
+      "extension_points": [
+        "new speed modes"
+      ],
+      "must_not": [
+        "use a separate rendering path from live"
+      ],
+      "prompt_path": "docs/blocks/replay/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M2; then S2"
+    },
+    {
+      "id": "strategy-authoring",
+      "name_ru": "Редактор и версии стратегий",
+      "name_en": "Strategy authoring and versions",
+      "domain": "strategy",
+      "milestone": "M3",
+      "depends_on": [
+        "strategy-schema",
+        "strategy-runtime",
+        "localization",
+        "storage-audit"
+      ],
+      "used_by": [
+        "ai-tools",
+        "run-manager"
+      ],
+      "master_sections": [
+        "6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Create, duplicate, edit and compose strategies; form + JSON views; versioning, diff/compare, approvals of exact version and limits, rollback.",
+      "contract": [
+        "Draft → Version (immutable) → Approved(limits)",
+        "diff(v1, v2)",
+        "approve(version, limits, mode)"
+      ],
+      "owns": [
+        "strategies",
+        "versions",
+        "approvals"
+      ],
+      "definition_of_done": [
+        "version compare shows rule and parameter diffs",
+        "approval records exact version hash"
+      ],
+      "tests": [
+        "edited approved version requires new approval"
+      ],
+      "extension_points": [
+        "new editors per operator type"
+      ],
+      "must_not": [
+        "let an unapproved version run Live"
+      ],
+      "prompt_path": "docs/blocks/strategy-authoring/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M3; then S2"
+    },
+    {
+      "id": "run-manager",
+      "name_ru": "Запуск стратегий (paper/live)",
+      "name_en": "Strategy run manager",
+      "domain": "strategy",
+      "milestone": "M3",
+      "depends_on": [
+        "strategy-runtime",
+        "execution-engine",
+        "risk-gateway",
+        "strategy-authoring",
+        "market-scanner"
+      ],
+      "used_by": [
+        "companion-api"
+      ],
+      "master_sections": [
+        "6",
+        "5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S7",
+      "responsibility": "Starts, stops and monitors multiple strategy runs in Paper (M3) and Live (M4); portfolio-level risk allocation; explicit handling of working orders and positions on stop; engine-stop behavior.",
+      "contract": [
+        "start(version, mode, allocation)",
+        "stop(run, on_stop: keep | cancel | close)",
+        "RunStatus { state, exposure, last_signal_rationale }"
+      ],
+      "owns": [
+        "runs",
+        "allocations"
+      ],
+      "definition_of_done": [
+        "two paper runs with separate allocations and combined exposure check"
+      ],
+      "tests": [
+        "stop with each on_stop option",
+        "engine kill stops new submissions"
+      ],
+      "extension_points": [
+        "schedules"
+      ],
+      "must_not": [
+        "start Live without approval and Live activation"
+      ],
+      "prompt_path": "docs/blocks/run-manager/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M3; then S2"
+    },
+    {
+      "id": "optimization",
+      "name_ru": "Оптимизация",
+      "name_en": "Optimization",
+      "domain": "strategy",
+      "milestone": "M5",
+      "depends_on": [
+        "backtesting"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "7"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Parameter sweeps, in/out-of-sample splits, walk-forward, fee and slippage sensitivity, no look-ahead, full reports and stored seeds.",
+      "contract": [
+        "optimize(spec) -> Study { runs[], oos_summary }"
+      ],
+      "owns": [
+        "studies"
+      ],
+      "definition_of_done": [
+        "walk-forward report with OOS results"
+      ],
+      "tests": [
+        "leakage test fails if future data used"
+      ],
+      "extension_points": [
+        "new search methods"
+      ],
+      "must_not": [
+        "report in-sample results as final"
+      ],
+      "prompt_path": "docs/blocks/optimization/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M5; then S2"
+    },
+    {
+      "id": "news-inputs",
+      "name_ru": "Новостные сигналы",
+      "name_en": "News inputs",
+      "domain": "strategy",
+      "milestone": "M5",
+      "depends_on": [
+        "domain-types",
+        "strategy-schema"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "News source adapters producing typed signal events with source, available-at time, expiry and missing-response behavior; treated as untrusted.",
+      "contract": [
+        "SignalEvent { id, source, available_at, expires_at, fields, confidence }"
+      ],
+      "owns": [
+        "news cache"
+      ],
+      "definition_of_done": [
+        "signals replayable by available_at time"
+      ],
+      "tests": [
+        "injection text in headline has no effect on tools"
+      ],
+      "extension_points": [
+        "new sources as adapters"
+      ],
+      "must_not": [
+        "pass raw text as instructions to AI"
+      ],
+      "prompt_path": "docs/blocks/news-inputs/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M5; then S2"
+    },
+    {
+      "id": "ai-provider",
+      "name_ru": "AI-провайдер",
+      "name_en": "AI provider",
+      "domain": "ai",
+      "milestone": "M3",
+      "depends_on": [
+        "credentials",
+        "settings"
+      ],
+      "used_by": [
+        "ai-chat"
+      ],
+      "master_sections": [
+        "6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "OpenAI-compatible client with configurable URL and model; separate credential; rate, context and spend limits; usage accounting.",
+      "contract": [
+        "complete(messages, tools, limits) -> Response",
+        "Usage { tokens, cost_est }",
+        "SpendLimit enforcement"
+      ],
+      "owns": [
+        "AI provider config",
+        "usage records"
+      ],
+      "definition_of_done": [
+        "spend limit stops calls and explains why"
+      ],
+      "tests": [
+        "limit enforcement",
+        "provider error mapping"
+      ],
+      "extension_points": [
+        "other providers behind same trait"
+      ],
+      "must_not": [
+        "receive secrets other than its own key"
+      ],
+      "prompt_path": "docs/blocks/ai-provider/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M3; then S2"
+    },
+    {
+      "id": "ai-tools",
+      "name_ru": "Инструменты AI",
+      "name_en": "AI tools",
+      "domain": "ai",
+      "milestone": "M3",
+      "depends_on": [
+        "strategy-authoring",
+        "backtesting",
+        "market-ingestion",
+        "indicators",
+        "orders-positions",
+        "market-scanner"
+      ],
+      "used_by": [
+        "ai-chat"
+      ],
+      "master_sections": [
+        "6"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Narrow typed tools the model can call: get OHLCV/ticks/book, compute indicators, read position summary, create/edit drafts, run backtest, start paper run, compare versions. No Live, no credentials, no code execution.",
+      "contract": [
+        "ToolSpec[] with JSON schemas",
+        "ToolCall audit record",
+        "ContextManifest shown to user"
+      ],
+      "owns": [
+        "tool call audit"
+      ],
+      "definition_of_done": [
+        "AI-to-paper end-to-end through tools only"
+      ],
+      "tests": [
+        "no tool can place Live orders (contract test)",
+        "prompt-injection fixtures"
+      ],
+      "extension_points": [
+        "new tools need schema + audit + tests"
+      ],
+      "must_not": [
+        "expose execution-engine Live path or credentials"
+      ],
+      "prompt_path": "docs/blocks/ai-tools/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M3; then S2"
+    },
+    {
+      "id": "ai-chat",
+      "name_ru": "AI-чат",
+      "name_en": "AI chat panel",
+      "domain": "ai",
+      "milestone": "M3",
+      "depends_on": [
+        "ai-provider",
+        "ai-tools",
+        "localization"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "6",
+        "2"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Side panel with current venue/instrument/chart/strategy context, context viewer, reply language defaulting to UI language with override, data timestamps and gaps shown.",
+      "contract": [
+        "openChat(context)",
+        "ReplyLanguage setting"
+      ],
+      "owns": [
+        "chat history"
+      ],
+      "definition_of_done": [
+        "reply language follows UI in 3 locales; override works"
+      ],
+      "tests": [
+        "context viewer equals what was sent"
+      ],
+      "extension_points": [
+        "attachments of charts/reports"
+      ],
+      "must_not": [
+        "render model output as executable"
+      ],
+      "prompt_path": "docs/blocks/ai-chat/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M3; then S2"
+    },
+    {
+      "id": "companion-api",
+      "name_ru": "API компаньона",
+      "name_en": "Companion API",
+      "domain": "mobile",
+      "milestone": "M5",
+      "depends_on": [
+        "domain-types",
+        "orders-positions",
+        "run-manager",
+        "notifications"
+      ],
+      "used_by": [
+        "mobile-client"
+      ],
+      "master_sections": [
+        "1",
+        "8"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Separate authenticated service exposing quotes, alerts, positions and strategy status to the mobile client; trading endpoints only after auth and authorization are in place.",
+      "contract": [
+        "read-only API v1",
+        "auth: device pairing + tokens"
+      ],
+      "owns": [
+        "device registrations"
+      ],
+      "definition_of_done": [
+        "read-only endpoints authenticated and rate-limited"
+      ],
+      "tests": [
+        "unauthorized access rejected"
+      ],
+      "extension_points": [
+        "trading endpoints behind feature flag"
+      ],
+      "must_not": [
+        "expose exchange credentials"
+      ],
+      "prompt_path": "docs/blocks/companion-api/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M5; then S2"
+    },
+    {
+      "id": "mobile-client",
+      "name_ru": "Мобильное приложение",
+      "name_en": "Mobile client",
+      "domain": "mobile",
+      "milestone": "M5",
+      "depends_on": [
+        "companion-api",
+        "localization"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "1",
+        "2"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Lightweight companion: quotes, alerts, positions, strategy status; reuses translation keys.",
+      "contract": [
+        "consumes companion-api v1"
+      ],
+      "owns": [
+        "mobile settings"
+      ],
+      "definition_of_done": [
+        "3 locales; read-only views"
+      ],
+      "tests": [
+        "key reuse check against desktop catalogs"
+      ],
+      "extension_points": [
+        "trading controls after auth"
+      ],
+      "must_not": [
+        "trade before authorization model is verified"
+      ],
+      "prompt_path": "docs/blocks/mobile-client/PROMPT.md",
+      "evidence": [
+        "PROMPT.md v2.0.0 written 2026-11-19"
+      ],
+      "last_change": "2026-11-19",
+      "history": [
+        {
+          "date": "2026-11-19",
+          "stage": "S1",
+          "note": "Block prompt and draft contract written (prompt pack v2)."
+        }
+      ],
+      "open_issues": [
+        "Draft contract not yet checked against a repository (no code yet)."
+      ],
+      "next_step": "Wait for M5; then S2"
+    },
+    {
+      "id": "licensing",
+      "name_ru": "Лицензирование и активация",
+      "name_en": "Licensing and activation",
+      "domain": "core",
+      "milestone": "M5",
+      "depends_on": [
+        "settings",
+        "storage-audit",
+        "credentials"
+      ],
+      "used_by": [],
+      "master_sections": [
+        "10.10",
+        "10.4"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Commercial licence handling: licence keys or subscription verification, offline grace period, plan features, clear user messages; never blocks an open position's controls.",
+      "contract": [
+        "LicenseState { plan, valid_until, offline_grace_until, features }",
+        "activate(key) -> Result",
+        "check() -> LicenseState (cached, offline-tolerant)",
+        "event LicenseChanged"
+      ],
+      "owns": [
+        "licence cache (signed, no secrets)"
+      ],
+      "definition_of_done": [
+        "activation and renewal flows in 3 languages",
+        "offline grace works",
+        "emergency controls and closing positions stay available whatever the licence state"
+      ],
+      "tests": [
+        "tampered licence file rejected",
+        "expired licence never disables emergency controls",
+        "clock rollback does not extend a licence"
+      ],
+      "extension_points": [
+        "licence server or store provider behind a trait"
+      ],
+      "must_not": [
+        "block cancel/close/emergency actions",
+        "phone home with trading data",
+        "store payment details"
+      ],
+      "prompt_path": "docs/blocks/licensing/PROMPT.md",
+      "evidence": [
+        "PROMPT.md written 2026-11-22 after owner decision: product is commercial"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-22",
+          "stage": "S1",
+          "note": "Block added: owner decided the terminal is commercial."
+        }
+      ],
+      "open_issues": [
+        "Licensing model (one-time, subscription, tiers) not chosen by owner yet."
+      ],
+      "next_step": "Wait for M5; owner to choose licensing model"
+    },
+    {
+      "id": "market-scanner",
+      "name_ru": "Сканер активности рынка",
+      "name_en": "Market activity scanner",
+      "domain": "market",
+      "milestone": "M3",
+      "depends_on": [
+        "adapter-coinbase-public",
+        "instrument-discovery",
+        "market-ingestion",
+        "notifications",
+        "localization"
+      ],
+      "used_by": [
+        "run-manager",
+        "ai-tools"
+      ],
+      "master_sections": [
+        "4.2",
+        "4.5"
+      ],
+      "stage": "S1",
+      "flags": [],
+      "max_stage": "S6",
+      "responsibility": "Watch ALL spot pairs of a venue at once (not only the open one) and detect unusual activity: volume and trade-count spikes vs. the pair's own baseline, sharp price moves, spread changes, book imbalance, new/relisted pairs. Ranks pairs, shows a live screener and emits typed signals for strategies, AI and alerts.",
+      "contract": [
+        "ScannerRule { id, metric, window, threshold, scope(all|favorites|quote filter) }",
+        "ActivitySignal { ts, venue, product_id, metric, value, baseline, score, rule_id }",
+        "ScreenerRow { product_id, price, change, volume_window, trades_window, spread, score }",
+        "subscribe(rules) -> stream<ActivitySignal>"
+      ],
+      "owns": [
+        "all-pairs lightweight feed (Coinbase ticker_batch / candles polling within rate limits)",
+        "per-pair rolling baselines",
+        "screener view"
+      ],
+      "definition_of_done": [
+        "covers every online spot pair of the venue (no display cap)",
+        "signal latency and missed-pair count measured and shown in diagnostics",
+        "respects venue rate/connection limits; degrades to slower polling instead of failing",
+        "signals are deterministic on recorded data (replay test)"
+      ],
+      "tests": [
+        "replay of recorded all-pairs stream gives the same signals",
+        "baseline warm-up: no signals before baseline is ready",
+        "pair added/delisted during run"
+      ],
+      "extension_points": [
+        "new metrics",
+        "new venues (Uniswap pools)"
+      ],
+      "must_not": [
+        "open a full level2 subscription for every pair",
+        "place orders by itself (only emits signals)"
+      ],
+      "prompt_path": "docs/blocks/market-scanner/PROMPT.md",
+      "evidence": [
+        "PROMPT.md written 2026-11-22 at owner request: terminal must auto-search activity across all pairs"
+      ],
+      "last_change": "2026-11-22",
+      "history": [
+        {
+          "date": "2026-11-22",
+          "stage": "S1",
+          "note": "Block added: owner wants automatic activity search across all pairs."
+        }
+      ],
+      "open_issues": [
+        "Exact all-pairs channel and its limits to confirm against Coinbase docs (ticker_batch vs. polling).",
+        "Which metrics/thresholds the owner wants first."
+      ],
+      "next_step": "M3; earlier if owner asks: S2 contract + spike on ticker_batch for all pairs"
+    }
+  ]
+}

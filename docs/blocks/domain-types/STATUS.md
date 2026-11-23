@@ -1,0 +1,15 @@
+# Status: `domain-types`
+- Stage: S2 Contract frozen
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: Rust crate src-tauri/crates/domain-types (Decimal, Price, Size, Money, InstrumentKey, Envelope, DataSource, ErrorCode, VenueError, ULID ids) + TS mirror src/blocks/domain-types
+  - Contract tests green: cargo test 8/8 (incl. 55 shared vectors, 20k-case property test); TS node:test 6/6 on the same vectors; clippy -D warnings clean; check_no_float PASS
+  - Owner Windows 11 machine 2026-11-22: npm run check all green (TS 15/15, i18n, no-float, registry 14/14, cargo test 8/8, clippy clean)
+  - 2026-11-22 additive contract change: market module (Side, LevelUpdate, BookEvent, TradeEvent, Candle) shared by adapters and market-ingestion
+- Open issues:
+  - serde golden fixtures need crate domain-types-serde, built on a networked machine (no registry access in sandbox).
+  - TS mirror of the market module is added when the chart UI consumes it.
+- Next step: S3 after domain-types-serde with golden JSON fixtures (needs a networked machine)
+- Docs checked: n/a

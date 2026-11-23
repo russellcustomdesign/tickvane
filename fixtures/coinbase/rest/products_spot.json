@@ -1,0 +1,6 @@
+{"products":[
+{"product_id":"ETH-USD","price":"3012.5","price_percentage_change_24h":"-1.25%","volume_24h":"95000.5","base_increment":"0.00000001","quote_increment":"0.01","base_name":"Ethereum","quote_name":"US Dollar","status":"online","trading_disabled":false,"is_disabled":false,"product_type":"SPOT","base_display_symbol":"ETH","quote_display_symbol":"USD"},
+{"product_id":"BTC-USD","price":"60719.88","price_percentage_change_24h":"9.43%","volume_24h":"12000","base_increment":"0.00000001","quote_increment":"0.01","base_name":"Bitcoin","quote_name":"US Dollar","status":"online","trading_disabled":false,"product_type":"SPOT","base_display_symbol":"BTC","quote_display_symbol":"USD"},
+{"product_id":"OLD-USD","price":"","price_percentage_change_24h":"","volume_24h":"0","base_increment":"1","quote_increment":"0.0001","base_name":"Old Coin","quote_name":"US Dollar","status":"delisted","trading_disabled":true,"product_type":"SPOT"},
+{"product_id":"bad id","price":"1"}
+],"num_products":4}

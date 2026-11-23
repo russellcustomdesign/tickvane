@@ -1,0 +1,10 @@
+[package]
+name = "venue-registry"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Venue manifests, capability map and capability matrix (block venue-registry, contract v1)."
+
+[dependencies]
+domain-types = { path = "../domain-types" }

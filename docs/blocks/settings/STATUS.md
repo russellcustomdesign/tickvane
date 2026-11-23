@@ -1,0 +1,15 @@
+# Status: `settings`
+- Stage: S4 Tested
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: contract src/blocks/settings/index.ts (SettingsStore register/load/get/set/reset/subscribe/exportText, SettingsBackend, NamespaceDef with migrations)
+  - S3: app namespace v1 (locale, timeZone, theme, uiScale 90–150, historyRetentionDays, emergencyStopHotkey); migration v0→v1; corruption recovery with backup; unknown keys preserved; secrets refused
+  - S4: node:test 8/8 incl. restart persistence, migration, corrupted file, ordered writes; a test found and fixed a bug (migrated file was not re-saved)
+  - Owner Windows 11 PC 2026-11-22: npm run check green with settings (TS 23/23), no DEP0205 warnings after tsx 4.23.12
+  - 2026-11-22: file backend: %APPDATA%\Tickvane\settings.json written atomically (temp file + rename), max 1 MiB, unreadable files backed up to backups/ (newest 5 kept); first start moves settings from the old webview storage into the file. Rust tests storage-audit settings_file 3/3. App commands settings_read/write/backup/dir — awaiting owner PC check.
+  - 2026-11-22: owner PC: %APPDATA%\Tickvane\settings.json present with theme, last venue/product, layout, favorites; survives restart. PASS.
+- Open issues:
+  - Tauri file backend (writes to %APPDATA%) is added with workspace-shell; until then MemoryBackend.
+- Next step: S5: wire into workspace-shell (file backend, locale picker drives localization.setLocale)

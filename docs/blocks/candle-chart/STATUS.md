@@ -1,0 +1,16 @@
+# Status: `candle-chart`
+- Stage: S3 Implemented
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: src/app/Chart.tsx on lightweight-charts v5: candles + volume, time zone formatters, incomplete-bar label, precision from price scale, attribution logo kept
+  - 2026-11-22: bug found on first live run (older bar update), fixed and replayed in mock
+  - Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection
+  - src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test
+- Open issues:
+  - Overlay plugin contract not in code yet.
+  - Only 1m interval.
+  - ADR 0001 spike numbers (50k candles FPS, 200 trades/s) not measured yet.
+  - Overlay contract test pending (needed for S4).
+- Next step: S6: live check on owner PC; then overlay contract

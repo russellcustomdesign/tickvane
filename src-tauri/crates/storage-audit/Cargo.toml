@@ -1,0 +1,10 @@
+[package]
+name = "storage-audit"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Append-only hash-chained audit log, redaction, migration runner contract (block storage-audit, contract v1)."
+
+# std-only (ADR 0002). The SQLite implementation of `SqlExec` (rusqlite) is added on a networked machine.
+[dependencies]

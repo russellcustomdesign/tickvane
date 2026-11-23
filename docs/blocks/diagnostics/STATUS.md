@@ -1,0 +1,14 @@
+# Status: `diagnostics`
+- Stage: S3 Implemented
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: contract in src-tauri/crates/diagnostics (ClockMonitor/ClockSample/ClockHealth, Metrics/Window/Budget, RotatingLog, export_diagnostics)
+  - S3: clock skew by median of last 7 samples, judged by |offset| minus round-trip uncertainty (warn >2 s, block private calls >30 s, re-check every 10 min); budgets from master §10.1; rotating redacted logs; text diagnostics bundle
+  - Tests 6/6: thresholds, slow network gives no false alarm, outlier ignored, check interval, percentiles and budgets, rotation keeps N files, no secrets in logs or export; clippy clean after MSRV fix (is_none_or needs Rust 1.82)
+- Open issues:
+  - Export is a single redacted .txt; the .zip wrapper named in the contract comes with the shell.
+  - Real event-to-render latency, CPU and memory are recorded once the shell and chart exist (S5/S6).
+- Next step: S4 after zip wrapper; S5 when the shell records metrics and shows clock status
+- Docs checked: n/a

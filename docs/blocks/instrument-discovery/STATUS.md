@@ -1,0 +1,16 @@
+# Status: `instrument-discovery`
+- Stage: S3 Implemented
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2/S3: public products REST (adapter rest::products_url/parse_products/products_json; docs checked 2026-11-22), app command `products`, UI InstrumentPicker (symbol/pair/name search, favourites stored in settings ui.favorites, disabled products shown greyed)
+  - Rust test public_products_parse_sort_and_wire; src/app/test/ui-logic.test.ts: 5 tests (candle merge, chart update plan incl. first-run bug, search ranking, price steps, display helpers) — PASS; part of npm test
+  - tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS
+  - 2026-11-22: owner PC live run — picker shows ~hundreds of Coinbase spot pairs with prices and 24h change; fixed: USDC pairs looked like duplicates (Coinbase displays them as /USD) → now shows real product ids (BTC-USDC); count shows "N of M" when capped at 200
+  - 2026-11-22: picker list virtualized — all pairs searchable and scrollable (no 200 cap); smoke: 804 pairs, 21 DOM rows, last pair reachable
+  - 2026-11-22: owner request — sort buttons in the list header: 24h volume (in USD, other quotes converted via the venue's own pairs), price (USD), 24h change; click cycle highest first → lowest first → venue order; volume column added. Tests: TS sorting + rates; smoke clicks every sort in 3 languages
+- Open issues:
+  - Spot only; futures list comes with private API (M4).
+  - Cross-venue watchlist model not yet (M5 expansion).
+- Next step: S4/S6: verify on owner PC with the real product list

@@ -1,0 +1,16 @@
+# Status: `orderbook-view`
+- Stage: S4 Tested
+- Flags: none
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - S2: src/app/OrderBook.tsx: 20×20 levels, cumulative depth bars, spread (abs + %), imbalance, out-of-sync banner, click to pick price
+  - Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection
+  - 2026-11-22: price-step selector (presets = tick size ×10…×10000) → set_book_step → MarketSession.snapshot_with_step; Rust test session_snapshot_groups_book_by_step
+  - tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS
+  - 2026-11-22: owner PC live run — price step 100 works on BTC-USD; spread percent now keeps 2 significant digits (was 0%)
+  - 2026-11-22: owner request (M1): more prices for manual trading — book panel shows up to 100 levels per side, each half scrolls (asks open at the spread), bars by level size, large levels (≥ 4 × median) bold; imbalance stays top-20. Smoke checks 100 rows, scroll, best ask at spread.
+- Open issues:
+  - Heatmap from recorded L2 (M2, needs stream-capture).
+  - Step selector not yet verified on owner PC.
+- Next step: S6: live check on owner PC

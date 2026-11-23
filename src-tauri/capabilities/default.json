@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Main window: core events and the app's own market-data commands only.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

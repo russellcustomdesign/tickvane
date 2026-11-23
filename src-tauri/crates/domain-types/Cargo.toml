@@ -1,0 +1,11 @@
+[package]
+name = "domain-types"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Shared domain primitives: fixed-precision Decimal, InstrumentKey, Envelope, VenueError, ULID ids (contract v1)."
+
+# Deliberately std-only. serde support lives in a separate adapter crate
+# (domain-types-serde, milestone M1 on a networked machine) so this crate builds offline.
+[dependencies]
