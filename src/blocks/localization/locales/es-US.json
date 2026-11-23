@@ -319,5 +319,8 @@
   "split.other": "otro (2–20)",
   "split.hint": "Partes iguales con la misma entrada y TP/SL: ciérrelas una por una.",
   "split.button": "Dividir",
-  "split.done": "Posición #{id} dividida en {count} partes"
+  "split.done": "Posición #{id} dividida en {count} partes",
+  "demo.select_all": "Seleccionar todo",
+  "demo.select_pair": "Seleccionar todo {pair}",
+  "demo.merge_mixed": "Solo se unen posiciones del mismo par"
 }

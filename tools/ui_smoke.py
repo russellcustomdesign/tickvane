@@ -147,7 +147,7 @@ with sync_playwright() as p:
         pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
         pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 3
         pg.check(".tbl.positions tbody tr >> nth=1 >> input[type=checkbox]"); pg.check(".tbl.positions tbody tr >> nth=2 >> input[type=checkbox]")
-        pg.click(".tbl-actions button"); pg.wait_for_timeout(150)
+        pg.click(".tbl-actions .merge-btn"); pg.wait_for_timeout(150)
         pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 2
         pg.fill(".tbl.positions tbody tr >> nth=0 >> input.stop.sl", "60000"); pg.keyboard.press("Enter"); pg.wait_for_timeout(150)
         pos_ok = pos_ok and pg.input_value(".tbl.positions tbody tr >> nth=0 >> input.stop.sl") == "60000"
@@ -163,8 +163,21 @@ with sync_playwright() as p:
         pos_ok = pos_ok and pg.locator(".split-menu").count() == 1
         pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         pos_ok = pos_ok and pg.locator(".split-menu").count() == 0
+        # many positions: split into 6 → the tab scrolls; header checkbox selects all
+        pg.click(".tbl.positions tbody tr >> nth=2 >> button.split-btn"); pg.click(".split-parts button >> nth=4"); pg.wait_for_timeout(150)
+        pg.click(".tbl.positions tbody tr >> nth=3 >> button.split-btn"); pg.click(".split-parts button >> nth=4"); pg.wait_for_timeout(150)
+        scroll_ok = pg.evaluate("(() => { const b = document.querySelector('.tabbody'); b.scrollTop = 1e6; return b.scrollHeight > b.clientHeight && b.scrollTop > 0; })()")
+        pg.check(".tbl.positions thead input[type=checkbox]"); pg.wait_for_timeout(40)
+        n_rows = pg.locator(".tbl.positions tbody tr").count()
+        sel_ok = pg.locator(".tbl.positions tbody input[type=checkbox]:checked").count() == n_rows
+        pg.click(".tbl-actions .merge-btn"); pg.wait_for_timeout(150)  # merge all (one pair)
+        merged_rows = pg.locator(".tbl.positions tbody tr").count()
+        if not (scroll_ok and sel_ok and merged_rows == 1): print("positions debug", loc, scroll_ok, sel_ok, n_rows, merged_rows, flush=True)
+        pos_ok = pos_ok and scroll_ok and sel_ok and merged_rows == 1
+        pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
+        pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
         pg.click(".tbl.positions tbody tr >> nth=0 >> button.bad"); pg.wait_for_timeout(150)
-        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 3 and pg.locator(".tradebar [role=status].ok").count() == 1
+        pos_ok = pos_ok and pg.locator(".tbl.positions tbody tr").count() == 2 and pg.locator(".tradebar [role=status].ok").count() == 1
         pg.uncheck(".tradebar .tpsl.tp input[type=checkbox]")
         demo_ok = demo_ok and pos_ok
         pg.keyboard.press("Alt+KeyP"); pg.wait_for_timeout(150)

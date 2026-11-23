@@ -15,3 +15,4 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-22
 - split menu (2/3/4/5/6 or 2–20) from the Positions tab or by clicking the position entry line on the chart; the menu can also close the position.
+- 2026-11-22: positions: select-all checkbox, "select all of this pair"; bottom tabs scroll when lists are long.

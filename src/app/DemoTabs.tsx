@@ -36,6 +36,8 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
   const [tab, setTab] = useState<Tab>("positions");
   const positions = state?.open_positions ?? [];
   const [picked, setPicked] = useState<number[]>([]);
+  const live = new Set(positions.map((p) => p.id));
+  if (picked.some((id) => !live.has(id))) setPicked(picked.filter((id) => live.has(id)));
   const pickedSame = picked.length >= 2 && new Set(positions.filter((p) => picked.includes(p.id)).map((p) => p.product)).size === 1;
   const [confirmReset, setConfirmReset] = useState(false);
   const open = state?.open ?? [];
@@ -74,10 +76,13 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
             <div className="tbl-actions">
               <span className="muted small">{t(state?.merge_positions ? "demo.merge_on" : "demo.merge_off")}</span>
               <span className="spacer" />
-              <button type="button" className="ghost small" disabled={!pickedSame} onClick={() => { onMerge(picked); setPicked([]); }} title={t("demo.merge_hint")}>{t("demo.merge", { count: picked.length })}</button>
+              <button type="button" className="ghost small" onClick={() => setPicked(positions.filter((p) => p.product === product).map((p) => p.id))} disabled={!positions.some((p) => p.product === product)}>{t("demo.select_pair", { pair: product })}</button>
+              <button type="button" className="ghost small merge-btn" disabled={!pickedSame} onClick={() => { onMerge(picked); setPicked([]); }} title={picked.length >= 2 && !pickedSame ? t("demo.merge_mixed") : t("demo.merge_hint")}>{t("demo.merge", { count: picked.length })}</button>
             </div>
             <table className="tbl positions">
-              <thead><tr><th /><th>#</th><th>{t("demo.col.product")}</th><th className="r">{t("demo.col.position")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.mark")}</th><th className="r">{t("demo.col.unrealized")}</th><th className="r">%</th><th className="r">TP</th><th className="r">SL</th><th /></tr></thead>
+              <thead><tr><th><input type="checkbox" aria-label={t("demo.select_all")} title={t("demo.select_all")}
+                checked={positions.length > 0 && picked.length === positions.length} ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < positions.length; }}
+                onChange={(e) => setPicked(e.target.checked ? positions.map((p) => p.id) : [])} /></th><th>#</th><th>{t("demo.col.product")}</th><th className="r">{t("demo.col.position")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.mark")}</th><th className="r">{t("demo.col.unrealized")}</th><th className="r">%</th><th className="r">TP</th><th className="r">SL</th><th /></tr></thead>
               <tbody>{positions.map((p) => {
                 const q = +p.qty, quote = p.product.split("-")[1] ?? "";
                 const live = p.product === product && !!mark;

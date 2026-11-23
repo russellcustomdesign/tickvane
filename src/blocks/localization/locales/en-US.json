@@ -318,5 +318,8 @@
   "split.other": "other (2–20)",
   "split.hint": "Equal parts with the same entry and TP/SL — close them one by one.",
   "split.button": "Split",
-  "split.done": "Position #{id} split into {count} parts"
+  "split.done": "Position #{id} split into {count} parts",
+  "demo.select_all": "Select all",
+  "demo.select_pair": "Select all {pair}",
+  "demo.merge_mixed": "Merging works within one pair"
 }
