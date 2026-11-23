@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { price as fmtPrice, size as fmtSize } from "./format.ts";
+import { fmtMoney } from "./demo-logic.ts";
 import { balanceOf, demoApi, errorCode, sizeForPercent, type DemoState } from "./demo.ts";
 
 interface Props {
@@ -33,7 +34,9 @@ export function DemoTicket({ product, state, onState, picked, bestBid, bestAsk, 
   const taker = state?.fees.taker ?? "0", maker = state?.fees.maker ?? "0";
   const refPrice = kind === "limit" && px ? px : side === "buy" ? bestAsk : bestBid;
   const n = +sz * (refPrice ? +refPrice : 0); // estimate only
-  const feeRate = kind === "market" ? +taker : +maker;
+  // a limit order priced through the book fills at once, as taker
+  const crosses = kind === "limit" && +px > 0 && (side === "buy" ? !!bestAsk && +px >= +bestAsk : !!bestBid && +px <= +bestBid);
+  const feeRate = kind === "market" || crosses ? +taker : +maker;
   const fee = n * feeRate;
   const est = side === "buy" ? n + fee : n - fee;
   const ready = !!baseInc && !!quoteInc && +sz > 0 && (kind === "market" || +px > 0);
@@ -73,7 +76,7 @@ export function DemoTicket({ product, state, onState, picked, bestBid, bestAsk, 
           <button key={p} type="button" onClick={() => setSz(sizeForPercent(p, side, qb.available, bb.available, refPrice, taker, baseInc ?? "0.00000001"))}>{p}%</button>
         ))}
       </div>
-      <div className="muted small">{t("demo.available", { amount: fmtSize(locale, side === "buy" ? qb.available : bb.available), asset: side === "buy" ? quote : base })}</div>
+      <div className="muted small">{t("demo.available", { amount: side === "buy" ? fmtMoney(locale, qb.available, quoteInc) : fmtSize(locale, bb.available), asset: side === "buy" ? quote : base })}</div>
       {n > 0 && <div className="small">{t("demo.estimate", { amount: fmtPrice(locale, est.toFixed(2)), asset: quote, fee: fmtPrice(locale, fee.toFixed(2)) })}</div>}
       <button type="submit" className={`submit ${side}`} disabled={!ready || busy}>{t(side === "buy" ? "demo.submit.buy" : "demo.submit.sell", { base })}</button>
       {msg && <div role="status" className={`small ${msg.ok ? "ok" : "bad"}`}>{msg.text}</div>}

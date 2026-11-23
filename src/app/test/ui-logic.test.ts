@@ -148,3 +148,10 @@ test("demo ticket: amount for N % of what can be bought / sold", async () => {
   assert.equal(errorCode("insufficient_funds"), "insufficient_funds");
   assert.equal(errorCode(new Error("x")), "unknown");
 });
+
+test("demo money display: quote decimals, rounded down", async () => {
+  const { fmtMoney } = await import("../demo-logic.ts");
+  assert.equal(fmtMoney("en-US", "9385.6507754", "0.01"), "9,385.65");
+  assert.equal(fmtMoney("en-US", "10000", "0.01"), "10,000.00");
+  assert.equal(fmtMoney("en-US", "0.129", null), "0.12");
+});

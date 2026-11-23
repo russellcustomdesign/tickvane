@@ -19,3 +19,10 @@ export function sizeForPercent(pct: number, side: "buy" | "sell", availQuote: st
   if (!(p > 0)) return "0";
   return floorTo((+availQuote * pct) / 100 / p / (1 + +taker), baseInc);
 }
+
+/** Quote-currency amount shown with the quote's decimals (USD → 2), rounded down so it never shows more than there is. */
+export function fmtMoney(locale: string, v: string, quoteInc: string | null): string {
+  const dec = quoteInc && quoteInc.includes(".") ? Math.min(8, quoteInc.length - quoteInc.indexOf(".") - 1) : 2;
+  const n = Math.floor(+v * 10 ** dec + 1e-9) / 10 ** dec;
+  return new Intl.NumberFormat(locale, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(n);
+}

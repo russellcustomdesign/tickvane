@@ -3,6 +3,10 @@ import { useState, type ReactNode } from "react";
 import { useI18n } from "./i18n.tsx";
 import { clock, price as fmtPrice, size as fmtSize } from "./format.ts";
 import { demoApi, type DemoState } from "./demo.ts";
+import { fmtMoney } from "./demo-logic.ts";
+
+/** Shown with 2 decimals. */
+const FIAT = new Set(["USD", "USDC", "USDT", "EUR", "GBP"]);
 
 interface Props {
   state: DemoState | null;
@@ -65,7 +69,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades }: Pr
             <table className="tbl">
               <thead><tr><th>{t("demo.col.asset")}</th><th className="r">{t("demo.col.total")}</th><th className="r">{t("demo.col.available")}</th></tr></thead>
               <tbody>{state.balances.filter((b) => +b.total !== 0 || b.asset === state.start.asset).map((b) => (
-                <tr key={b.asset}><td>{b.asset}</td><td className="r">{fmtSize(locale, b.total)}</td><td className="r">{fmtSize(locale, b.available)}</td></tr>))}</tbody>
+                <tr key={b.asset}><td>{b.asset}</td><td className="r">{FIAT.has(b.asset) ? fmtMoney(locale, b.total, "0.01") : fmtSize(locale, b.total)}</td><td className="r">{FIAT.has(b.asset) ? fmtMoney(locale, b.available, "0.01") : fmtSize(locale, b.available)}</td></tr>))}</tbody>
             </table>
             {state.positions.length > 0 && (
               <table className="tbl">
