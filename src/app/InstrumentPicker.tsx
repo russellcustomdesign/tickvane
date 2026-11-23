@@ -94,8 +94,10 @@ export function InstrumentPicker({ current, products, error, favorites, onPick, 
                 <li key={p.id} role="option" aria-selected={p.id === current} className={`picker-row ${p.disabled ? "disabled" : ""} ${p.id === current ? "current" : ""}`}>
                   <button type="button" className="star" aria-label={fav ? t("search.remove_favorite") : t("search.add_favorite")} aria-pressed={fav} onClick={() => onToggleFavorite(p.id)}>{fav ? "★" : "☆"}</button>
                   <button type="button" className="pick" disabled={p.disabled} onClick={() => pick(p)}>
-                    <span className="sym">{p.id.split("-")[0]}<span className="muted">-{p.id.split("-")[1] ?? ""}</span></span>
-                    <span className="name muted">{p.disabled ? t("search.disabled") : p.name}</span>
+                    {p.market === "futures"
+                      ? <span className="sym">{p.base}<span className="muted"> PERP</span></span>
+                      : <span className="sym">{p.id.split("-")[0]}<span className="muted">-{p.id.split("-")[1] ?? ""}</span></span>}
+                    <span className="name muted">{p.disabled ? t("search.disabled") : p.market === "futures" ? `${p.name} · ${t("futures.contract", { size: p.contract_size ?? "?", base: p.base })}` : p.name}</span>
                     <span className="vol">{(() => { const v = usdVolume(p, rates); return v === null ? "—" : usd.format(v); })()}</span>
                     <span className="px">{price(locale, p.price, p.quote_inc ? scaleOf(p.quote_inc) : undefined)}</span>
                     <span className={`chg ${chg && chg.startsWith("-") ? "neg" : "pos"}`}>{chg === null ? "—" : percent(locale, pctToRatio(chg))}</span>

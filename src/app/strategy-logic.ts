@@ -10,6 +10,8 @@ export interface StrategyDoc {
   size_quote: string; tp_pct: number | null; sl_pct: number | null; max_positions: number; cooldown_s: number; hours: { from: number; to: number } | null;
   /** how entries are placed (files written before it existed: at market) */
   order?: OrderPlan;
+  /** long (buy, then sell) or short (sell first — futures only); missing = long */
+  side?: "long" | "short";
 }
 export type EntryType = "market" | "limit" | "cloud";
 export interface OrderPlan { type: EntryType; offset_pct: number; trigger_pct: number; ttl_min: number; cancel_on_lost: boolean; max_live: number }
@@ -244,7 +246,7 @@ export function runnable(items: AlgoItem[], algoOn: boolean, manualOn: boolean):
   return items.filter((x) => (x[2] === "trade" ? algoOn : manualOn));
 }
 
-export interface BacktestTrade { position: number; opened: number; closed: number; qty: string; entry: string; exit: string; pnl: number; reason: string }
+export interface BacktestTrade { position: number; opened: number; closed: number; qty: string; entry: string; exit: string; pnl: number; reason: string; side?: "long" | "short" }
 
 /** Conditions and indicator lines of a running strategy, for the chart. */
 export interface Inspect { entry_now: boolean; price: number | null; conds: { part: "entry" | "exit"; i: number; ok: boolean; recent: boolean; seen: boolean; lhs: number | null; rhs: number | null }[];
@@ -257,3 +259,22 @@ export function entryState(ins: Inspect, mode: "all" | "any"): { met: number; to
   return { met, total: e.length, ready: e.length > 0 && (mode === "all" ? met === e.length : met > 0) };
 }
 
+
+/** Strategy search (Strategies window): variants tested on Coinbase candles, train (first 2/3) + check (last 1/3). */
+export interface SearchPart { trades: number; wins: number; win_rate: number; net: number; ret?: number }
+export interface SearchScore { family: string; tf: number; product: string; train: SearchPart; check: SearchPart; all: SearchPart; strategy: StrategyDoc }
+export interface SearchReport { days: number; tested: number; min_win: number; picked: SearchScore[]; near: SearchScore[] }
+export const SEARCH_FAMILIES = ["rsi_dip", "bb_bounce", "stoch_trend", "cci_trend", "keltner_bounce", "ema_pullback", "volume_breakout", "macd_trend",
+  // shorts (futures only)
+  "rsi_peak", "bb_top", "stoch_down", "cci_down", "keltner_top", "ema_pullback_down", "macd_down"];
+export const SEARCH_PAIRS = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "DOGE-USD"];
+
+/** The found variant as a strategy to save: readable name, id per family + pair + timeframe, test results in the description. */
+export function searchDoc(s: SearchScore, t: T, locale: string, days: number, label = s.product): StrategyDoc {
+  const n = (x: number, d = 1) => x.toLocaleString(locale, { maximumFractionDigits: d });
+  const quote = s.product.endsWith("-CDE") ? "USD" : s.product.split("-")[1] ?? "USD";
+  const name = `★ ${t(`search.family.${s.family}`)} · ${label} · ${t(`strat.tf.${s.tf}`)}`;
+  const description = `${t(`search.desc.${s.family}`)}\n${t("search.desc.stats", { days, trades: s.all.trades, win: n(s.all.win_rate), net: n(s.all.net, 2), quote,
+    check_win: n(s.check.win_rate), check_trades: s.check.trades, check_net: n(s.check.net, 2) })}`;
+  return { ...s.strategy, id: `auto-${s.family}-${s.product}-${s.tf}`.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 60), name, description };
+}

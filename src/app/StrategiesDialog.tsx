@@ -6,14 +6,18 @@ import { replayApi, type RecordedDay } from "./demo.ts";
 import { runtimeApi, type RuntimeStatus } from "./strategies.ts";
 import { DEFAULT_ORDER, MIN_ORDER_LIFE_MIN, orderOf, runnable, type AlgoMode, type OrderPlan } from "./strategy-logic.ts";
 import { SimChart } from "./SimChart.tsx";
+import { StrategySearch } from "./StrategySearch.tsx";
+import { isFutures, pairLabel, type Market, type ProductRow } from "./feed.ts";
 import type { TradePrefs } from "./Workspace.tsx";
 import { MAX_GRIDS, gridName, gridOrders, type Grid } from "./trading.ts";
 import { bindingLabel } from "./hotkeys.ts";
 import { BUILDER_GROUPS, CANDLE_PERIODS, FEATURES, OPS, TICK_TEMPLATES, TIMEFRAMES, describe, keyOf, makeId, metaOf, newCond, newOperand, strategyApi, templates, unitOf, type BacktestResult, type Cond, type Operand, type Rule, type StrategyDoc } from "./strategies.ts";
 
 interface Props {
-  onClose: () => void; product: string; incs: (pair: string) => { base: string; quote: string } | null; timeZone: string;
+  onClose: () => void; product: string; incs: (pair: string) => { base: string; quote: string; contract?: string } | null; timeZone: string;
   prefs: TradePrefs; runtime: RuntimeStatus | null; onAlgoStart: () => void; onAlgoStop: () => void;
+  /** the market of the window (search pairs come from it) and its product list */
+  market: Market; products: ProductRow[] | null;
 }
 
 const clone = (d: StrategyDoc): StrategyDoc => JSON.parse(JSON.stringify(d)) as StrategyDoc;
@@ -211,7 +215,7 @@ function ManualPane({ prefs }: { prefs: TradePrefs }) {
   );
 }
 
-export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runtime, onAlgoStart, onAlgoStop }: Props) {
+export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runtime, onAlgoStart, onAlgoStop, market, products }: Props) {
   const { t, locale } = useI18n();
   const [saved, setSaved] = useState<StrategyDoc[]>([]);
   const [doc, setDoc] = useState<StrategyDoc>(() => { const d = clone(templates()[0]); d.name = t("strat.tpl.imbalance"); d.id = "imbalance"; d.description = t("strat.tpl.imbalance.desc"); return d; });
@@ -240,10 +244,10 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
     if (!simItem) return;
     const inc = incs(simItem[1]) ?? { base: "0.00000001", quote: "0.01" };
     setSimBusy(true);
-    strategyApi.backtest({ doc, product: simItem[1], source: "candles", days: 7, intervalS: 300, baseInc: inc.base, quoteInc: inc.quote, offsetMin: Math.round(tzOffsetMs(Date.now(), timeZone) / 60_000) })
+    strategyApi.backtest({ doc, product: simItem[1], source: "candles", days: 7, intervalS: 300, baseInc: inc.base, quoteInc: inc.quote, contract: "contract" in inc ? inc.contract : undefined, offsetMin: Math.round(tzOffsetMs(Date.now(), timeZone) / 60_000) })
       .then(setSim).catch(() => setSim(null)).finally(() => setSimBusy(false));
   }, [simKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const simLabels = useMemo(() => ({ buy: t("sim.buy"), tp: "TP", sl: "SL", exit: t("sim.exit") }), [t]);
+  const simLabels = useMemo(() => ({ buy: t("sim.buy"), sell: t("sim.sell"), tp: "TP", sl: "SL", exit: t("sim.exit") }), [t]);
   const [ranOn, setRanOn] = useState("");
   const reload = () => { strategyApi.list().then(setSaved).catch(() => setSaved([])); };
   useEffect(reload, []);
@@ -256,7 +260,9 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
 
+  const [searchOpen, setSearchOpen] = useState(false);
   const pick = (d: StrategyDoc, template = false) => {
+    setSearchOpen(false);
     const c = clone(d);
     if (template) { c.name = t(`strat.tpl.${d.id}`); c.id = d.id; c.description = t(`strat.tpl.${d.id}.desc`); }
     setDoc(c); setResult(null); setMsg(null);
@@ -279,7 +285,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
     setRunning(true); setResult(null); setMsg(null);
     setRanOn(source === "candles" ? `${t("strat.source.candles")} · ${t("strat.period_opt", { days: pd, tf: t(`chart.tf.${iv}`) })}` : `${t("strat.source.recording")} · ${day}`);
     strategyApi.backtest({ doc: { ...doc, id: doc.id || makeId(doc.name) }, product: pair, source, day: source === "recording" ? day : undefined, days: pd, intervalS: iv,
-      baseInc: inc.base, quoteInc: inc.quote, offsetMin: Math.round(tzOffsetMs(Date.now(), timeZone) / 60_000) })
+      baseInc: inc.base, quoteInc: inc.quote, contract: "contract" in inc ? inc.contract : undefined, offsetMin: Math.round(tzOffsetMs(Date.now(), timeZone) / 60_000) })
       .then(setResult).catch(err).finally(() => setRunning(false));
   };
   const dt = (ms: number) => new Date(ms).toLocaleString(locale, { timeZone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -337,12 +343,19 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
               );
             })}
             <h4>{t("strat.templates")}</h4>
+            <button type="button" className={`search-open ${searchOpen ? "on" : ""}`} onClick={() => setSearchOpen(true)} title={t("search.help")}>🔍 {t("search.button")}</button>
             {templates().map((s) => <button key={s.id} type="button" className="strat-item tpl" onClick={() => pick(s, true)} title={t(`strat.tpl.${s.id}.hint`)}>{t(`strat.tpl.${s.id}`)}</button>)}
             <h4>{t("strat.tick_soon")}</h4>
             {TICK_TEMPLATES.map((id) => <button key={id} type="button" className="strat-item tpl soon" disabled title={t("strat.tick_soon_hint")}>{t(`strat.tpl.${id}`)}</button>)}
           </aside>
-          <section className="strat-edit">
+          {searchOpen && <StrategySearch product={product} incs={incs} market={market} products={products} onSaved={(docs) => { reload(); if (docs[0]) { setDoc(clone(docs[0])); setMsg({ ok: true, text: t("search.saved_n", { count: docs.length }) }); setSearchOpen(false); } }} />}
+          {!searchOpen && <section className="strat-edit">
             <div className="row wrap">
+              <label>{t("strat.side")}
+                <select name="strat-side" value={doc.side ?? "long"} onChange={(e) => setDoc({ ...doc, side: e.target.value as "long" | "short" })} title={t("strat.side_hint")}>
+                  <option value="long">▲ {t("strat.side.long")}</option><option value="short">▼ {t("strat.side.short")}</option>
+                </select>
+              </label>
               <label>{t("strat.name")}<input name="strat-name" value={doc.name} onChange={(e) => setDoc({ ...doc, name: e.target.value, id: saved.some((s) => s.id === doc.id) ? doc.id : makeId(e.target.value) })} /></label>
               <span className="muted small mono">id: {doc.id || "—"}</span>
             </div>
@@ -435,7 +448,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
                 )}
               </div>
             )}
-          </section>
+          </section>}
         </div>}
       </div>
     </div>

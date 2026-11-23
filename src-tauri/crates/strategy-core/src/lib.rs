@@ -1,6 +1,7 @@
 //! Blocks `strategy-schema`, `indicators`, `backtesting` (M2): the strategy format the builder and the AI write,
 //! market features / indicators for its conditions, and backtests on recordings or venue candles.
 pub mod backtest;
+pub mod search;
 pub mod eval;
 pub mod features;
 pub mod indicators;

@@ -23,8 +23,13 @@ export async function invoke(cmd, args) {
   if (cmd === "venues") return JSON.stringify([
     { id: "coinbase", name: "Coinbase Advanced", kind: "cex", state: "planned", markets: ["spot", "futures", "futures"] },
     { id: "uniswap", name: "Uniswap", kind: "dex", state: "planned", markets: ["dex-swap"] }]);
-  if (cmd === "products") return JSON.stringify(products);
+  if (cmd === "products") {
+    if (args?.market !== "futures") return JSON.stringify(products);
+    const f = (id, base, price, cs, vol, fr) => ({ id, base, quote: "USD", name: `${base} PERP`, status: "", disabled: false, price, change_pct: "-1.2", volume: vol, quote_inc: base === "BTC" ? "5" : "0.01", base_inc: "1", market: "futures", contract_size: cs, funding_rate: fr });
+    return JSON.stringify([f("ETP-20DEC30-CDE", "ETH", "2310.5", "0.1", "90000", "0.000008"), f("BIP-20DEC30-CDE", "BTC", "60125", "0.01", "25000", "0.000012"), f("SLP-20DEC30-CDE", "SOL", "142.3", "5", "8000", null)]);
+  }
   if (cmd === "demo_state") return demoJson();
+  if ((cmd === "demo_place" || cmd === "demo_cloud_add") && String(args.product).endsWith("-CDE")) throw "futures_demo_soon";
   if (cmd === "demo_place") {
     const size = +args.size, price = args.kind === "limit" ? +args.price : 60720;
     if (demo.risk.max_order_quote && size * price > +demo.risk.max_order_quote) { demo.log.push({ ts: 1795377000000, kind: "rejected", product: "BTC-USD", detail: `${args.side} ${size}: risk_order_size` }); throw "risk_order_size"; }
@@ -79,6 +84,15 @@ export async function invoke(cmd, args) {
   if (cmd === "runtime_start") { window.__rtOn = true; return rtJson(); }
   if (cmd === "runtime_stop") { window.__rtOn = false; return rtJson(); }
   if (cmd === "runtime_status") return rtJson();
+  if (cmd === "strategy_search") {
+    const ev = window.__searchCb;
+    if (ev) [["fetch", 0, 3], ["test", 120, 360], ["test", 360, 360]].forEach(([phase, done, total]) => ev({ payload: JSON.stringify({ phase, done, total, pair: args.pairs[0][0] }) }));
+    const part = (trades, wins, net) => ({ trades, wins, win_rate: wins * 100 / trades, net });
+    const st = (id, tp, sl) => ({ id, name: id, description: "", entry: { mode: "all", conds: [{ f: "rsi", tf: 900, n: 14, op: "cross_up", value: 30 }] }, exit: { mode: "any", conds: [] }, size_quote: "50", tp_pct: tp, sl_pct: sl, max_positions: 1, cooldown_s: 1800, hours: null });
+    const mk = (family, product, tf, tr, ck) => ({ family, tf, product, train: part(...tr), check: part(...ck), all: part(tr[0] + ck[0], tr[1] + ck[1], tr[2] + ck[2]), strategy: st(`auto_${family}`, 3, 6) });
+    return JSON.stringify({ days: args.days, tested: 360, min_win: args.minWin, picked: [mk("rsi_dip", "BTC-USD", 900, [21, 16, 6.2], [9, 7, 2.1]), mk("bb_bounce", "ETH-USD", 300, [30, 22, 4.4], [12, 9, 1.2]), mk("cci_trend", "SOL-USD", 900, [18, 14, 3.9], [7, 5, 0.8])],
+      near: [mk("stoch_trend", "BTC-USD", 300, [25, 18, 1.1], [10, 6, -0.4]), mk("macd_trend", "ETH-USD", 3600, [14, 10, 0.9], [6, 4, 0.2])] });
+  }
   if (cmd === "strategy_list") return JSON.stringify(window.__strats ?? []);
   if (cmd === "strategy_save") { const d = JSON.parse(args.text); if (!d.id) throw "id: 1–60 latin letters, digits, - or _"; window.__strats = [...(window.__strats ?? []).filter((x) => x.id !== d.id), d]; return JSON.stringify(d); }
   if (cmd === "strategy_delete") { window.__strats = (window.__strats ?? []).filter((x) => x.id !== args.id); return null; }

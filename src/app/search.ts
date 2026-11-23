@@ -68,7 +68,8 @@ export function usdRates(all: ProductRow[]): Map<string, number> {
 export function usdVolume(p: ProductRow, rates: Map<string, number>): number | null {
   const r = rates.get(p.quote);
   if (r === undefined || p.price === null || p.volume === null) return null;
-  return +p.price * +p.volume * r;
+  // futures volume counts contracts
+  return +p.price * +p.volume * r * (p.contract_size ? +p.contract_size : 1);
 }
 
 /** Sort rows by 24h USD volume, USD price or 24h change. Rows without a value and disabled rows go last. */

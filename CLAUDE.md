@@ -55,4 +55,6 @@ Book dblclick = buy, Alt+dblclick = sell; grids (≤10, can be cloud) via held G
 Roles: ⚙ trade / 🔔 signal (signals never trade, need manual on). Cloud orders (engine `cloud.rs`), venue cap 450/pair.
 Strategy entry plan (market/limit/cloud, ttl ≥ 5 min, cancel when signal lost). Simulation chart in Strategies window;
 strategy picker on the main chart shows its indicator lines and which conditions are missing (`runtime_inspect`).
+Strategy search (`strategy_core::search`, ≥ 70 % winners + profit in train and check parts). Market switch spot / US perps
+(-CDE ids, `instrument_key`); futures backtests/search with shorts; demo futures trading = next step.
 Next: owner check; per-strategy limits; M3 AI in the core, scanner → Alerts, tick strategies. News later.

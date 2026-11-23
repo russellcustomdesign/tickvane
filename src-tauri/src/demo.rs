@@ -108,6 +108,8 @@ pub fn demo_state(st: State<'_, DemoState>) -> Result<String, String> {
 #[allow(clippy::too_many_arguments)]
 pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product: String, side: String, kind: String, price: Option<String>, size: String, base_inc: String, quote_inc: String,
     tp_pct: Option<String>, sl_pct: Option<String>) -> Result<String, String> {
+    // demo futures trading (shorts, margin, leverage) is the next step: the spot account must not buy contracts
+    if adapter_coinbase_public::is_futures(&product) { return Err("futures_demo_soon".into()); }
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
     let side = OrderSide::parse(&side).ok_or("bad_side")?;
     let kind = match kind.as_str() {
@@ -252,6 +254,7 @@ pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> 
 #[allow(clippy::too_many_arguments)]
 pub fn demo_cloud_add(st: State<'_, DemoState>, product: String, side: String, price: String, trigger: String, size: String, base_inc: String, quote_inc: String,
     tp_pct: Option<String>, sl_pct: Option<String>, expires_min: Option<u32>) -> Result<String, String> {
+    if adapter_coinbase_public::is_futures(&product) { return Err("futures_demo_soon".into()); }
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
     let pct = |v: &Option<String>| -> Result<Option<Decimal>, String> { match v.as_deref().map(str::trim) { None | Some("") => Ok(None), Some(x) => Decimal::parse(x).map(Some).map_err(|_| "bad_price".to_string()) } };
     let now = st.now();

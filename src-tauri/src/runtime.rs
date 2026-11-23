@@ -88,7 +88,9 @@ pub fn runtime_configure(app: AppHandle, st: State<'_, RuntimeState>, items: Vec
         if let Some(i) = old.iter().position(|s| s.id == id && s.product == product && s.mode == mode) { next.push(old.remove(i)); continue; }
         let Ok(text) = std::fs::read_to_string(dir.join(format!("{id}.json"))) else { continue };
         let s = Strategy::parse(&text)?;
-        let status = if s.needs_book() || s.needs_ticks() { "tick_only" } else if s.inds().count() == 0 { "no_indicators" } else { "stopped" };
+        let status = if s.needs_book() || s.needs_ticks() { "tick_only" } else if s.inds().count() == 0 { "no_indicators" }
+            // signals never trade, so they already work on futures and for shorts
+            else if mode == "trade" && adapter_coinbase_public::is_futures(&product) { "futures_soon" } else if mode == "trade" && s.short { "short_needs_futures" } else { "stopped" };
         next.push(Slot { id, name: s.name.clone(), product, mode, run: None, status: status.to_string(), waiting: vec![] });
     }
     // strategies switched off: their waiting entry orders go
@@ -204,7 +206,7 @@ async fn fetch_candles(client: Option<&reqwest::Client>, product: &str, tf: u32,
 }
 
 /// What the decision loop does for one strategy this second.
-struct Todo { id: String, product: String, mode: String, name: String, action: Action, last: f64, tp: Option<Decimal>, sl: Option<Decimal>, size_quote: Decimal, plan: OrderPlan }
+struct Todo { id: String, product: String, mode: String, name: String, action: Action, last: f64, tp: Option<Decimal>, sl: Option<Decimal>, size_quote: Decimal, plan: OrderPlan, short: bool }
 
 /// The decision loop: once per second every running strategy decides; trading ones place orders on the demo
 /// account, signal ones write a signal; waiting entry orders past their time (or without a signal) are cancelled.
@@ -251,7 +253,7 @@ pub async fn run(app: AppHandle) {
                         continue;
                     }
                     todo.push(Todo { id: s.id.clone(), product: s.product.clone(), mode: s.mode.clone(), name: s.name.clone(), action: a, last: r.last_price().unwrap_or(0.0),
-                        tp: pct(r.strat.tp_pct), sl: pct(r.strat.sl_pct), size_quote: r.strat.size_quote, plan });
+                        tp: pct(r.strat.tp_pct), sl: pct(r.strat.sl_pct), size_quote: r.strat.size_quote, plan, short: r.strat.short });
                     if a == Action::Enter { r.entered(now); }
                 }
             }
@@ -263,7 +265,8 @@ pub async fn run(app: AppHandle) {
                 if let Ok(mut e) = demo.engine.lock() {
                     e.set_clock(now);
                     let px = dec(t.last).map(|p| p.normalize().to_string()).unwrap_or_default();
-                    e.log_note(now, "signal", &t.product, format!("{} · {px}", if t.name.is_empty() { &t.id } else { &t.name }));
+                    // ▲ = buy (long), ▼ = sell (short)
+                    e.log_note(now, "signal", &t.product, format!("{} {} · {px}", if t.short { "▼" } else { "▲" }, if t.name.is_empty() { &t.id } else { &t.name }));
                     demo.save(&mut e);
                 };
                 continue;

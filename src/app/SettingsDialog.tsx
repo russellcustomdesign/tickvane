@@ -1,4 +1,5 @@
 // Settings window (☰ in the top-left corner): General, Trading, Hotkeys, Demo account.
+import type { Market } from "./feed.ts";
 import { useEffect, useState, type MouseEvent as RMouseEvent } from "react";
 import { useI18n } from "./i18n.tsx";
 import { LOCALES, LOCALE_LABELS, type Locale } from "../blocks/localization/index.ts";
@@ -24,9 +25,11 @@ interface Props {
   recordOn: boolean; onRecord: (on: boolean) => void;
   initialTab?: string;
   keepDays?: number; onKeepDays?: (days: number) => void;
+  /** spot or futures (the same switch as in the header) */
+  market?: Market; onMarket?: (m: Market) => void;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, initialTab, keepDays = 30, onKeepDays }: Props) {
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, initialTab, keepDays = 30, onKeepDays, market, onMarket }: Props) {
   const r = demo?.risk;
   const [maxOrder, setMaxOrder] = useState(r?.max_order_quote ?? "");
   const [maxLoss, setMaxLoss] = useState(r?.max_daily_loss ?? "");
@@ -93,6 +96,12 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                 <label>{t("settings.language")}
                   <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>{LOCALES.map((l) => <option key={l} value={l}>{LOCALE_LABELS[l]}</option>)}</select>
                 </label>
+                {onMarket && <label>{t("mode.market")}
+                  <select name="market" value={market ?? "spot"} onChange={(e) => onMarket(e.target.value as Market)}>
+                    <option value="spot">{t("market.spot")}</option><option value="futures">{t("mode.futures")}</option>
+                  </select>
+                  <span className="muted small">{t("futures.settings_help")}</span>
+                </label>}
                 <label>{t("settings.theme")}
                   <select className="theme-select" value={themeSetting} onChange={(e) => onTheme(e.target.value as ThemeSetting)}>
                     {(["dark", "light", "system"] as const).map((th) => <option key={th} value={th}>{t(`settings.theme.${th}`)}</option>)}

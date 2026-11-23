@@ -8,7 +8,7 @@
 //! Starting a new feed bumps a generation counter; tasks of an older generation stop themselves.
 
 use adapter_coinbase_public::{self as cb, rest, Channel, Event};
-use domain_types::{Decimal, InstrumentKey};
+use domain_types::Decimal;
 use futures_util::{SinkExt, StreamExt};
 use market_ingestion::{wire, MarketSession};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -68,7 +68,7 @@ pub fn venues() -> String {
 
 #[tauri::command]
 pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) -> Result<(), String> {
-    let key = InstrumentKey::spot(cb::VENUE, &product).map_err(|e| format!("bad product id: {e:?}"))?;
+    let key = cb::instrument_key(&product).map_err(|e| format!("bad product id: {e:?}"))?;
     crate::replay::leave(&app);
     state.epoch.fetch_add(1, Ordering::SeqCst);
     let gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -120,11 +120,13 @@ pub fn set_chart_mode(state: State<'_, FeedState>, mode: String) -> Result<(), S
     Ok(())
 }
 
-/// Spot products from the public REST list, as UI JSON (see adapter rest::products_json).
+/// Products from the public REST list, as UI JSON (see adapter rest::products_json): `market` "spot" (default)
+/// or "futures" (US perpetual-style futures).
 #[tauri::command]
-pub async fn products() -> Result<String, String> {
+pub async fn products(market: Option<String>) -> Result<String, String> {
     let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-    let resp = client.get(rest::products_url("SPOT")).send().await.map_err(|e| e.to_string())?;
+    let url = if market.as_deref() == Some("futures") { rest::perps_url() } else { rest::products_url("SPOT") };
+    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     let body = resp.bytes().await.map_err(|e| e.to_string())?;
     let list = rest::parse_products(&String::from_utf8_lossy(&body))
         .map_err(|e| format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default()))?;

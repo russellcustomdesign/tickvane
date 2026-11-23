@@ -73,9 +73,20 @@ fn dec(v: Option<&Json>, what: &str) -> Result<Decimal, VenueError> {
 /// Instrument key for a Coinbase spot product id.
 pub fn spot_key_pub(product: &str) -> Result<InstrumentKey, VenueError> { spot_key(product) }
 
-fn spot_key(product: &str) -> Result<InstrumentKey, VenueError> {
-    InstrumentKey::spot(VENUE, product).map_err(|_| invalid(&format!("bad product id '{product}'")))
+/// Coinbase US futures ids end with "-CDE" (Coinbase Derivatives Exchange), e.g. BIP-20DEC30-CDE.
+pub fn is_futures(product: &str) -> bool { product.ends_with("-CDE") }
+
+/// The instrument key of a Coinbase product: spot, or perpetual-style futures for "-CDE" ids.
+pub fn instrument_key(product: &str) -> Result<InstrumentKey, VenueError> {
+    let r = if is_futures(product) {
+        InstrumentKey::new(VENUE, domain_types::MarketType::Futures, Some(domain_types::ContractType::PerpetualStyle), None, product)
+    } else {
+        InstrumentKey::spot(VENUE, product)
+    };
+    r.map_err(|_| invalid(&format!("bad product id '{product}'")))
 }
+
+fn spot_key(product: &str) -> Result<InstrumentKey, VenueError> { instrument_key(product) }
 
 /// Parse one text frame. Errors from the venue (`"type":"error"`) become VenueError with the provider message.
 pub fn parse_message(text: &str) -> Result<Message, VenueError> {

@@ -339,3 +339,28 @@ test("strategy on the chart: how many entry conditions are met", async () => {
   assert.deepEqual(entryState(ins, "all"), { met: 2, total: 3, ready: false });
   assert.equal(entryState(ins, "any").ready, true);
 });
+
+test("strategy search: found variant becomes a named strategy with its test results", async () => {
+  const { searchDoc, templates, SEARCH_FAMILIES } = await import("../strategy-logic.ts");
+  const t = (k: string, v?: Record<string, string | number>) => k + (v ? JSON.stringify(v) : "");
+  const part = (trades: number, wins: number, net: number) => ({ trades, wins, win_rate: (wins * 100) / trades, net });
+  const s = { family: "rsi_dip", tf: 900, product: "ETH-USD", train: part(20, 15, 4), check: part(10, 7, 1.5), all: part(30, 22, 5.5), strategy: { ...templates()[1], id: "auto_rsi_dip_900_3" } };
+  const d = searchDoc(s, t, "en-US", 60);
+  assert.equal(d.id, "auto-rsi_dip-eth-usd-900");
+  assert.equal(d.name, "★ search.family.rsi_dip · ETH-USD · strat.tf.900");
+  assert.match(d.description, /"trades":30/);
+  assert.match(d.description, /"check_trades":10/);
+  assert.equal(d.tp_pct, templates()[1].tp_pct, "rule and exits kept");
+  assert.equal(SEARCH_FAMILIES.length, 15, "8 long + 7 short families, same ids as the Rust search");
+  const f = searchDoc({ ...s, product: "BIP-20DEC30-CDE", strategy: { ...s.strategy, side: "short" } }, t, "en-US", 60, "BTC PERP");
+  assert.equal(f.name, "★ search.family.rsi_dip · BTC PERP · strat.tf.900");
+  assert.equal(f.side, "short");
+  assert.match(f.description, /"quote":"USD"/);
+});
+
+test("simulation: a short sells first (▼ above) and buys back (▲ below)", async () => {
+  const { simMarkers } = await import("../sim.ts");
+  const bars: [number, number, number, number, number][] = [[100, 1, 1, 1, 1], [400, 1, 1, 1, 1]];
+  const m = simMarkers(bars, [{ position: 1, opened: 100_000, closed: 400_000, qty: "1", entry: "1", exit: "1", pnl: 2, reason: "tp", side: "short" }], { buy: "B", sell: "S", tp: "TP", sl: "SL", exit: "X" }, 0);
+  assert.deepEqual(m.map((x) => [x.position, x.shape, x.text]), [["aboveBar", "arrowDown", "S"], ["belowBar", "arrowUp", "TP"]]);
+});

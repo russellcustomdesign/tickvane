@@ -259,7 +259,22 @@ with sync_playwright() as p:
         demo_ok = demo_ok and risk_ok and rec_ok
         # header: market / account / trading type selectors (only spot, demo, manual available yet)
         sel_ok = pg.locator(".topbar select.mode-select").count() == 2 and pg.locator(".topbar select.mode-trading").count() == 0 \
-            and pg.locator(".topbar select.mode-select option:disabled").count() == 2 and pg.locator(".topbar .strategies-open .mode-badge").count() >= 1
+            and pg.locator(".topbar select.mode-select option:disabled").count() == 1 and pg.locator(".topbar .strategies-open .mode-badge").count() >= 1
+        # futures: the busiest perp opens, tab and title say "ETH PERP", contract chip; orders are refused for now;
+        # the strategy search lists futures; back to spot → BTC-USD
+        pg.select_option(".topbar select.mode-market", "futures"); pg.wait_for_timeout(400)
+        fut_ok = pg.locator(".chart-head h2").inner_text() == "ETH PERP" and pg.locator(".chart-head .fut-chip").count() == 1 \
+            and pg.locator(".pairtab.on .pairtab-name").inner_text().replace("\n", " ").strip() == "ETH PERP"
+        fut_ok = fut_ok and "USD" in pg.locator(".tradebar").inner_text() and "20DEC30" not in pg.locator(".tradebar").inner_text()
+        if screens: pg.screenshot(path=f"{screens}/futures-{loc}.png")
+        pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies", timeout=2000)
+        pg.click(".modal.strategies .search-open"); pg.wait_for_selector(".search-pane", timeout=1000)
+        fut_ok = fut_ok and pg.locator(".search-pane fieldset.pairs label").count() == 3 and "PERP" in pg.locator(".search-pane fieldset.pairs").inner_text()
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
+        pg.select_option(".topbar select.mode-market", "spot"); pg.wait_for_timeout(400)
+        fut_ok = fut_ok and pg.locator(".chart-head h2").inner_text() == "BTC-USD"
+        if not fut_ok: print("futures debug", loc, pg.locator(".chart-head h2").inner_text(), pg.locator(".pairtab.on").inner_text(), flush=True)
+        sel_ok = sel_ok and fut_ok
         # replay: pick a recorded day, the bar shows, speed changes, leaving starts the live feed again
         pg.click(".topbar .replay-open"); pg.wait_for_selector(".replay-dialog tr.replay-day", timeout=2000)
         replay_ok = pg.locator(".replay-dialog tr.replay-day").count() == 2
@@ -341,6 +356,15 @@ with sync_playwright() as p:
         sg_ok = sg_ok and pg.locator(".tradebar .manual-off").count() >= 1
         pg.check(".manual-pane input[name=manual-on]"); pg.wait_for_timeout(30)
         pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_timeout(30)
+        # strategy search: run, 3 picks + 2 near misses; save all → ★ strategies in the list
+        pg.click(".modal.strategies .search-open"); pg.wait_for_selector(".search-pane", timeout=1000)
+        pg.click(".search-pane .search-run"); pg.wait_for_selector(".search-tbl", timeout=2000)
+        sg_ok = sg_ok and pg.locator(".search-tbl:not(.near) tbody tr").count() == 3 and pg.locator(".search-tbl.near tbody tr").count() == 2
+        if screens: pg.screenshot(path=f"{screens}/strategy-search-{loc}.png")
+        n_saved = pg.locator(".modal.strategies .strat-row").count()
+        pg.click(".search-pane .search-save-all"); pg.wait_for_timeout(250)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-row").count() == n_saved + 3 and pg.locator(".search-pane").count() == 0
+        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-row .strat-item").filter(has_text="★").count() == 3
         pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         # cloud grid: hold G, click a bid in the book → 5 cloud orders wait in the app (Active orders tab)
         pg.keyboard.down("KeyG"); pg.locator(".bids .book-row.bid").first.click(); pg.keyboard.up("KeyG"); pg.wait_for_timeout(400)

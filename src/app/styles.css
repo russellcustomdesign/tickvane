@@ -405,3 +405,17 @@ button.danger { background: var(--down); color: #fff; border: 1px solid var(--do
 /* cloud orders */
 .cloud-title { margin: 12px 8px 4px; font-size: 12px; color: var(--muted); }
 .tbl-actions { display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
+/* strategy search */
+.search-open { display: block; width: 100%; text-align: left; margin: 2px 0 6px; padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 13px;
+  font-weight: 600; color: var(--accent); background: none; border: 1px dashed var(--accent); }
+.search-open.on { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.search-pane fieldset.pairs { display: flex; flex-wrap: wrap; gap: 4px 12px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px 8px; }
+.search-pane fieldset.pairs label.check { flex-direction: row; align-items: center; gap: 4px; }
+.search-pane .search-run { align-self: flex-end; }
+.search-progress { margin: 10px 0; }
+.search-progress .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-bottom: 4px; }
+.search-progress .bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.search-tbl td, .search-tbl th { vertical-align: top; }
+.search-tbl.near { opacity: .8; }
+.search-save-all { margin: 8px 0; }
+.search-pane .row > label { min-width: 150px; }

@@ -62,7 +62,7 @@ pub fn replay_days(app: AppHandle) -> String {
 /// Start playing `day` of `product` from its beginning (stops the live feed of the window).
 #[tauri::command]
 pub fn replay_start(app: AppHandle, feed: State<'_, FeedState>, product: String, day: String) -> Result<String, String> {
-    let key = InstrumentKey::spot(cb::VENUE, &product).map_err(|_| "bad_product".to_string())?;
+    let key = cb::instrument_key(&product).map_err(|_| "bad_product".to_string())?;
     let dir = crate::record::dir(&app).ok_or_else(|| "no_recording".to_string())?;
     let (start, end) = day_range(&dir, key.clone(), &product, &day).map_err(|_| "no_recording".to_string())?;
     let has_book = ReplayReader::open(&dir, key.clone(), &product, &day).map(|r| r.has_book()).unwrap_or(false);

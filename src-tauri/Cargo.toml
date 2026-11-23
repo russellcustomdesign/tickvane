@@ -28,3 +28,11 @@ strategy-core = { path = "crates/strategy-core" }
 [profile.release]
 codegen-units = 1
 lto = true
+
+# strategy search and backtests run thousands of simulations: optimise the core crates even in `npm run app` (dev)
+[profile.dev.package.strategy-core]
+opt-level = 3
+[profile.dev.package.execution-engine]
+opt-level = 3
+[profile.dev.package.domain-types]
+opt-level = 3

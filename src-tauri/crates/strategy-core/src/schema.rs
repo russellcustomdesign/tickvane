@@ -284,6 +284,8 @@ pub struct Strategy {
     pub hours: Option<(u8, u8)>,
     /// how entries are placed
     pub order: OrderPlan,
+    /// direction: long (buy, then sell) or short (sell, then buy back — futures only)
+    pub short: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +368,7 @@ impl Strategy {
             entry, exit: rule(j.get("exit"), "exit")?, size_quote, tp_pct: pct("tp_pct")?, sl_pct: pct("sl_pct")?,
             max_positions: j.num("max_positions").unwrap_or(1.0).clamp(1.0, 50.0) as u32, cooldown_s: j.num("cooldown_s").unwrap_or(60.0).clamp(0.0, 86_400.0) as u32, hours,
             order: OrderPlan::parse(j.get("order"))?,
+            short: match j.str("side").unwrap_or("long") { "long" => false, "short" => true, x => return Err(format!("side: long or short, not {x}")) },
         })
     }
 
@@ -376,9 +379,9 @@ impl Strategy {
         };
         let opt = |x: Option<f64>| x.map(json::num).unwrap_or_else(|| "null".into());
         let hours = self.hours.map(|(a, b)| format!("{{\"from\":{a},\"to\":{b}}}")).unwrap_or_else(|| "null".into());
-        format!("{{\"v\":1,\"id\":{},\"name\":{},\"author\":{},\"description\":{},\"entry\":{},\"exit\":{},\"size_quote\":\"{}\",\"tp_pct\":{},\"sl_pct\":{},\"max_positions\":{},\"cooldown_s\":{},\"hours\":{},\"order\":{}}}",
+        format!("{{\"v\":1,\"id\":{},\"name\":{},\"author\":{},\"description\":{},\"entry\":{},\"exit\":{},\"size_quote\":\"{}\",\"tp_pct\":{},\"sl_pct\":{},\"max_positions\":{},\"cooldown_s\":{},\"hours\":{},\"order\":{},\"side\":\"{}\"}}",
             json::esc(&self.id), json::esc(&self.name), json::esc(&self.author), json::esc(&self.description), rule(&self.entry), rule(&self.exit), self.size_quote, opt(self.tp_pct), opt(self.sl_pct),
-            self.max_positions, self.cooldown_s, hours, self.order.to_json())
+            self.max_positions, self.cooldown_s, hours, self.order.to_json(), if self.short { "short" } else { "long" })
     }
 
     pub fn conds(&self) -> impl Iterator<Item = &Cond> { self.entry.conds.iter().chain(self.exit.conds.iter()) }

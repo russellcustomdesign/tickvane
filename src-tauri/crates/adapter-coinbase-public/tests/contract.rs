@@ -286,3 +286,31 @@ fn rest_product_book_parses_and_sorts() {
     assert!(parse_product_book(r#"{"error":"NOT_FOUND","message":"no product"}"#).is_err());
     assert!(product_book_url("ETH-USD", 5000).ends_with("product_id=ETH-USD&limit=1000"));
 }
+
+#[test]
+fn perpetual_futures_products_and_keys() {
+    // shape per the Advanced Trade docs (List Public Products, product_type=FUTURE); values illustrative
+    let body = r#"{"products":[
+      {"product_id":"BIP-20DEC30-CDE","price":"60125","volume_24h":"25000","base_increment":"1","quote_increment":"5","product_type":"FUTURE","status":"","trading_disabled":false,
+       "base_display_symbol":"","quote_display_symbol":"","display_name":"BTC PERP",
+       "future_product_details":{"venue":"cde","contract_code":"BIP","contract_size":"0.01","contract_root_unit":"BTC","contract_expiry_type":"PERPETUAL","perpetual_details":{"funding_rate":"0.000012"}}},
+      {"product_id":"ETP-20DEC30-CDE","price":"2310.5","volume_24h":"90000","base_increment":"1","quote_increment":"0.5","product_type":"FUTURE",
+       "future_product_details":{"contract_size":"0.1","contract_root_unit":"ETH","group_description":"nano Ether Perp"}}
+    ],"num_products":2}"#;
+    let ps = rest::parse_products(body).unwrap();
+    assert_eq!(ps.len(), 2);
+    // notional: 25000 × 60125 × 0.01 ≈ 15.0 M > 90000 × 2310.5 × 0.1 ≈ 20.8 M? ETH first
+    assert_eq!(ps[0].id, "ETP-20DEC30-CDE");
+    let b = ps.iter().find(|p| p.id == "BIP-20DEC30-CDE").unwrap();
+    assert_eq!((b.base.as_str(), b.quote.as_str(), b.market.as_str(), b.base_name.as_str()), ("BTC", "USD", "futures", "BTC PERP"));
+    assert_eq!(b.contract_size.unwrap().to_string(), "0.01");
+    assert_eq!(b.funding_rate.unwrap().to_string(), "0.000012");
+    assert_eq!(ps[0].base_name, "nano Ether Perp");
+    let j = rest::products_json(&ps);
+    assert!(j.contains(r#""market":"futures","contract_size":"0.01","funding_rate":"0.000012""#), "{j}");
+    assert!(rest::perps_url().ends_with("market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL"));
+    // keys: futures for -CDE ids, spot otherwise
+    assert!(is_futures("BIP-20DEC30-CDE") && !is_futures("BTC-USD"));
+    assert_eq!(instrument_key("BIP-20DEC30-CDE").unwrap().market(), domain_types::MarketType::Futures);
+    assert_eq!(instrument_key("BTC-USD").unwrap().market(), domain_types::MarketType::Spot);
+}

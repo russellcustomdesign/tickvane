@@ -7,7 +7,7 @@ import { Chart } from "./Chart.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { OrderBook } from "./OrderBook.tsx";
 import { Trades } from "./Trades.tsx";
-import { setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus } from "./feed.ts";
+import { isFutures, pairLabel, setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus, type Market } from "./feed.ts";
 import { TickTape } from "./TickTape.tsx";
 import { DemoTabs } from "./DemoTabs.tsx";
 import { demoApi, replayApi, useDemo, type DemoState, type ReplayStatus } from "./demo.ts";
@@ -64,6 +64,8 @@ export interface TradePrefs {
   activeGrid: number; onActiveGrid: (i: number) => void;
   /** enabled strategies: [strategy id, pair] */
   algoItems: AlgoItem[]; onAlgoItems: (v: AlgoItem[]) => void;
+  /** spot or US perpetual-style futures */
+  market: Market; onMarket: (m: Market) => void;
 }
 
 const NO_PREFS: TradePrefs = {
@@ -73,7 +75,7 @@ const NO_PREFS: TradePrefs = {
   tpsl: DEFAULT_TPSL, onTpsl: () => undefined,
   recordOn: false, onRecord: () => undefined, recordKeepDays: 30, onRecordKeepDays: () => undefined,
   manualOn: true, onManualOn: () => undefined, algoOn: false, onAlgoOn: () => undefined,
-  grids: DEFAULT_GRIDS, onGrids: () => undefined, activeGrid: 0, onActiveGrid: () => undefined, algoItems: [], onAlgoItems: () => undefined,
+  grids: DEFAULT_GRIDS, onGrids: () => undefined, activeGrid: 0, onActiveGrid: () => undefined, algoItems: [], market: "spot", onMarket: () => undefined, onAlgoItems: () => undefined,
 };
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
@@ -103,7 +105,13 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const snap = feed.snapshot;
   const [, setPicked] = useState<string | null>(null);
   const demo = useDemo();
-  const { products, error: productsError } = useProducts();
+  const { products, error: productsError } = useProducts(prefs.market);
+  const fut = isFutures(product);
+  // switching the market: open the busiest pair of that market (futures) or BTC-USD (spot)
+  useEffect(() => {
+    if (prefs.market === "futures" && !fut && products?.length) onProduct(products.find((p) => !p.disabled)?.id ?? products[0].id);
+    if (prefs.market === "spot" && fut) onProduct("BTC-USD");
+  }, [prefs.market, products]); // eslint-disable-line react-hooks/exhaustive-deps
   const info = products?.find((p) => p.id === product) ?? null;
   const steps = priceSteps(info?.quote_inc);
   const [step, setStep] = useState("");
@@ -121,7 +129,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   useEffect(() => { setChartMode(chartMode).catch(() => undefined); }, [chartMode, product]);
   const ticksShown = feed.mode === "ticks";
   const [minNotional, setMinNotional] = useState(0);
-  const quote = product.split("-")[1] ?? "";
+  const quote = isFutures(product) ? "USD" : product.split("-")[1] ?? "";
   const tapeLabels = {
     buy: t("chart.tape.buy"), sell: t("chart.tape.sell"), trades: (n: number) => t("chart.tape.trades", { count: n }),
     live: t("chart.tape.live"), hint: t("chart.tape.hint"), chart: t("chart.mode.ticks"),
@@ -165,7 +173,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     return p.toFixed(Math.min(12, dec + 2));
   };
   /** Manual orders are blocked while «Ручные торги» is off (closing positions, TP/SL and panic still work). */
-  const manualBlocked = () => { if (prefs.manualOn) return false; flash(false, t("trade.manual_off")); return true; };
+  const manualBlocked = () => {
+    // futures demo trading (shorts, margin, leverage) comes in the next step
+    if (fut) { flash(false, t("futures.demo_soon")); return true; }
+    if (prefs.manualOn) return false; flash(false, t("trade.manual_off")); return true;
+  };
   const placeAt = (side: "buy" | "sell", px: number, kindOverride?: "limit" | "market") => {
     if (manualBlocked()) return;
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
@@ -414,9 +426,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <button type="button" className="ghost" onClick={onBack}>← {t("workspace.back")}</button>
         <span className="venue-name">{venue === "coinbase" ? "Coinbase Advanced" : venue}</span>
         {/* market / account / trading type: only spot, demo and manual exist yet; the rest is shown as coming */}
-        <select className="mode-select mode-market" value="spot" aria-label={t("mode.market")} title={t("mode.market")} onChange={() => undefined}>
+        <select className="mode-select mode-market" value={prefs.market} aria-label={t("mode.market")} title={t("futures.market_hint")} onChange={(e) => prefs.onMarket(e.target.value as Market)}>
           <option value="spot">{t("market.spot")}</option>
-          <option value="futures" disabled>{t("mode.futures")} · {t("mode.soon")}</option>
+          <option value="futures">{t("mode.futures")}</option>
         </select>
         <select className="mode-select mode-account" value="demo" aria-label={t("mode.account")} title={t("mode.account")} onChange={() => undefined}>
           <option value="demo">● {t("app.mode.demo")}</option>
@@ -460,7 +472,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           onChange={(v) => setLive((l) => ({ ...l, tradesH: v }))} onCommit={(v) => onLayout?.({ ...fit, tradesH: v })} onReset={() => onLayout?.({ ...fit, tradesH: DEFAULT_LAYOUT.tradesH })} />
         <section className="panel chart-panel" aria-label="chart">
           <div className="chart-head">
-            <h2>{product}</h2>
+            <h2 title={product}>{pairLabel(product)}</h2>
+            {fut && info && <span className="chip small fut-chip" title={t("futures.chip_hint")}>{t("futures.contract", { size: info.contract_size ?? "?", base: info.base })}{info.funding_rate ? ` · ${t("futures.funding", { rate: (+info.funding_rate * 100).toFixed(4) })}` : ""}</span>}
             <select value={chartMode} onChange={(e) => setMode(e.target.value)} aria-label={t("chart.mode.label")}>
               {modeOptions.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select>
@@ -508,7 +521,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           onClosePosition={splitTarget.product === product ? () => closePosition(splitTarget.id) : undefined} />
       )}
       {strategiesOpen && <StrategiesDialog onClose={() => setStrategiesOpen(false)} product={product} timeZone={timeZone} prefs={prefs} runtime={rt} onAlgoStart={algoStart} onAlgoStop={algoStop}
-        incs={(pair) => { const p = products?.find((x) => x.id === pair); return p?.base_inc && p.quote_inc ? { base: p.base_inc, quote: p.quote_inc } : null; }} />}
+        incs={(pair) => { const p = products?.find((x) => x.id === pair); return p?.base_inc && p.quote_inc ? { base: p.base_inc, quote: p.quote_inc, contract: p.contract_size ?? undefined } : null; }}
+        market={prefs.market} products={products} />}
       {replayOpen && <ReplayDialog onClose={() => setReplayOpen(false)} onPick={pickReplay} />}
       {settingsOpen && (
         <SettingsDialog initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
@@ -516,7 +530,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)}
           onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)}
           timeZone={timeZone} onRisk={(r) => void demoApi.setRisk(r).then((s) => done(s, t("risk.saved"))).catch(fail)}
-          recordOn={prefs.recordOn} onRecord={prefs.onRecord} keepDays={prefs.recordKeepDays} onKeepDays={prefs.onRecordKeepDays} />
+          recordOn={prefs.recordOn} onRecord={prefs.onRecord} keepDays={prefs.recordKeepDays} onKeepDays={prefs.onRecordKeepDays}
+          market={prefs.market} onMarket={prefs.onMarket} />
       )}
     </div>
   );

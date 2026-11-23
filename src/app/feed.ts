@@ -133,27 +133,48 @@ export async function loadVenues(): Promise<VenueCard[]> {
 export interface ProductRow {
   id: string; base: string; quote: string; name: string; status: string; disabled: boolean;
   price: string | null; change_pct: string | null; volume: string | null; quote_inc: string | null; base_inc: string | null;
+  /** "spot" or "futures" (US perpetual-style futures); futures: base units per contract, last funding rate */
+  market?: Market; contract_size?: string | null; funding_rate?: string | null;
+}
+export type Market = "spot" | "futures";
+/** Coinbase US futures ids end with -CDE (Coinbase Derivatives Exchange), e.g. BIP-20DEC30-CDE. */
+export const isFutures = (id: string) => id.endsWith("-CDE");
+
+const productsCache: Partial<Record<Market, Promise<ProductRow[]>>> = {};
+/** Futures ids → their coin (filled when the futures list loads), for short labels like "BTC PERP". */
+const futBase = new Map<string, string>();
+
+/** A short label for a pair: spot ids as they are, futures as "<coin> PERP". */
+export function pairLabel(id: string): string {
+  if (!isFutures(id)) return id;
+  const b = futBase.get(id);
+  return b ? `${b} PERP` : id.replace(/-\d+[A-Z]{3}\d+-CDE$/, "") + " PERP";
 }
 
-let productsCache: Promise<ProductRow[]> | null = null;
-
-/** Spot product list from the venue (cached for the session; retried after a failure). */
-export function loadProducts(): Promise<ProductRow[]> {
-  if (!productsCache) {
-    productsCache = invoke<string>("products").then((raw) => JSON.parse(raw) as ProductRow[]);
-    productsCache.catch(() => { productsCache = null; });
+/** Product list of a market from the venue (cached for the session; retried after a failure). */
+export function loadProducts(market: Market = "spot"): Promise<ProductRow[]> {
+  let p = productsCache[market];
+  if (!p) {
+    p = invoke<string>("products", { market }).then((raw) => {
+      const rows = JSON.parse(raw) as ProductRow[];
+      for (const r of rows) if (isFutures(r.id)) futBase.set(r.id, r.base);
+      return rows;
+    });
+    productsCache[market] = p;
+    p.catch(() => { delete productsCache[market]; });
   }
-  return productsCache;
+  return p;
 }
 
-export function useProducts(): { products: ProductRow[] | null; error: string | null } {
+export function useProducts(market: Market = "spot"): { products: ProductRow[] | null; error: string | null } {
   const [products, setProducts] = useState<ProductRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    loadProducts().then((p) => { if (alive) setProducts(p); }).catch((e) => { if (alive) setError(String(e)); });
+    setProducts(null); setError(null);
+    loadProducts(market).then((p) => { if (alive) setProducts(p); }).catch((e) => { if (alive) setError(String(e)); });
     return () => { alive = false; };
-  }, []);
+  }, [market]);
   return { products, error };
 }
 

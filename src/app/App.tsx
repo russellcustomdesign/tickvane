@@ -13,6 +13,7 @@ import { withDefaults, type Bindings } from "./hotkeys.ts";
 import type { Grid, TpSl } from "./trading.ts";
 import { recordApi } from "./demo.ts";
 import { normAlgoItems, type AlgoItem } from "./strategy-logic.ts";
+import type { Market } from "./feed.ts";
 import { toggleFavorite } from "./search.ts";
 
 export function App({ settings }: { settings: SettingsStore }) {
@@ -47,6 +48,7 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [presets, setPresets] = useState<number[]>(() => settings.get<number[]>("ui.sizePresets"));
   const [orderSize, setOrderSize] = useState<number>(() => settings.get<number>("ui.orderSize"));
   const [orderType, setOrderType] = useState<"limit" | "market">(() => settings.get<"limit" | "market">("ui.orderType"));
+  const [market, setMarket] = useState<Market>(() => settings.get<Market>("ui.market"));
   const [bindings, setBindings] = useState<Bindings>(() => withDefaults(settings.get<Bindings>("ui.hotkeys")));
   const [tpsl, setTpsl] = useState<TpSl>(() => settings.get<TpSl>("ui.tpsl"));
   const [recordOn, setRecordOn] = useState<boolean>(() => settings.get<boolean>("ui.recordOn"));
@@ -72,6 +74,7 @@ export function App({ settings }: { settings: SettingsStore }) {
     presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },
     orderSize, onOrderSize: (v) => { setOrderSize(v); void settings.set("ui.orderSize", v); },
     orderType, onOrderType: (v) => { setOrderType(v); void settings.set("ui.orderType", v); },
+    market, onMarket: (v) => { setMarket(v); void settings.set("ui.market", v); },
     bindings, onBindings: (v) => { setBindings(v); void settings.set("ui.hotkeys", v); },
   };
 

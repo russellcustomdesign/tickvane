@@ -89,6 +89,13 @@ pub fn products_url(product_type: &str) -> String {
     format!("{REST_BASE}/market/products?product_type={product_type}")
 }
 
+/// US perpetual-style futures (Coinbase Financial Markets). Docs checked 2026-11-23: List Public Products takes
+/// product_type=FUTURE and contract_expiry_type=PERPETUAL; each product carries future_product_details
+/// (contract_size, contract_root_unit, display names, perpetual_details with funding_rate).
+pub fn perps_url() -> String {
+    format!("{REST_BASE}/market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductInfo {
     pub id: String,
@@ -105,6 +112,12 @@ pub struct ProductInfo {
     pub volume_24h: Option<Decimal>,
     pub quote_increment: Option<Decimal>,
     pub base_increment: Option<Decimal>,
+    /// "spot" or "futures"
+    pub market: String,
+    /// futures: base units per contract (nano BTC = 0.01)
+    pub contract_size: Option<Decimal>,
+    /// futures: last funding rate (fraction per funding period)
+    pub funding_rate: Option<Decimal>,
 }
 
 fn opt_dec(j: &Json, k: &str) -> Option<Decimal> {
@@ -123,13 +136,24 @@ pub fn parse_products(body: &str) -> Result<Vec<ProductInfo>, VenueError> {
     let mut out = vec![];
     for p in j.get("products").and_then(Json::arr).ok_or_else(|| bad("missing products"))? {
         let id = s(p, "product_id");
-        if spot_key_pub(&id).is_err() { continue; } // skip ids we cannot key (logged by caller via count)
+        if crate::instrument_key(&id).is_err() { continue; } // skip ids we cannot key (logged by caller via count)
+        let fut = p.get("future_product_details").filter(|x| matches!(x, Json::Obj(_)));
         let (b, q) = id.split_once('-').unwrap_or((&id, ""));
-        let base = Some(s(p, "base_display_symbol")).filter(|x| !x.is_empty()).unwrap_or_else(|| b.to_string());
-        let quote = Some(s(p, "quote_display_symbol")).filter(|x| !x.is_empty()).unwrap_or_else(|| q.to_string());
+        let mut base = Some(s(p, "base_display_symbol")).filter(|x| !x.is_empty()).unwrap_or_else(|| b.to_string());
+        let mut quote = Some(s(p, "quote_display_symbol")).filter(|x| !x.is_empty()).unwrap_or_else(|| q.to_string());
+        let mut name = s(p, "base_name");
+        if let Some(f) = fut {
+            // futures ids look like BIP-20DEC30-CDE: names come from the contract details
+            if let Some(u) = Some(s(f, "contract_root_unit")).filter(|x| !x.is_empty()) { base = u; }
+            if quote.is_empty() || quote.contains("CDE") || quote.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()) && quote.len() > 4 { quote = "USD".into(); }
+            name = [s(p, "display_name"), s(f, "display_name"), s(f, "contract_display_name"), s(f, "group_description")].into_iter().find(|x| !x.is_empty()).unwrap_or(name);
+        }
         out.push(ProductInfo {
+            market: if fut.is_some() || id.ends_with("-CDE") { "futures".into() } else { "spot".into() },
+            contract_size: fut.and_then(|f| opt_dec(f, "contract_size")),
+            funding_rate: fut.and_then(|f| f.get("perpetual_details")).and_then(|d| opt_dec(d, "funding_rate")),
             base, quote,
-            base_name: s(p, "base_name"),
+            base_name: name,
             quote_name: s(p, "quote_name"),
             product_type: s(p, "product_type"),
             status: s(p, "status"),
@@ -142,7 +166,8 @@ pub fn parse_products(body: &str) -> Result<Vec<ProductInfo>, VenueError> {
             id,
         });
     }
-    let notional = |p: &ProductInfo| match (p.volume_24h, p.price) { (Some(v), Some(px)) => v.mul(&px).ok(), _ => None };
+    // futures volume counts contracts: × contract size
+    let notional = |p: &ProductInfo| match (p.volume_24h, p.price) { (Some(v), Some(px)) => v.mul(&px).ok().and_then(|n| n.mul(&p.contract_size.unwrap_or_else(|| Decimal::parse("1").unwrap_or(Decimal::ZERO))).ok()), _ => None };
     out.sort_by(|a, b| notional(b).cmp(&notional(a)).then(a.id.cmp(&b.id)));
     Ok(out)
 }
@@ -157,12 +182,13 @@ fn esc(s: &str) -> String {
 }
 fn od(d: &Option<Decimal>) -> String { d.map(|x| format!("\"{x}\"")).unwrap_or_else(|| "null".into()) }
 
-/// UI wire format: [{"id","base","quote","name","status","disabled","price","change_pct","volume","quote_inc","base_inc"}]
+/// UI wire format: [{"id","base","quote","name","status","disabled","price","change_pct","volume","quote_inc","base_inc",
+/// "market","contract_size","funding_rate"}]
 pub fn products_json(ps: &[ProductInfo]) -> String {
     let items: Vec<String> = ps.iter().map(|p| format!(
-        "{{\"id\":{},\"base\":{},\"quote\":{},\"name\":{},\"status\":{},\"disabled\":{},\"price\":{},\"change_pct\":{},\"volume\":{},\"quote_inc\":{},\"base_inc\":{}}}",
+        "{{\"id\":{},\"base\":{},\"quote\":{},\"name\":{},\"status\":{},\"disabled\":{},\"price\":{},\"change_pct\":{},\"volume\":{},\"quote_inc\":{},\"base_inc\":{},\"market\":{},\"contract_size\":{},\"funding_rate\":{}}}",
         esc(&p.id), esc(&p.base), esc(&p.quote), esc(&p.base_name), esc(&p.status), p.trading_disabled,
-        od(&p.price), od(&p.change_24h_pct), od(&p.volume_24h), od(&p.quote_increment), od(&p.base_increment))).collect();
+        od(&p.price), od(&p.change_24h_pct), od(&p.volume_24h), od(&p.quote_increment), od(&p.base_increment), esc(&p.market), od(&p.contract_size), od(&p.funding_rate))).collect();
     format!("[{}]", items.join(","))
 }
 

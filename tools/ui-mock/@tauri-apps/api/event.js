@@ -1,5 +1,6 @@
 // Mock of @tauri-apps/api/event: a plausible BTC-USD snapshot and connected feeds.
 export async function listen(name, cb) {
+  if (name === "strategy://search") window.__searchCb = cb;
   if (name === "market://status") setTimeout(() => ["book", "trades"].forEach((c) => cb({ payload: JSON.stringify({ conn: c, state: "connected", detail: "", ts_ms: 0 }) })), 10);
   if (name === "market://snapshot") {
     const bids = [], asks = []; let cb1 = 0, ca = 0;

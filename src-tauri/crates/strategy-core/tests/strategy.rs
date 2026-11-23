@@ -127,3 +127,48 @@ fn entry_order_plan_round_trips_and_keeps_orders_at_least_5_minutes() {
     assert!(Strategy::parse(&format!(r#"{base},"order":{{"type":"limit","ttl_min":2}}}}"#)).is_err(), "less than 5 minutes");
     assert!(Strategy::parse(&format!(r#"{base},"order":{{"type":"stop"}}}}"#)).is_err());
 }
+
+fn falling(n: i64) -> Vec<strategy_core::backtest::Candle> {
+    (0..n).map(|i| {
+        let o = 60_000.0 * (1.0f64 - 0.004).powi(i as i32);
+        let c = o * 0.996;
+        let dd = |x: f64| domain_types::Decimal::parse(&format!("{x:.2}")).unwrap();
+        strategy_core::backtest::Candle { start_ms: 1_700_000_000_000 + i * 300_000, len_ms: 300_000, open: dd(o), high: dd(o * 1.0005), low: dd(c * 0.9995), close: dd(c), volume: dd(10.0) }
+    }).collect()
+}
+
+#[test]
+fn futures_backtest_trades_shorts_with_contract_fees_and_spot_never_shorts() {
+    use strategy_core::backtest::{Backtest, FuturesSpec};
+    let txt = |side: &str| format!(r#"{{"id":"s","side":"{side}","entry":{{"mode":"all","conds":[{{"f":"price","tf":300,"out":"close","op":">","value":0}}]}},"size_quote":"50","tp_pct":1,"sl_pct":2,"max_positions":1,"cooldown_s":0}}"#);
+    let c = falling(60);
+    let run = |side: &str, fut: bool| {
+        let s = Strategy::parse(&txt(side)).unwrap();
+        let mut b = Backtest::new(s, "BIP-20DEC30-CDE", d("1"), d("5"), 0, false, 300);
+        if fut { b = b.with_futures(FuturesSpec::coinbase_us(0.01)); }
+        for x in &c { b.on_candle(x); }
+        b.into_trades()
+    };
+    let short = run("short", true);
+    assert!(short.len() >= 10, "{}", short.len());
+    assert!(short.iter().all(|t| t.short && t.reason == "tp" && t.pnl > 0.0));
+    // 1 contract = 0.01 BTC ≈ $600: a side costs 0.03 % + $0.15 ≈ $0.33, so a 1 % win keeps ≈ 0.9 %
+    let t = &short[0];
+    assert!((t.ret_pct - 0.89).abs() < 0.05, "{}", t.ret_pct);
+    assert_eq!(t.qty, "0.01");
+    let long = run("long", true);
+    assert!(long.iter().all(|t| !t.short && t.reason == "sl" && t.pnl < 0.0));
+    assert!(run("short", false).is_empty(), "no shorts on spot");
+    // the round trip on futures is ~0.1 %, on spot 1.8 %
+    let spot_long = run("long", false);
+    assert!(spot_long.iter().all(|t| t.ret_pct < -3.5), "{:?}", spot_long.iter().map(|t| t.ret_pct).collect::<Vec<_>>());
+}
+
+#[test]
+fn side_round_trips_and_defaults_to_long() {
+    let s = Strategy::parse(r#"{"id":"x","entry":{"mode":"all","conds":[{"f":"rsi","tf":300,"op":">","value":70}]}}"#).unwrap();
+    assert!(!s.short);
+    let s = Strategy::parse(r#"{"id":"x","side":"short","entry":{"mode":"all","conds":[{"f":"rsi","tf":300,"op":">","value":70}]}}"#).unwrap();
+    assert!(s.short && Strategy::parse(&s.to_json()).unwrap().short);
+    assert!(Strategy::parse(r#"{"id":"x","side":"up","entry":{"mode":"all","conds":[]}}"#).is_err());
+}

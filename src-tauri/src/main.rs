@@ -34,7 +34,7 @@ fn main() {
             record::record_set, record::record_info,
             replay::replay_days, replay::replay_start, replay::replay_control, replay::replay_status, replay::replay_stop,
             storage::storage_info, storage::storage_clean,
-            strategy::strategy_list, strategy::strategy_save, strategy::strategy_delete, strategy::backtest_run,
+            strategy::strategy_list, strategy::strategy_save, strategy::strategy_delete, strategy::backtest_run, strategy::strategy_search,
             runtime::runtime_configure, runtime::runtime_start, runtime::runtime_stop, runtime::runtime_status, runtime::runtime_inspect])
         .run(tauri::generate_context!())
         .expect("error while running Tickvane");
