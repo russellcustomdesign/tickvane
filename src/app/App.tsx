@@ -7,7 +7,9 @@ import type { SettingsStore } from "../blocks/settings/index.ts";
 import { I18nProvider, useI18n } from "./i18n.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { Welcome } from "./Welcome.tsx";
-import { Workspace } from "./Workspace.tsx";
+import { Workspace, type TradePrefs } from "./Workspace.tsx";
+import { addTab, closeTab } from "./trading.ts";
+import type { Bindings } from "./hotkeys.ts";
 import { toggleFavorite } from "./search.ts";
 
 export function App({ settings }: { settings: SettingsStore }) {
@@ -35,7 +37,21 @@ export function App({ settings }: { settings: SettingsStore }) {
 
   const open = (v: string) => { setVenue(v); void settings.set("ui.lastVenue", v); };
   const back = () => { setVenue(null); void settings.set("ui.lastVenue", ""); };
-  const pick = (p: string) => { setProduct(p); void settings.set("ui.lastProduct", p); };
+  const [tabs, setTabs] = useState<string[]>(() => { const t = settings.get<string[]>("ui.tabs"); const p = settings.get<string>("ui.lastProduct") || "BTC-USD"; return t.includes(p) ? t : addTab(t, p); });
+  const saveTabs = (t: string[]) => { setTabs(t); void settings.set("ui.tabs", t); };
+  const pick = (p: string) => { setProduct(p); void settings.set("ui.lastProduct", p); setTabs((t) => { const n = addTab(t, p); if (n !== t) void settings.set("ui.tabs", n); return n; }); };
+  const closePair = (p: string) => { const r = closeTab(tabs, p, product); saveTabs(r.tabs); if (r.active !== product) { setProduct(r.active); void settings.set("ui.lastProduct", r.active); } };
+  const [presets, setPresets] = useState<number[]>(() => settings.get<number[]>("ui.sizePresets"));
+  const [orderSize, setOrderSize] = useState<number>(() => settings.get<number>("ui.orderSize"));
+  const [orderType, setOrderType] = useState<"limit" | "market">(() => settings.get<"limit" | "market">("ui.orderType"));
+  const [bindings, setBindings] = useState<Bindings>(() => settings.get<Bindings>("ui.hotkeys"));
+  const prefs: TradePrefs = {
+    tabs, onCloseTab: closePair,
+    presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },
+    orderSize, onOrderSize: (v) => { setOrderSize(v); void settings.set("ui.orderSize", v); },
+    orderType, onOrderType: (v) => { setOrderType(v); void settings.set("ui.orderType", v); },
+    bindings, onBindings: (v) => { setBindings(v); void settings.set("ui.hotkeys", v); },
+  };
 
   return (
     <I18nProvider initial={settings.get<Locale>("app.locale")} onLocaleChange={onLocale}>
@@ -43,7 +59,7 @@ export function App({ settings }: { settings: SettingsStore }) {
         {venue
           ? <Workspace venue={venue} product={product} onProduct={pick} onBack={back} timeZone={timeZone} favorites={favorites} onToggleFavorite={toggleFav}
               themeSetting={themeSetting} onTheme={chooseTheme} palette={PALETTES[theme]}
-              layout={layout} onLayout={saveLayout} />
+              layout={layout} onLayout={saveLayout} prefs={prefs} />
           : <Welcome onOpen={open} />}
       </Guard>
     </I18nProvider>

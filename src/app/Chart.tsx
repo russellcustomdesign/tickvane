@@ -9,6 +9,8 @@ import { planChartUpdate, type WireCandle } from "./candles.ts";
 import { chartPrice, scaleOf } from "./format.ts";
 import type { Locale } from "../blocks/localization/index.ts";
 import { PALETTES, type Palette } from "./theme.ts";
+import type { ChartLine, ChartMouse } from "./chartTrade.ts";
+import type { IPriceLine } from "lightweight-charts";
 
 interface Props {
   /** For N-trade bars: bar id → first trade time (ms); the chart's "time" is then the bar id. */
@@ -20,6 +22,8 @@ interface Props {
   overlay: string | null;
   incompleteLabel: string;
   palette?: Palette;
+  lines?: ChartLine[];
+  onChartMouse?: ChartMouse;
 }
 
 const UP = "#2ebd85";
@@ -32,7 +36,10 @@ function toVol(c: WireCandle) {
   return { time: c[0] as UTCTimestamp, value: Number(c[5]), color: Number(c[4]) >= Number(c[1]) ? "rgba(46,189,133,0.45)" : "rgba(232,84,84,0.45)" };
 }
 
-export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark }: Props) {
+export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse }: Props) {
+  const mouseRef = useRef<ChartMouse | undefined>(onChartMouse);
+  mouseRef.current = onChartMouse;
+  const priceLines = useRef<IPriceLine[]>([]);
   const timesRef = useRef<Map<number, number> | undefined>(barTimes);
   timesRef.current = barTimes;
   const box = useRef<HTMLDivElement>(null);
@@ -118,6 +125,33 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
     }
     lastTime.current = candles[candles.length - 1][0];
   }, [candles, version]);
+
+  // own orders / position as price lines
+  useEffect(() => {
+    const b = bars.current;
+    if (!b) return;
+    for (const l of priceLines.current) { try { b.removePriceLine(l); } catch { /* chart gone */ } }
+    priceLines.current = lines.map((ln) => b.createPriceLine({ price: ln.price, color: ln.color, lineWidth: 2, lineStyle: ln.dashed ? 2 : 0, axisLabelVisible: true, title: ln.label }));
+  }, [lines]);
+
+  // hotkey trading on the candle chart: modifiers + click / double click / right click at a price
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const at = (trigger: "dblclick" | "click" | "rightclick") => (e: MouseEvent) => {
+      if (trigger === "rightclick") e.preventDefault();
+      if (trigger === "click" && !(e.altKey || e.ctrlKey || e.shiftKey)) return;
+      const b = bars.current, h = mouseRef.current;
+      if (!b || !h) return;
+      const r = el.getBoundingClientRect();
+      const price = b.coordinateToPrice(e.clientY - r.top);
+      if (price === null || price === undefined) return;
+      if (h(trigger, e, Number(price))) e.stopPropagation();
+    };
+    const dbl = at("dblclick"), clk = at("click"), ctx = at("rightclick");
+    el.addEventListener("dblclick", dbl, true); el.addEventListener("click", clk, true); el.addEventListener("contextmenu", ctx, true);
+    return () => { el.removeEventListener("dblclick", dbl, true); el.removeEventListener("click", clk, true); el.removeEventListener("contextmenu", ctx, true); };
+  }, []);
 
   const last = candles[candles.length - 1];
   return (

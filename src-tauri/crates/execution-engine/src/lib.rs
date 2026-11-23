@@ -238,6 +238,41 @@ impl Engine {
         ids.len()
     }
 
+    /// Move a resting limit order to a new price (its place in the queue starts over). If the new price cannot be
+    /// placed (e.g. not enough funds), the original order stays as it was. Returns the new order id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_order(&mut self, id: u64, new_price: Decimal, base_increment: Decimal, quote_increment: Decimal, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<u64, Reject> {
+        let i = self.open.iter().position(|o| o.id == id).ok_or(Reject::UnknownOrder)?;
+        let old = self.open.remove(i);
+        let req = OrderRequest { product: old.product.clone(), side: old.side, kind: OrderKind::Limit(new_price), size: old.remaining(), base_increment, quote_increment };
+        match self.place(&req, asks, bids, now_ms) {
+            Ok(new_id) => {
+                let mut o = old;
+                o.status = Status::Cancelled;
+                // keep what the old order already filled visible in history
+                o.size = o.filled;
+                if !o.filled.is_zero() { o.status = Status::Filled; }
+                self.close(o);
+                self.version += 1;
+                Ok(new_id)
+            }
+            Err(e) => { self.open.insert(i, old); Err(e) }
+        }
+    }
+
+    /// Panic: cancel every order of `product` and sell all of its base asset at market. Returns the market order id, if any.
+    pub fn panic(&mut self, product: &str, base_increment: Decimal, quote_increment: Decimal, bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<Option<u64>, Reject> {
+        let (base, _) = split_product(product).ok_or(Reject::BadProduct)?;
+        let base = base.to_string();
+        self.cancel_all(Some(product));
+        let qty = self.available(&base);
+        let inc = if base_increment > Decimal::ZERO { base_increment } else { d("0.00000001") };
+        let qty = qty.quantize(&inc, Rounding::Floor).unwrap_or(Decimal::ZERO);
+        if qty <= Decimal::ZERO { self.version += 1; return Ok(None); }
+        let req = OrderRequest { product: product.to_string(), side: OrderSide::Sell, kind: OrderKind::Market, size: qty, base_increment: inc, quote_increment };
+        self.place(&req, &[], bids, now_ms).map(Some)
+    }
+
     /// A public trade printed on the venue: resting limit orders of that product may fill (maker).
     /// Returns true when something filled.
     pub fn on_trade(&mut self, product: &str, price: Decimal, size: Decimal, ts_ms: i64) -> bool {

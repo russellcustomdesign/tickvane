@@ -1,8 +1,11 @@
 # Status: `chart-order-entry`
-- Stage: S1 Specified
-- Flags: none
-- Updated: 2026-11-19
-- Evidence: PROMPT.md v2.0.0 written 2026-11-19
-- Open issues: Draft contract not yet checked against a repository (no code yet).
-- Next step: Wait for M2; then S2
-- Docs checked (URL + date): not yet
+- Stage: S3 Implemented
+- Flags: needs-review
+- Updated: 2026-11-22
+- Evidence:
+  - PROMPT.md v2.0.0 written 2026-11-19
+  - 2026-11-22: owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy, Shift+double click sell (limit at the clicked price or market, per trading bar), Alt+click / Alt+right click move the nearest own buy / sell order, Alt+C cancel all of the pair, Alt+P panic (cancel + sell all at market), Ctrl+Shift+/ hints; all rebindable in Settings → Hotkeys (conflict warning, reset). Works on candle chart, tick tape and order book; own orders and position drawn as lines, own levels marked in the book. Engine move_order/panic + 2 Rust tests; TS hotkey tests; smoke places/moves/cancels from book and chart, rebinds a key.
+- Open issues:
+  - Not yet compiled/verified on owner PC.
+  - TP/SL brackets and their hotkeys: next step (owner decision).
+- Next step: Owner check; then TP/SL

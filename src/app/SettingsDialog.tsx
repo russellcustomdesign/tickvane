@@ -1,0 +1,127 @@
+// Settings window (☰ in the top-left corner): General, Trading, Hotkeys, Demo account.
+import { useEffect, useState, type MouseEvent as RMouseEvent } from "react";
+import { useI18n } from "./i18n.tsx";
+import { LOCALES, LOCALE_LABELS, type Locale } from "../blocks/localization/index.ts";
+import { ACTIONS, MOUSE_ACTIONS, DEFAULT_BINDINGS, bindingLabel, conflicts, keyBinding, mouseBinding, type Bindings, type HotkeyAction } from "./hotkeys.ts";
+import type { ThemeSetting } from "./theme.ts";
+import type { DemoState } from "./demo.ts";
+import { fmtMoney } from "./demo-logic.ts";
+
+type Tab = "general" | "trading" | "hotkeys" | "demo";
+
+interface Props {
+  onClose: () => void;
+  themeSetting: ThemeSetting; onTheme: (t: ThemeSetting) => void;
+  presets: number[]; onPresets: (p: number[]) => void;
+  bindings: Bindings; onBindings: (b: Bindings) => void;
+  demo: DemoState | null; onDemoReset: () => void;
+}
+
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset }: Props) {
+  const { t, locale, setLocale } = useI18n();
+  const [tab, setTab] = useState<Tab>("general");
+  const [capture, setCapture] = useState<HotkeyAction | null>(null);
+  const [draftPresets, setDraftPresets] = useState(presets.map(String));
+  const [confirmReset, setConfirmReset] = useState(false);
+  const words = { click: t("hotkeys.mouse.click"), dblclick: t("hotkeys.mouse.dblclick"), rightclick: t("hotkeys.mouse.rightclick") };
+  const clash = conflicts(bindings);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (capture && !MOUSE_ACTIONS.has(capture)) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.code === "Escape") { setCapture(null); return; }
+        const b = keyBinding(e);
+        if (b) { onBindings({ ...bindings, [capture]: b }); setCapture(null); }
+        return;
+      }
+      if (e.code === "Escape") { if (capture) setCapture(null); else onClose(); }
+    };
+    window.addEventListener("keydown", k, true);
+    return () => window.removeEventListener("keydown", k, true);
+  }, [capture, bindings, onBindings, onClose]);
+
+  const mouseCapture = (trigger: "dblclick" | "click" | "rightclick") => (e: RMouseEvent) => {
+    if (!capture || !MOUSE_ACTIONS.has(capture)) return;
+    e.preventDefault();
+    if (trigger === "click" && !(e.altKey || e.ctrlKey || e.shiftKey)) return; // a plain click is for normal use
+    if (trigger === "dblclick" && !(e.altKey || e.ctrlKey || e.shiftKey)) return; // plain double click = back to live
+    onBindings({ ...bindings, [capture]: mouseBinding(e, trigger) });
+    setCapture(null);
+  };
+
+  const savePresets = () => {
+    const v = draftPresets.map((x) => +x.replace(",", "."));
+    if (v.every((x) => x > 0 && x <= 10_000_000)) onPresets(v);
+    else setDraftPresets(presets.map(String));
+  };
+
+  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["hotkeys", t("hotkeys.title")], ["demo", t("settings.tab.demo")]];
+  return (
+    <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
+        <div className="modal-head"><h2>{t("settings.title")}</h2><button type="button" className="ghost" onClick={onClose} aria-label={t("settings.close")}>×</button></div>
+        <div className="modal-body">
+          <div className="modal-tabs" role="tablist">
+            {tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => { setTab(k); setCapture(null); }}>{label}</button>)}
+          </div>
+          <div className="modal-pane">
+            {tab === "general" && (
+              <div className="form">
+                <label>{t("settings.language")}
+                  <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>{LOCALES.map((l) => <option key={l} value={l}>{LOCALE_LABELS[l]}</option>)}</select>
+                </label>
+                <label>{t("settings.theme")}
+                  <select className="theme-select" value={themeSetting} onChange={(e) => onTheme(e.target.value as ThemeSetting)}>
+                    {(["dark", "light", "system"] as const).map((th) => <option key={th} value={th}>{t(`settings.theme.${th}`)}</option>)}
+                  </select>
+                </label>
+              </div>
+            )}
+            {tab === "trading" && (
+              <div className="form">
+                <p className="muted small">{t("settings.presets_hint")}</p>
+                <div className="preset-edit">
+                  {draftPresets.map((v, i) => <input key={i} inputMode="decimal" aria-label={t("settings.preset", { n: i + 1 })} value={v}
+                    onChange={(e) => setDraftPresets((d) => d.map((x, j) => (j === i ? e.target.value : x)))} onBlur={savePresets} />)}
+                </div>
+              </div>
+            )}
+            {tab === "hotkeys" && (
+              <div className="hk">
+                <p className="muted small">{t("hotkeys.help")}</p>
+                <table className="tbl">
+                  <tbody>{ACTIONS.map((a) => (
+                    <tr key={a} className={clash.has(a) ? "clash" : ""}>
+                      <td>{t(`hotkeys.action.${a}`)}</td>
+                      <td className="r">
+                        {capture === a
+                          ? <span className="capture" onClick={mouseCapture("click")} onDoubleClick={mouseCapture("dblclick")} onContextMenu={mouseCapture("rightclick")}>
+                              {MOUSE_ACTIONS.has(a) ? t("hotkeys.capture_mouse") : t("hotkeys.capture_key")}
+                            </span>
+                          : <kbd>{bindingLabel(bindings[a], words)}</kbd>}
+                      </td>
+                      <td className="r"><button type="button" className="ghost small" onClick={() => setCapture(capture === a ? null : a)}>{capture === a ? t("hotkeys.cancel") : t("hotkeys.change")}</button></td>
+                    </tr>))}</tbody>
+                </table>
+                {clash.size > 0 && <p className="bad small">{t("hotkeys.conflict")}</p>}
+                <button type="button" className="ghost small" onClick={() => onBindings({ ...DEFAULT_BINDINGS })}>{t("hotkeys.reset")}</button>
+              </div>
+            )}
+            {tab === "demo" && demo && (
+              <div className="form">
+                <p>{t("settings.demo_start", { amount: fmtMoney(locale, demo.start.amount, "0.01"), asset: demo.start.asset })}</p>
+                <p className="muted small">{t("demo.fees", { maker: `${+demo.fees.maker * 100}%`, taker: `${+demo.fees.taker * 100}%` })}</p>
+                {confirmReset
+                  ? <div className="row"><span className="small">{t("demo.reset_confirm", { amount: fmtMoney(locale, demo.start.amount, "0.01"), asset: demo.start.asset })}</span>
+                      <button type="button" className="ghost small bad" onClick={() => { setConfirmReset(false); onDemoReset(); }}>{t("demo.reset_yes")}</button>
+                      <button type="button" className="ghost small" onClick={() => setConfirmReset(false)}>{t("demo.reset_no")}</button></div>
+                  : <button type="button" className="ghost small" onClick={() => setConfirmReset(true)}>{t("demo.reset")}</button>}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

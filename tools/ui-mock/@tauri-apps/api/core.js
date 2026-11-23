@@ -10,11 +10,11 @@ for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, q
 window.__invokes = [];
 // tiny demo engine for UI tests (the real one is Rust, see execution-engine tests)
 const demo = { usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0 };
+const ord = (o, status) => ({ id: o.id, product: "BTC-USD", side: o.side, type: o.type, price: o.price === null ? null : String(o.price), size: String(o.size), filled: status === "filled" ? String(o.size) : "0", avg: status === "filled" ? String(o.price ?? 60720) : null, fees: "0", status, ts: 1795377000000 });
 const demoJson = () => JSON.stringify({ v: 1, start: { asset: "USD", amount: "10000" }, fees: { maker: "0.005", taker: "0.009" },
-  balances: [{ asset: "BTC", total: String(demo.btc), available: String(demo.btc) }, { asset: "USD", total: demo.usd.toFixed(2), available: (demo.usd - demo.open.reduce((a, o) => a + o.price * o.size * 1.009, 0)).toFixed(2) }],
-  positions: demo.btc > 0 ? [{ product: "BTC-USD", qty: String(demo.btc), cost: (demo.btc * 60720 * 1.009).toFixed(2), realized: "0" }] : [],
-  open: demo.open.map((o) => ({ id: o.id, product: "BTC-USD", side: "buy", type: "limit", price: String(o.price), size: String(o.size), filled: "0", avg: null, fees: "0", status: "open", ts: 1795377000000 })),
-  closed: [], fills: demo.fills, version: demo.version });
+  balances: [{ asset: "BTC", total: String(demo.btc), available: String(demo.btc) }, { asset: "USD", total: demo.usd.toFixed(2), available: demo.usd.toFixed(2) }],
+  positions: [{ product: "BTC-USD", qty: String(demo.btc), cost: (demo.btc * 60720).toFixed(2), realized: "1.25" }],
+  open: demo.open.map((o) => ord(o, "open")), closed: demo.closed, fills: demo.fills, version: demo.version });
 export async function invoke(cmd, args) {
   window.__invokes.push([cmd, args ?? null]);
   if (cmd === "venues") return JSON.stringify([
@@ -26,13 +26,19 @@ export async function invoke(cmd, args) {
     const size = +args.size, price = args.kind === "limit" ? +args.price : 60720;
     if (!(size > 0)) throw "size_too_small";
     if (price * size * 1.009 > demo.usd) throw "insufficient_funds";
-    if (args.kind === "market") { demo.usd -= price * size * 1.009; demo.btc += size; demo.fills.unshift({ order_id: demo.next++, product: "BTC-USD", side: "buy", price: "60720", size: String(size), fee: (price * size * 0.009).toFixed(8), liquidity: "taker", ts: 1795377000000 }); }
-    else demo.open.push({ id: demo.next++, price, size });
+    const o = { id: demo.next++, side: args.side, type: args.kind, price: args.kind === "limit" ? price : null, size };
+    if (args.kind === "market") {
+      if (args.side === "buy") { demo.usd -= price * size * 1.009; demo.btc += size; } else { demo.usd += price * size * 0.991; demo.btc -= size; }
+      demo.closed.unshift(ord(o, "filled"));
+      demo.fills.unshift({ order_id: o.id, product: "BTC-USD", side: args.side, price: "60720", size: String(size), fee: (price * size * 0.009).toFixed(8), liquidity: "taker", ts: 1795377000000 });
+    } else demo.open.push(o);
     demo.version++; return demoJson();
   }
+  if (cmd === "demo_move") { const o = demo.open.find((x) => x.id === args.id); if (!o) throw "unknown_order"; o.price = +args.price; o.id = demo.next++; return demoJson(); }
+  if (cmd === "demo_panic") { demo.open = []; if (demo.btc > 0) { demo.usd += demo.btc * 60719 * 0.991; demo.btc = 0; } return demoJson(); }
   if (cmd === "demo_cancel") { demo.open = demo.open.filter((o) => o.id !== args.id); return demoJson(); }
-  if (cmd === "demo_cancel_all") { demo.open = []; return demoJson(); }
-  if (cmd === "demo_reset") { Object.assign(demo, { usd: 10000, btc: 0, open: [], fills: [] }); return demoJson(); }
+  if (cmd === "demo_cancel_all") { demo.open.forEach((o) => demo.closed.unshift(ord(o, "cancelled"))); demo.open = []; return demoJson(); }
+  if (cmd === "demo_reset") { Object.assign(demo, { usd: 10000, btc: 0, open: [], fills: [], closed: [] }); return demoJson(); }
   if (cmd === "set_chart_mode" && window.__snapCb && window.__baseSnap) {
     const mode = args.mode, base = window.__baseSnap;
     let extra = { chart_mode: mode, candles: base.candles, bar_times: [], ticks: [] };

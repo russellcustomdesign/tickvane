@@ -4,6 +4,8 @@ import { SettingsStore, APP_SETTINGS, type SettingsBackend } from "../blocks/set
 import { invoke } from "@tauri-apps/api/core";
 import { App } from "./App.tsx";
 import { DEFAULT_LAYOUT, isLayout } from "./layout.ts";
+import { DEFAULT_SIZE_PRESETS, isPresets, isTabs } from "./trading.ts";
+import { DEFAULT_BINDINGS, isBindings } from "./hotkeys.ts";
 import "./styles.css";
 
 // Settings live in %APPDATA%\Tickvane\settings.json (Rust side, atomic writes, backups).
@@ -39,6 +41,11 @@ async function start() {
       { name: "lastVenue", default: "", validate: (v): v is string => typeof v === "string" && v.length <= 32 },
       { name: "lastProduct", default: "BTC-USD", validate: (v): v is string => typeof v === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(v) },
       { name: "layout", default: () => ({ ...DEFAULT_LAYOUT }), validate: isLayout },
+      { name: "tabs", default: () => ["BTC-USD"], validate: isTabs },
+      { name: "sizePresets", default: () => [...DEFAULT_SIZE_PRESETS], validate: isPresets },
+      { name: "orderSize", default: 25, validate: (v): v is number => typeof v === "number" && v > 0 && v <= 10_000_000 },
+      { name: "orderType", default: "limit", validate: (v): v is string => v === "limit" || v === "market" },
+      { name: "hotkeys", default: () => ({ ...DEFAULT_BINDINGS }), validate: isBindings },
       { name: "favorites", default: () => ["BTC-USD", "ETH-USD"], validate: (v): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(x)) },
     ],
   });

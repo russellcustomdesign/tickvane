@@ -1,22 +1,28 @@
-// Block `workspace-shell` (M1 scope): top bar with venue, instrument, mode, data source, freshness, time zone;
-// chart, order book and trades panels. Trading controls arrive in M2.
+// Block `workspace-shell`: top bar (settings, venue, mode, data source), pair tabs, trading toolbar,
+// chart + order book + bottom tabs. Demo orders are placed on the chart / book with hotkeys (block chart-order-entry).
 import { useEffect, useRef, useState } from "react";
 import { DEFAULT_LAYOUT, fitLayout, KEEP, LIMITS, type Layout } from "./layout.ts";
 import { Splitter } from "./Splitter.tsx";
-import { LOCALES, LOCALE_LABELS, type Locale } from "../blocks/localization/index.ts";
 import { Chart } from "./Chart.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { OrderBook } from "./OrderBook.tsx";
 import { Trades } from "./Trades.tsx";
 import { setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus } from "./feed.ts";
 import { TickTape } from "./TickTape.tsx";
-import { DemoTicket } from "./DemoTicket.tsx";
 import { DemoTabs } from "./DemoTabs.tsx";
-import { useDemo } from "./demo.ts";
+import { demoApi, useDemo, type DemoState } from "./demo.ts";
+import { errorCode } from "./demo-logic.ts";
+import { PairTabs } from "./PairTabs.tsx";
+import { TradeBar } from "./TradeBar.tsx";
+import { HotkeyHints } from "./HotkeyHints.tsx";
+import { SettingsDialog } from "./SettingsDialog.tsx";
+import { findAction, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
+import { baseSize, nearestOrder, DEFAULT_SIZE_PRESETS } from "./trading.ts";
+import type { ChartLine, ChartMouse } from "./chartTrade.ts";
 import { PALETTES, type Palette, type ThemeSetting } from "./theme.ts";
 import { InstrumentPicker } from "./InstrumentPicker.tsx";
 import { priceSteps } from "./search.ts";
-import { latencyText, price, zoneName } from "./format.ts";
+import { latencyText, size as fmtSize, zoneName } from "./format.ts";
 import { useI18n } from "./i18n.tsx";
 import { LogoMark } from "./Logo.tsx";
 
@@ -33,11 +39,25 @@ function connLabel(t: (k: string, p?: Record<string, string | number>) => string
   }
 }
 
-export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout }: {
+export interface TradePrefs {
+  tabs: string[]; onCloseTab: (p: string) => void;
+  presets: number[]; onPresets: (p: number[]) => void;
+  orderSize: number; onOrderSize: (n: number) => void;
+  orderType: "limit" | "market"; onOrderType: (t: "limit" | "market") => void;
+  bindings: Bindings; onBindings: (b: Bindings) => void;
+}
+
+const NO_PREFS: TradePrefs = {
+  tabs: [], onCloseTab: () => undefined, presets: DEFAULT_SIZE_PRESETS, onPresets: () => undefined, orderSize: 25, onOrderSize: () => undefined,
+  orderType: "limit", onOrderType: () => undefined, bindings: DEFAULT_BINDINGS, onBindings: () => undefined,
+};
+
+export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
   venue: string; product: string; onProduct: (p: string) => void; onBack: () => void; timeZone: string;
   favorites: string[]; onToggleFavorite: (id: string) => void;
   themeSetting?: ThemeSetting; onTheme?: (t: ThemeSetting) => void; palette?: Palette;
   layout?: Layout; onLayout?: (l: Layout) => void;
+  prefs?: TradePrefs;
 }) {
   // panel sizes: dragged live here, saved to settings when the drag ends
   const grid = useRef<HTMLDivElement>(null);
@@ -54,10 +74,10 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const fit = fitLayout(live, gridSize.w, gridSize.h);
   const bookMax = Math.max(LIMITS.bookMin, Math.min(LIMITS.bookMax, gridSize.w - KEEP.chartW));
   const tradesMax = Math.max(LIMITS.tradesMin, Math.min(LIMITS.tradesMax, gridSize.h - KEEP.chartH));
-  const { t, locale, setLocale } = useI18n();
+  const { t, locale } = useI18n();
   const feed = useMarketFeed(product);
   const snap = feed.snapshot;
-  const [picked, setPicked] = useState<string | null>(null);
+  const [, setPicked] = useState<string | null>(null);
   const demo = useDemo();
   const { products, error: productsError } = useProducts();
   const info = products?.find((p) => p.id === product) ?? null;
@@ -83,6 +103,80 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   };
   const sideCheck = snap?.side_check;
 
+  // ---- demo trading from the chart / book with hotkeys
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [hintsOpen, setHintsOpen] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const msgTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flash = (ok: boolean, text: string) => {
+    setMsg({ ok, text });
+    if (msgTimer.current) clearTimeout(msgTimer.current);
+    msgTimer.current = setTimeout(() => setMsg(null), 5000);
+  };
+  const fail = (e: unknown) => flash(false, t(`demo.error.${errorCode(e)}`));
+  const done = (s: DemoState, text: string) => { demo.setState(s); flash(true, text); };
+  const base = product.split("-")[0] ?? "";
+  const priceText = (p: number) => {
+    const qi = info?.quote_inc ?? "0.01";
+    const dec = qi.includes(".") ? qi.length - qi.indexOf(".") - 1 : 0;
+    return p.toFixed(Math.min(12, dec + 2));
+  };
+  const placeAt = (side: "buy" | "sell", px: number) => {
+    if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
+    const ref = prefs.orderType === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
+    const sz = baseSize(prefs.orderSize, ref, info.base_inc);
+    if (sz === "0") { fail("size_too_small"); return; }
+    demoApi.place({ product, side, kind: prefs.orderType, price: prefs.orderType === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc })
+      .then((s) => done(s, t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${prefs.orderType}`) }))).catch(fail);
+  };
+  const moveAt = (side: "buy" | "sell", px: number) => {
+    const o = nearestOrder(demo.state?.open ?? [], product, side, px);
+    if (!o) { flash(false, t(side === "buy" ? "trade.no_buy_order" : "trade.no_sell_order")); return; }
+    if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
+    demoApi.move(o.id, priceText(px), info.base_inc, info.quote_inc).then((s) => done(s, t("trade.moved"))).catch(fail);
+  };
+  const cancelAll = () => demoApi.cancelAll(product).then((s) => done(s, t("trade.cancelled_all", { pair: product }))).catch(fail);
+  const panic = () => {
+    if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
+    demoApi.panic(product, info.base_inc, info.quote_inc).then((s) => done(s, t("trade.panic_done", { pair: product }))).catch(fail);
+  };
+  const onChartMouse: ChartMouse = (trigger, e, px) => {
+    const a = findAction(prefs.bindings, mouseBinding(e, trigger));
+    if (!a || !MOUSE_ACTIONS.has(a)) return false;
+    if (a === "buyLimit") placeAt("buy", px);
+    else if (a === "sellLimit") placeAt("sell", px);
+    else if (a === "moveBuy") moveAt("buy", px);
+    else if (a === "moveSell") moveAt("sell", px);
+    return true;
+  };
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keyRef.current = (e: KeyboardEvent) => {
+    if (settingsOpen) return;
+    const el = e.target as HTMLElement | null;
+    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+    const a = findAction(prefs.bindings, keyBinding(e));
+    if (!a || MOUSE_ACTIONS.has(a)) return;
+    e.preventDefault();
+    if (a === "hints") setHintsOpen((v) => !v);
+    else if (a === "cancelAll") cancelAll();
+    else if (a === "panic") panic();
+  };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+  const lines: ChartLine[] = [];
+  for (const o of demo.state?.open ?? []) {
+    if (o.product !== product || o.price === null) continue;
+    const rem = (+o.size - +o.filled).toFixed(8).replace(/\.?0+$/, "");
+    lines.push({ key: `o${o.id}`, price: +o.price, color: o.side === "buy" ? palette.up : palette.down, dashed: true, label: `${o.side === "buy" ? "B" : "S"} ${fmtSize(locale, rem)}` });
+  }
+  const pos = demo.state?.positions.find((p) => p.product === product && +p.qty > 0);
+  if (pos) lines.push({ key: "pos", price: +pos.cost / +pos.qty, color: palette.accent, label: t("trade.position_line", { size: fmtSize(locale, pos.qty) }) });
+  const mine = new Map<string, number>();
+  for (const o of demo.state?.open ?? []) if (o.product === product && o.price) mine.set(String(+o.price), (mine.get(String(+o.price)) ?? 0) + (+o.size - +o.filled));
+
   const fresh = snap?.freshness;
   const freshText = !fresh || fresh.state === "no_data" ? t("chart.waiting")
     : fresh.state === "fresh" ? t("app.freshness.fresh", { ms: latencyText(snap?.latency_ms) })
@@ -97,10 +191,10 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   return (
     <div className="workspace">
       <header className="topbar">
+        <button type="button" className="menu-btn" onClick={() => setSettingsOpen(true)} aria-label={t("settings.title")} title={t("settings.title")}>☰</button>
         <LogoMark size={24} />
         <button type="button" className="ghost" onClick={onBack}>← {t("workspace.back")}</button>
         <span className="venue-name">{venue === "coinbase" ? "Coinbase Advanced" : venue}</span>
-        <InstrumentPicker current={product} products={products} error={productsError} favorites={favorites} onPick={onProduct} onToggleFavorite={onToggleFavorite} />
         <span className="chip chip-market">{t("market.spot")}</span>
         <span className="chip chip-demo" title={t("app.mode.demo")}>● {t("app.mode.demo")}</span>
         <span className="chip chip-muted">{t("app.mode.manual")}</span>
@@ -113,13 +207,13 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <span>{t("app.preview_notice")}</span>
         <span className="spacer" />
         <span>{t("app.timezone", { zone: zoneName(locale, timeZone) })}</span>
-        <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)} aria-label={t("settings.language")}>
-          {LOCALES.map((l) => <option key={l} value={l}>{LOCALE_LABELS[l]}</option>)}
-        </select>
-        <select className="theme-select" value={themeSetting} onChange={(e) => onTheme?.(e.target.value as ThemeSetting)} aria-label={t("settings.theme")}>
-          {(["dark", "light", "system"] as const).map((th) => <option key={th} value={th}>{t(`settings.theme.${th}`)}</option>)}
-        </select>
       </div>
+
+      <PairTabs tabs={prefs.tabs.length ? prefs.tabs : [product]} active={product} onSelect={onProduct} onClose={prefs.onCloseTab}
+        adder={<InstrumentPicker current={product} products={products} error={productsError} favorites={favorites} onPick={onProduct} onToggleFavorite={onToggleFavorite} label="+" buttonTitle={t("tabs.add")} />} />
+
+      <TradeBar quote={quote} presets={prefs.presets} size={prefs.orderSize} onSize={prefs.onOrderSize} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
+        onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} />
 
       <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
         <Splitter orientation="vertical" className="split-book" direction={-1} value={fit.bookW} min={LIMITS.bookMin} max={bookMax}
@@ -135,7 +229,6 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
               {modeOptions.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select>
             <span className="muted small">{t("chart.source_latency", { source: "Coinbase WebSocket", ms: latencyText(snap?.latency_ms) })}</span>
-            {picked && <span className="muted small">↔ {price(locale, picked)}</span>}
             <span className="spacer" />
             <span className="small"><span className="muted">{t("workspace.conn.book")}:</span> <span className={book.cls}>{book.text}</span></span>
             <span className="small"><span className="muted">{t("workspace.conn.trades")}:</span> <span className={trades.cls}>{trades.text}</span></span>
@@ -151,22 +244,27 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
             {ticksShown
               ? <TickTape key="ticks" ticks={feed.ticks} bids={snap?.book.bids ?? []} asks={snap?.book.asks ?? []} depth={feed.depth} locale={locale} timeZone={timeZone} palette={palette}
-                  overlay={feed.ticks.length === 0 ? t("chart.waiting") : null} labels={tapeLabels} minNotional={minNotional} />
+                  overlay={feed.ticks.length === 0 ? t("chart.waiting") : null} labels={tapeLabels} minNotional={minNotional} lines={lines} onChartMouse={onChartMouse} />
               : <Chart key={feed.mode === "candles" ? "candles" : "bars"} candles={feed.candles} version={feed.candlesVersion} locale={locale} timeZone={timeZone}
                   overlay={feed.mode === "candles" ? overlay : (feed.candles.length === 0 ? t("chart.waiting") : null)}
-                  incompleteLabel={t("chart.incomplete_bar")} palette={palette} barTimes={feed.mode === "candles" ? undefined : feed.barTimes} />}
+                  incompleteLabel={t("chart.incomplete_bar")} palette={palette} barTimes={feed.mode === "candles" ? undefined : feed.barTimes}
+                  lines={lines} onChartMouse={onChartMouse} />}
+            {hintsOpen && <HotkeyHints bindings={prefs.bindings} onClose={() => setHintsOpen(false)} />}
           </ErrorBoundary>
         </section>
-        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} /></ErrorBoundary>
+        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onChartMouse} mine={mine} /></ErrorBoundary>
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
-          <section className="panel trades bottom" aria-label={t("demo.ticket.title")}>
-            <DemoTicket product={product} state={demo.state} onState={demo.setState} picked={picked}
-              bestBid={snap?.book.bids[0]?.[0] ?? null} bestAsk={snap?.book.asks[0]?.[0] ?? null} baseInc={info?.base_inc ?? null} quoteInc={info?.quote_inc ?? null} />
-            <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone}
+          <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
+            <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}
               trades={<Trades trades={snap?.trades ?? []} timeZone={timeZone} embedded />} />
           </section>
         </ErrorBoundary>
       </div>
+      {settingsOpen && (
+        <SettingsDialog onClose={() => setSettingsOpen(false)} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
+          presets={prefs.presets} onPresets={prefs.onPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}
+          demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)} />
+      )}
     </div>
   );
 }

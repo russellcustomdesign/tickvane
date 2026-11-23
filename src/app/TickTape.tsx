@@ -9,6 +9,7 @@ import type { Locale } from "../blocks/localization/index.ts";
 import { chartPrice, clock, scaleOf } from "./format.ts";
 import { buildSlots, compact, dotRadius, niceStep, quantile, walls, type Slot, type WireTick } from "./tape.ts";
 import type { Palette } from "./theme.ts";
+import type { ChartLine, ChartMouse } from "./chartTrade.ts";
 
 export interface TapeLabels { buy: string; sell: string; trades: (n: number) => string; live: string; hint: string; chart: string; history: (n: number, since: string) => string; zoomIn: string; zoomOut: string }
 
@@ -23,6 +24,9 @@ interface Props {
   labels: TapeLabels;
   /** Deep book (whole book around mid, grouped); falls back to `bids` / `asks`. */
   depth?: { step: string; bids: [string, string][]; asks: [string, string][] } | null;
+  /** own orders / position lines */
+  lines?: ChartLine[];
+  onChartMouse?: ChartMouse;
   /** Trades below this value (price × size, quote currency) are drawn as faint specks. */
   minNotional?: number;
 }
@@ -44,13 +48,14 @@ export function TickTape(props: Props) {
   const mouse = useRef<{ x: number; y: number } | null>(null);
   const drag = useRef<{ x: number; offset: number } | null>(null);
   const raf = useRef(0);
+  const geo = useRef<{ priceT: number; priceB: number; lo: number; hi: number; plotR: number } | null>(null);
   const [live, setLive] = useState(true);
 
   const render = useCallback(() => {
     raf.current = 0;
     const c = cv.current, box = wrap.current;
     if (!c || !box) return;
-    const { ticks, bids, asks, depth, locale, timeZone, palette: P, labels, minNotional = 0 } = data.current;
+    const { ticks, bids, asks, depth, locale, timeZone, palette: P, labels, minNotional = 0, lines = [] } = data.current;
     const w = box.clientWidth, h = box.clientHeight;
     if (w < 50 || h < 50) return;
     const dpr = window.devicePixelRatio || 1;
@@ -97,6 +102,7 @@ export function TickTape(props: Props) {
     lo = centre - half; hi = centre + half;
     const yOf = (p: number) => priceT + ((hi - p) / (hi - lo)) * (priceB - priceT);
     const pOf = (y: number) => hi - ((y - priceT) / (priceB - priceT)) * (hi - lo);
+    geo.current = { priceT, priceB, lo, hi, plotR };
     const lastTick = ticks[ticks.length - 1];
     const digits = lastTick ? scaleOf(lastTick[2]) : 2;
 
@@ -219,6 +225,19 @@ export function TickTape(props: Props) {
       label(chartPrice(locale, +lastTick[2], digits), y, col);
     }
 
+    // own orders and position: lines across the tape and the book, label at the left of the book
+    g.font = "600 " + FONT;
+    for (const ln of lines) {
+      if (ln.price < lo || ln.price > hi) continue;
+      const y = Math.round(yOf(ln.price)) + 0.5;
+      g.strokeStyle = ln.color; g.lineWidth = 1.5; g.setLineDash(ln.dashed ? [6, 4] : []);
+      g.beginPath(); g.moveTo(0, y); g.lineTo(plotR + bookW, y); g.stroke(); g.setLineDash([]); g.lineWidth = 1;
+      const tw = g.measureText(ln.label).width + 10;
+      g.fillStyle = ln.color; g.fillRect(plotR - tw - 2, y - 9, tw, 18);
+      g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(ln.label, plotR - tw + 3, y);
+    }
+    g.font = FONT;
+
     // crosshair + column details
     const m = mouse.current;
     if (m && m.x < plotR && m.y > priceT && m.y < volB) {
@@ -278,7 +297,7 @@ export function TickTape(props: Props) {
     setLive(v.offset === 0);
     schedule();
   }, [schedule]);
-  useEffect(schedule, [props.ticks, props.bids, props.asks, props.depth, props.palette, props.locale, props.timeZone, schedule]);
+  useEffect(schedule, [props.ticks, props.bids, props.asks, props.depth, props.lines, props.palette, props.locale, props.timeZone, schedule]);
 
   useEffect(() => {
     const box = wrap.current, c = cv.current;
@@ -303,6 +322,15 @@ export function TickTape(props: Props) {
   }, [schedule, zoom]);
 
   const pos = (e: RMouseEvent) => { const r = cv.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  /** Hotkey trading: price under the mouse, only inside the tape's price area. */
+  const trade = (trigger: "dblclick" | "click" | "rightclick", e: RMouseEvent) => {
+    const g = geo.current, h = props.onChartMouse;
+    if (!g || !h) return false;
+    const p = pos(e);
+    if (p.y < g.priceT || p.y > g.priceB || p.x > g.plotR + 300) return false;
+    const price = g.hi - ((p.y - g.priceT) / (g.priceB - g.priceT)) * (g.hi - g.lo);
+    return h(trigger, e, price);
+  };
   const toLive = () => { view.current.offset = 0; view.current.yz = 1; setLive(true); schedule(); };
 
   return (
@@ -321,7 +349,9 @@ export function TickTape(props: Props) {
         onMouseDown={(e) => { drag.current = { x: pos(e).x, offset: view.current.offset }; }}
         onMouseUp={() => { drag.current = null; }}
         onMouseLeave={() => { drag.current = null; mouse.current = null; schedule(); }}
-        onDoubleClick={toLive} />
+        onDoubleClick={(e) => { if (!trade("dblclick", e)) toLive(); }}
+        onClick={(e) => { if (e.altKey || e.ctrlKey || e.shiftKey) trade("click", e); }}
+        onContextMenu={(e) => { e.preventDefault(); trade("rightclick", e); }} />
       <div className="tape-zoom">
         <button type="button" onClick={() => zoom(1 / 1.6)} aria-label={props.labels.zoomOut} title={props.labels.zoomOut}>−</button>
         <button type="button" onClick={() => zoom(1.6)} aria-label={props.labels.zoomIn} title={props.labels.zoomIn}>+</button>

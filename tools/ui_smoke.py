@@ -32,6 +32,12 @@ CLIP_JS = """() => [...document.querySelectorAll('button, .chip, .meta, h1, h2, 
 from playwright.sync_api import sync_playwright
 screens = sys.argv[sys.argv.index("--screens") + 1] if "--screens" in sys.argv else None
 problems, results = [], {}
+def set_theme(pg, v):
+    pg.click(".menu-btn"); pg.wait_for_timeout(60)
+    pg.select_option(".modal .theme-select", v); pg.wait_for_timeout(60)
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
+
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome")
     for loc, label in [("en-US", "English"), ("ru-RU", "Русский"), ("es-US", "Español")]:
@@ -45,7 +51,7 @@ with sync_playwright() as p:
         if screens: pg.screenshot(path=f"{screens}/welcome-{loc}.png")
         pg.click("button.primary:not([disabled])"); pg.wait_for_timeout(500)
         clipped += pg.evaluate(CLIP_JS)
-        pg.click(".picker-btn"); pg.wait_for_timeout(100)
+        pg.click(".pairtabs .picker-btn"); pg.wait_for_timeout(100)
         dom_rows = pg.locator(".picker-row").count()
         pg.evaluate("document.querySelector('.picker-list').scrollTop = 1e9"); pg.wait_for_timeout(100)
         last_visible = pg.locator(".picker-row", has_text="T799-USDC").count()
@@ -71,7 +77,7 @@ with sync_playwright() as p:
             if pg.locator(".crash").count(): modes_ok = False
             if screens and m == "n_trades:100": pg.screenshot(path=f"{screens}/ntrades-{loc}.png")
             if m == "ticks":
-                pg.select_option(".theme-select", "dark"); pg.wait_for_timeout(80)
+                set_theme(pg, "dark")
                 pg.mouse.move(500, 400); pg.wait_for_timeout(80)
                 if screens: pg.screenshot(path=f"{screens}/ticks-all-{loc}.png")
                 pg.mouse.move(880, 300)
@@ -89,10 +95,10 @@ with sync_playwright() as p:
                 pg.select_option(".tape-filter", "1000"); pg.wait_for_timeout(60)
                 pg.mouse.move(500, 400); pg.wait_for_timeout(80)
                 if screens: pg.screenshot(path=f"{screens}/ticks-{loc}.png")
-                pg.select_option(".theme-select", "light"); pg.wait_for_timeout(120)
+                set_theme(pg, "light")
                 if pg.evaluate("document.documentElement.dataset.theme") != "light": modes_ok = False
                 if screens: pg.screenshot(path=f"{screens}/ticks-light-{loc}.png")
-                pg.select_option(".theme-select", "dark"); pg.wait_for_timeout(60)
+                set_theme(pg, "dark")
         clipped += pg.evaluate(CLIP_JS)
         # drag the book divider 120 px left: the book grows, the size is saved in settings
         box = pg.locator(".split-book").bounding_box()
@@ -114,26 +120,54 @@ with sync_playwright() as p:
         book_ok = book_rows == 100 and abs((asks_box["y"] + asks_box["height"]) - (best_ask["y"] + best_ask["height"])) < 2 and pg.locator(".book-row.big").count() >= 1
         pg.locator(".bids").hover(); pg.mouse.wheel(0, 600); pg.wait_for_timeout(60)
         book_ok = book_ok and pg.evaluate("document.querySelector('.bids').scrollTop") > 0
-        # demo trading: market buy → fill; limit buy from a clicked book price → open order → cancel; too big → error
-        pg.evaluate("window.__demoReset && window.__demoReset()")
-        pg.fill(".ticket input[name=size]", "0.01")
-        pg.click(".ticket .seg.small button >> nth=1"); pg.click(".ticket .submit"); pg.wait_for_timeout(120)
-        demo_ok = pg.locator(".ticket [role=status].ok").count() == 1
-        pg.click(".tabbar button >> nth=2"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".tbl tbody tr").count() >= 1
-        pg.click(".bids .book-row >> nth=3"); pg.wait_for_timeout(60)
-        demo_ok = demo_ok and pg.input_value(".ticket input[name=price]") != ""
-        pg.click(".ticket .submit"); pg.wait_for_timeout(120)
-        pg.click(".tabbar button >> nth=1"); pg.wait_for_timeout(60)
-        demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() == 1
-        if screens: pg.screenshot(path=f"{screens}/demo-orders-{loc}.png")
-        pg.click(".tabbody .tbl button"); pg.wait_for_timeout(120)
+        # chart / book trading with hotkeys
+        tab = lambda name: pg.click(f".tabbar button >> nth={['balance','orders','closed','alerts','reports','trades'].index(name)}")
+        demo_ok = pg.locator(".tradebar .presets button.on").count() == 1
+        pg.locator(".bids .book-row").nth(5).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
+        tab("orders"); pg.wait_for_timeout(60)
+        demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() == 1 and pg.locator(".book-row.mine").count() == 1
+        demo_ok = demo_ok and pg.locator(".tradebar [role=status].ok").count() == 1
+        p0 = pg.locator(".tabbody .tbl tbody tr td").nth(4).inner_text()
+        pg.locator(".bids .book-row").nth(9).click(modifiers=["Alt"]); pg.wait_for_timeout(150)
+        p1 = pg.locator(".tabbody .tbl tbody tr td").nth(4).inner_text()
+        demo_ok = demo_ok and p0 != p1
+        if screens: pg.screenshot(path=f"{screens}/hotkey-order-{loc}.png")
+        pg.keyboard.press("Alt+KeyC"); pg.wait_for_timeout(150)
         demo_ok = demo_ok and pg.locator(".tabbody .tbl").count() == 0
-        pg.fill(".ticket input[name=size]", "100"); pg.click(".ticket .submit"); pg.wait_for_timeout(120)
-        demo_ok = demo_ok and pg.locator(".ticket [role=status].bad").count() == 1
-        pg.click(".tabbar button >> nth=3"); pg.wait_for_timeout(60)
+        pg.select_option(".tradebar select", "market")
+        pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"]); pg.wait_for_timeout(150)
+        tab("closed"); pg.wait_for_timeout(60)
+        demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() >= 2
+        pg.keyboard.press("Alt+KeyP"); pg.wait_for_timeout(150)
+        demo_ok = demo_ok and "panic" not in (pg.locator(".tradebar [role=status].bad").all_inner_texts() or [""])[0].lower()
+        tab("reports"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".report-totals").count() == 1
+        tab("alerts"); pg.wait_for_timeout(30)
+        tab("balance"); pg.wait_for_timeout(60)
         if screens: pg.screenshot(path=f"{screens}/demo-balance-{loc}.png")
-        pg.click(".bal-foot button"); pg.click(".bal-foot button.bad"); pg.wait_for_timeout(120)
-        pg.click(".tabbar button >> nth=0")
+        pg.select_option(".tradebar select", "limit")
+        pg.keyboard.press("Control+Shift+Slash"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".hints").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/hints-{loc}.png")
+        pg.keyboard.press("Control+Shift+Slash"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".hints").count() == 0
+        # settings: rebind "cancel all" to Alt+X
+        pg.click(".menu-btn"); pg.wait_for_timeout(60)
+        pg.click(".modal-tabs button >> nth=2"); pg.wait_for_timeout(60)
+        pg.click(".hk tbody tr >> nth=5 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
+        if screens: pg.screenshot(path=f"{screens}/settings-hotkeys-{loc}.png")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
+        saved = pg.evaluate("localStorage.getItem('ctt.settings') || ''")
+        demo_ok = demo_ok and "alt+KeyX" in saved and pg.locator(".modal").count() == 0
+        # pair tabs: add ETH-USD, then close it
+        pg.click(".pairtabs .picker-btn"); pg.fill("#instrument-search", "eth"); pg.keyboard.press("Enter"); pg.wait_for_timeout(150)
+        demo_ok = demo_ok and pg.locator(".pairtab").count() == 2 and "ETH" in pg.locator(".pairtab.on").inner_text()
+        pg.click(".pairtab.on .pairtab-x"); pg.wait_for_timeout(150)
+        demo_ok = demo_ok and pg.locator(".pairtab").count() == 1 and "BTC" in pg.locator(".pairtab.on").inner_text()
+        # candle chart: Ctrl + double click places a buy at the clicked price; its line is drawn
+        pg.locator(".chart-panel .chart-canvas").first.dblclick(modifiers=["Control"], position={"x": 300, "y": 120}); pg.wait_for_timeout(150)
+        tab("orders"); pg.wait_for_timeout(60)
+        demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() == 1 and pg.evaluate("(window.__priceLines || []).length") >= 1
+        pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(150)
+        demo_ok = demo_ok and pg.locator(".tabbody .tbl").count() == 0
+        tab("trades")
         clipped += pg.evaluate(CLIP_JS)
         invokes = pg.evaluate("window.__invokes")
         if screens: pg.screenshot(path=f"{screens}/workspace-{loc}.png")

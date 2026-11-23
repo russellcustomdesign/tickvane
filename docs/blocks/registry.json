@@ -270,7 +270,8 @@
         "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
         "2026-11-22: branded Tickvane (icons from logo variant 2, productName, window title \"Tickvane — Preview\", identifier com.tickvane.desktop)",
         "2026-11-22: resizable panels: drag the dividers (order book width, trades height), arrow keys, double-click resets; sizes saved in settings (ui.layout) and fitted to the window so the chart keeps 380×160 px. Tests: layout validation/fit; smoke drags both dividers and checks saved settings in 3 languages.",
-        "2026-11-22: owner PC: installed build, panel sizes saved (bookW 324, tradesH 202) and restored after restart. PASS."
+        "2026-11-22: owner PC: installed build, panel sizes saved (bookW 324, tradesH 202) and restored after restart. PASS.",
+        "2026-11-22: settings button (☰) with dialog: General (language, theme), Trading (size buttons), Hotkeys, Demo account; open pairs as tabs (+ from search, × to close, saved); trading bar (size in quote currency, order type, cancel all, panic, hints); order form removed at owner request."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -461,7 +462,8 @@
         "S4: node:test 8/8 incl. restart persistence, migration, corrupted file, ordered writes; a test found and fixed a bug (migrated file was not re-saved)",
         "Owner Windows 11 PC 2026-11-22: npm run check green with settings (TS 23/23), no DEP0205 warnings after tsx 4.23.12",
         "2026-11-22: file backend: %APPDATA%\\Tickvane\\settings.json written atomically (temp file + rename), max 1 MiB, unreadable files backed up to backups/ (newest 5 kept); first start moves settings from the old webview storage into the file. Rust tests storage-audit settings_file 3/3. App commands settings_read/write/backup/dir — awaiting owner PC check.",
-        "2026-11-22: owner PC: %APPDATA%\\Tickvane\\settings.json present with theme, last venue/product, layout, favorites; survives restart. PASS."
+        "2026-11-22: owner PC: %APPDATA%\\Tickvane\\settings.json present with theme, last venue/product, layout, favorites; survives restart. PASS.",
+        "2026-11-22: new ui settings: tabs, sizePresets, orderSize, orderType, hotkeys (validated)."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -2029,7 +2031,8 @@
       "prompt_path": "docs/blocks/orders-positions/PROMPT.md",
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
-        "2026-11-22: demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages."
+        "2026-11-22: demo UI: order ticket (buy/sell, limit/market, 25–100 % amount, fee-inclusive estimate, click a book price to fill the price), tabs Market trades / Orders (cancel, cancel all) / My fills / Balance (balances, position, average cost, unrealized for the open pair, realized, reset with confirmation). Smoke: market buy, limit from book click, cancel, rejection message, reset — 3 languages.",
+        "2026-11-22: bottom tabs per owner: Balance, Orders (active), Closed orders, Alerts (signals from strategies/scanner — empty until M3), Reports (per pair: buys/sells, volume, fees, realized), Market trades."
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -2122,8 +2125,10 @@
       "master_sections": [
         "5"
       ],
-      "stage": "S1",
-      "flags": [],
+      "stage": "S3",
+      "flags": [
+        "needs-review"
+      ],
       "max_stage": "S6",
       "responsibility": "Context menu, hotkeys and presets on the chart; preview of fees, slippage, price and size; draggable order lines; reflects real results including fills during edits.",
       "contract": [
@@ -2148,20 +2153,27 @@
       ],
       "prompt_path": "docs/blocks/chart-order-entry/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-22: owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy, Shift+double click sell (limit at the clicked price or market, per trading bar), Alt+click / Alt+right click move the nearest own buy / sell order, Alt+C cancel all of the pair, Alt+P panic (cancel + sell all at market), Ctrl+Shift+/ hints; all rebindable in Settings → Hotkeys (conflict warning, reset). Works on candle chart, tick tape and order book; own orders and position drawn as lines, own levels marked in the book. Engine move_order/panic + 2 Rust tests; TS hotkey tests; smoke places/moves/cancels from book and chart, rebinds a key."
       ],
-      "last_change": "2026-11-19",
+      "last_change": "2026-11-22",
       "history": [
         {
           "date": "2026-11-19",
           "stage": "S1",
           "note": "Block prompt and draft contract written (prompt pack v2)."
+        },
+        {
+          "date": "2026-11-22",
+          "stage": "S3",
+          "note": "owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy,"
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Not yet compiled/verified on owner PC.",
+        "TP/SL brackets and their hotkeys: next step (owner decision)."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check; then TP/SL"
     },
     {
       "id": "emergency-controls",

@@ -155,3 +155,32 @@ test("demo money display: quote decimals, rounded down", async () => {
   assert.equal(fmtMoney("en-US", "10000", "0.01"), "10,000.00");
   assert.equal(fmtMoney("en-US", "0.129", null), "0.12");
 });
+
+test("hotkeys: defaults like the owner's terminal, matching, conflicts, labels", async () => {
+  const h = await import("../hotkeys.ts");
+  const m = (ctrl: boolean, shift: boolean, alt: boolean) => ({ ctrlKey: ctrl, shiftKey: shift, altKey: alt });
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(true, false, false), "dblclick")), "buyLimit");
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, true, false), "dblclick")), "sellLimit");
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, false, true), "rightclick")), "moveSell");
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, false, false), "dblclick")), null, "plain double click stays 'back to live'");
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.keyBinding({ ...m(false, false, true), code: "KeyP" })), "panic");
+  assert.equal(h.keyBinding({ ...m(true, false, false), code: "ControlLeft" }), null);
+  assert.equal(h.isBindings(h.DEFAULT_BINDINGS), true);
+  assert.equal(h.isBindings({ ...h.DEFAULT_BINDINGS, panic: "alt+click" }), false, "a key action cannot take a mouse binding");
+  assert.deepEqual([...h.conflicts({ ...h.DEFAULT_BINDINGS, cancelAll: "alt+KeyP" })].sort(), ["cancelAll", "panic"]);
+  assert.equal(h.bindingLabel("ctrl+shift+Slash", { click: "Click", dblclick: "Double click", rightclick: "Right click" }), "Ctrl + Shift + /");
+  assert.equal(h.bindingLabel("alt+rightclick", { click: "Click", dblclick: "Double click", rightclick: "Right click" }), "Alt + Right click");
+});
+
+test("trading helpers: size from USD, nearest order, pair tabs", async () => {
+  const t = await import("../trading.ts");
+  assert.equal(t.baseSize(25, 60000, "0.00000001"), "0.00041666");
+  assert.equal(t.baseSize(25, 0, "0.01"), "0");
+  const os = [{ id: 1, product: "BTC-USD", side: "buy", price: "100" }, { id: 2, product: "BTC-USD", side: "buy", price: "90" }, { id: 3, product: "ETH-USD", side: "buy", price: "92" }];
+  assert.equal(t.nearestOrder(os, "BTC-USD", "buy", 93)?.id, 2);
+  assert.equal(t.nearestOrder(os, "BTC-USD", "sell", 93), null);
+  assert.deepEqual(t.addTab(["A-B"], "A-B"), ["A-B"]);
+  assert.deepEqual(t.closeTab(["A-B", "C-D", "E-F"], "C-D", "C-D"), { tabs: ["A-B", "E-F"], active: "E-F" });
+  assert.deepEqual(t.closeTab(["A-B"], "A-B", "A-B"), { tabs: ["A-B"], active: "A-B" }, "last tab stays");
+  assert.equal(t.isTabs(["BTC-USD"]), true);
+});

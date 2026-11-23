@@ -14,6 +14,7 @@
   - 2026-11-22: branded Tickvane (icons from logo variant 2, productName, window title "Tickvane — Preview", identifier com.tickvane.desktop)
   - 2026-11-22: resizable panels: drag the dividers (order book width, trades height), arrow keys, double-click resets; sizes saved in settings (ui.layout) and fitted to the window so the chart keeps 380×160 px. Tests: layout validation/fit; smoke drags both dividers and checks saved settings in 3 languages.
   - 2026-11-22: owner PC: installed build, panel sizes saved (bookW 324, tradesH 202) and restored after restart. PASS.
+  - 2026-11-22: settings button (☰) with dialog: General (language, theme), Trading (size buttons), Hotkeys, Demo account; open pairs as tabs (+ from search, × to close, saved); trading bar (size in quote currency, order type, cancel all, panic, hints); order form removed at owner request.
 - Open issues:
   - No automated UI tests yet (needed for S4).
   - Settings use webview storage; %APPDATA% file backend pending.

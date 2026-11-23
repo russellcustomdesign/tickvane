@@ -14,7 +14,7 @@ fn main() {
         .setup(|app| { let st = demo::DemoState::load(app.handle()); app.manage(st); Ok(()) })
         .invoke_handler(tauri::generate_handler![feed::start_feed, feed::stop_feed, feed::venues, feed::set_book_step, feed::set_chart_mode, feed::products,
             settings::settings_read, settings::settings_write, settings::settings_backup, settings::settings_dir,
-            demo::demo_state, demo::demo_place, demo::demo_cancel, demo::demo_cancel_all, demo::demo_reset])
+            demo::demo_state, demo::demo_place, demo::demo_cancel, demo::demo_cancel_all, demo::demo_reset, demo::demo_move, demo::demo_panic])
         .run(tauri::generate_context!())
         .expect("error while running Tickvane");
 }

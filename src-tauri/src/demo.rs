@@ -58,21 +58,54 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
         _ => return Err("bad_type".into()),
     };
     let req = OrderRequest { product: product.clone(), side, kind, size: dec(&size, "size_too_small")?, base_increment: dec(&base_inc, "bad_product")?, quote_increment: dec(&quote_inc, "bad_product")? };
-    let (asks, bids) = {
-        let cur = feed.current.lock().map_err(|_| "busy")?;
-        match cur.as_ref() {
-            Some((p, s)) if *p == product => {
-                let s = s.lock().map_err(|_| "busy")?;
-                if !s.book_synced() { return Err("book_not_ready".into()); }
-                s.book_levels(FILL_DEPTH)
-            }
-            _ => return Err("not_open".into()),
-        }
-    };
+    let (asks, bids) = live_book(&feed, &product)?;
     let mut e = st.engine.lock().map_err(|_| "busy")?;
     e.place(&req, &asks, &bids, now_ms()).map_err(|r| r.code().to_string())?;
     st.save(&e);
     Ok(state_json(&e))
+}
+
+type Levels = Vec<(Decimal, Decimal)>;
+
+/// Live book of `product` if it is the pair open in the window.
+fn live_book(feed: &FeedState, product: &str) -> Result<(Levels, Levels), String> {
+    let cur = feed.current.lock().map_err(|_| "busy")?;
+    match cur.as_ref() {
+        Some((p, s)) if p == product => {
+            let s = s.lock().map_err(|_| "busy")?;
+            if !s.book_synced() { return Err("book_not_ready".into()); }
+            Ok(s.book_levels(FILL_DEPTH))
+        }
+        _ => Err("not_open".into()),
+    }
+}
+
+/// Move a resting demo limit order to a new price (chart hotkey).
+#[tauri::command]
+pub fn demo_move(st: State<'_, DemoState>, feed: State<'_, FeedState>, id: u64, price: String, base_inc: String, quote_inc: String) -> Result<String, String> {
+    let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
+    let (p, bi, qi) = (dec(&price, "bad_price")?, dec(&base_inc, "bad_product")?, dec(&quote_inc, "bad_product")?);
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    let product = e.open_orders().iter().find(|o| o.id == id).map(|o| o.product.clone()).ok_or("unknown_order")?;
+    drop(e);
+    let (asks, bids) = live_book(&feed, &product)?;
+    e = st.engine.lock().map_err(|_| "busy")?;
+    e.move_order(id, p, bi, qi, &asks, &bids, now_ms()).map_err(|r| r.code().to_string())?;
+    st.save(&e);
+    Ok(state_json(&e))
+}
+
+/// Panic: cancel all orders of the pair and sell all of its coin at market.
+#[tauri::command]
+pub fn demo_panic(st: State<'_, DemoState>, feed: State<'_, FeedState>, product: String, base_inc: String, quote_inc: String) -> Result<String, String> {
+    let dec = |s: &str| Decimal::parse(s.trim()).map_err(|_| "bad_product".to_string());
+    let (bi, qi) = (dec(&base_inc)?, dec(&quote_inc)?);
+    let bids = live_book(&feed, &product).map(|(_, b)| b).unwrap_or_default();
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    let r = e.panic(&product, bi, qi, &bids, now_ms());
+    st.save(&e);
+    // orders are cancelled even when the sale is refused (e.g. no book): the next state poll shows that
+    r.map(|_| state_json(&e)).map_err(|x| x.code().to_string())
 }
 
 #[tauri::command]

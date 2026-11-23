@@ -110,3 +110,33 @@ fn account_survives_save_and_load_and_reset_restores_start() {
     let j = state_json(&e);
     assert!(j.starts_with("{\"v\":1,\"start\":{\"asset\":\"USD\",\"amount\":\"10000\"}") && j.contains("\"open\":[{\"id\":2"));
 }
+
+#[test]
+fn move_order_requeues_and_keeps_the_old_one_when_the_new_price_fails() {
+    let mut e = Engine::default_demo();
+    let (a, b) = book();
+    let id = e.place(&req(OrderSide::Buy, OrderKind::Limit(d("98")), "1"), &a, &b, 1).unwrap();
+    let inc = (d("0.00000001"), d("0.01"));
+    let nid = e.move_order(id, d("97"), inc.0, inc.1, &a, &b, 2).unwrap();
+    assert_ne!(nid, id);
+    assert_eq!(e.open_orders().len(), 1);
+    assert_eq!(e.open_orders()[0].kind, OrderKind::Limit(d("97")));
+    assert_eq!(e.open_orders()[0].queue_ahead, d("5"), "queue at 97 is the book size there");
+    // a price that would need more money than there is: the order stays at 97
+    assert_eq!(e.move_order(nid, d("1000000"), inc.0, inc.1, &[], &b, 3), Err(Reject::InsufficientFunds));
+    assert_eq!(e.open_orders()[0].id, nid);
+    assert_eq!(e.move_order(12345, d("1"), inc.0, inc.1, &a, &b, 3), Err(Reject::UnknownOrder));
+}
+
+#[test]
+fn panic_cancels_orders_and_sells_everything() {
+    let mut e = Engine::default_demo();
+    let (a, b) = book();
+    e.place(&req(OrderSide::Buy, OrderKind::Market, "1.5"), &a, &b, 1).unwrap();
+    e.place(&req(OrderSide::Buy, OrderKind::Limit(d("90")), "1"), &a, &b, 2).unwrap();
+    e.place(&req(OrderSide::Sell, OrderKind::Limit(d("120")), "0.5"), &a, &b, 3).unwrap();
+    let sold = e.panic("BTC-USD", d("0.00000001"), d("0.01"), &b, 4).unwrap();
+    assert!(sold.is_some());
+    assert_eq!((e.open_orders().len(), e.balance("BTC")), (0, Decimal::ZERO));
+    assert_eq!(e.panic("BTC-USD", d("0.00000001"), d("0.01"), &b, 5).unwrap(), None, "nothing left to sell");
+}

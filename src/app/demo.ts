@@ -25,6 +25,8 @@ export const demoApi = {
   cancel: (id: number) => invoke<string>("demo_cancel", { id }).then(parse),
   cancelAll: (product: string | null) => invoke<string>("demo_cancel_all", { product }).then(parse),
   reset: () => invoke<string>("demo_reset").then(parse),
+  move: (id: number, price: string, baseInc: string, quoteInc: string) => invoke<string>("demo_move", { id, price, baseInc, quoteInc }).then(parse),
+  panic: (product: string, baseInc: string, quoteInc: string) => invoke<string>("demo_panic", { product, baseInc, quoteInc }).then(parse),
 };
 
 /** Demo account, refreshed twice a second (resting orders fill from live trades). */

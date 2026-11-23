@@ -10,6 +10,7 @@
   - Owner Windows 11 PC 2026-11-22: npm run check green with settings (TS 23/23), no DEP0205 warnings after tsx 4.23.12
   - 2026-11-22: file backend: %APPDATA%\Tickvane\settings.json written atomically (temp file + rename), max 1 MiB, unreadable files backed up to backups/ (newest 5 kept); first start moves settings from the old webview storage into the file. Rust tests storage-audit settings_file 3/3. App commands settings_read/write/backup/dir — awaiting owner PC check.
   - 2026-11-22: owner PC: %APPDATA%\Tickvane\settings.json present with theme, last venue/product, layout, favorites; survives restart. PASS.
+  - 2026-11-22: new ui settings: tabs, sizePresets, orderSize, orderType, hotkeys (validated).
 - Open issues:
   - Tauri file backend (writes to %APPDATA%) is added with workspace-shell; until then MemoryBackend.
 - Next step: S5: wire into workspace-shell (file backend, locale picker drives localization.setLocale)

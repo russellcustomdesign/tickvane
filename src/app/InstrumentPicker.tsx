@@ -12,12 +12,15 @@ interface Props {
   favorites: string[];
   onPick: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  /** button text (default: the current pair) */
+  label?: string;
+  buttonTitle?: string;
 }
 
 // remembered while the app runs (closing and reopening the list keeps the order)
 let lastSort: { key: SortKey; dir: SortDir } | null = null;
 
-export function InstrumentPicker({ current, products, error, favorites, onPick, onToggleFavorite }: Props) {
+export function InstrumentPicker({ current, products, error, favorites, onPick, onToggleFavorite, label, buttonTitle }: Props) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -55,8 +58,8 @@ export function InstrumentPicker({ current, products, error, favorites, onPick, 
 
   return (
     <div className="picker" ref={box}>
-      <button type="button" className="picker-btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {current} <span aria-hidden="true">▾</span>
+      <button type="button" className="picker-btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)} title={buttonTitle} aria-label={buttonTitle}>
+        {label ?? <>{current} <span aria-hidden="true">▾</span></>}
       </button>
       {open && (
         <div className="picker-pop" role="dialog" aria-label={t("workspace.instrument")}>
