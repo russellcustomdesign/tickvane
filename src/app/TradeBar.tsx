@@ -24,12 +24,14 @@ interface Props {
   /** order grids (hold the grid key + click a price) */
   grids?: Grid[]; activeGrid?: number; onActiveGrid?: (i: number) => void;
   manualOn?: boolean;
+  /** turn manual trading on from the bar (the «Ручная выкл.» chip) */
+  onManualOn?: () => void;
   /** strategies on the live market: Start / Stop */
   algo?: { allowed: boolean; on: boolean; running: number; enabled: number };
   onAlgoStart?: () => void; onAlgoStop?: () => void;
 }
 
-export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl, lossBlocked = false, realizedToday = null, startAsset = "USD", onDismiss, onOpenRisk, grids = [], activeGrid = 0, onActiveGrid, manualOn = true, algo, onAlgoStart, onAlgoStop }: Props) {
+export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl, lossBlocked = false, realizedToday = null, startAsset = "USD", onDismiss, onOpenRisk, grids = [], activeGrid = 0, onActiveGrid, manualOn = true, onManualOn, algo, onAlgoStart, onAlgoStop }: Props) {
   const { t, locale } = useI18n();
   const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   return (
@@ -74,7 +76,7 @@ export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType,
           {grids.map((g, i) => <option key={i} value={i}>▦ {gridName(g, i, t("grid.default_name"))}</option>)}
         </select>
       )}
-      {!manualOn && <span className="chip chip-muted manual-off" title={t("trade.manual_off")}>{t("trade.manual_off_short")}</span>}
+      {!manualOn && <button type="button" className="chip chip-muted manual-off" title={t("trade.manual_on_hint")} onClick={() => onManualOn?.()}>{t("trade.manual_off_short")}</button>}
       {algo && (algo.on
         ? <button type="button" className="algo-btn on" onClick={onAlgoStop} title={t("algo.stop_hint")}>■ {t("algo.stop")} ({algo.running}/{algo.enabled})</button>
         : <button type="button" className="algo-btn" onClick={onAlgoStart} disabled={!algo.allowed || algo.enabled === 0} title={algo.allowed ? t("algo.start_hint") : t("algo.enable_first")}>▶ {t("algo.start")}{algo.enabled > 0 ? ` (${algo.enabled})` : ""}</button>)}

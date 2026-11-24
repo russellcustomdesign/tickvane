@@ -230,7 +230,7 @@
   "hotkeys.action.moveSell": "Move sell order",
   "hotkeys.action.cancelAll": "Cancel all orders",
   "hotkeys.action.panic": "Panic sell",
-  "hotkeys.help": "Chart actions work on the chart, the tick tape and in the order book: with a mouse binding at the clicked price, with a key at the price under the cursor. Drag your order line to move it; past the market price it fills at once. Size and order type come from the trading bar.",
+  "hotkeys.help": "Chart actions work on candles, the tick tape and the order book: with the mouse at the clicked price, with a key at the price under the cursor. For each action pick a key (or «no key») and a mouse button: e.g. «no key + double click» buys with a plain double click. A plain single click cannot be bound: it is for dragging and lines. «Record…» takes a combination or a keyboard key. If a plain double click is taken by an action, bring the tick tape back to live with its «Back to live ▶» button. In the book its own actions come first.",
   "hotkeys.capture_mouse": "Hold modifiers and click here — or press a key",
   "hotkeys.capture_key": "Press the keys…",
   "hotkeys.change": "Change",
@@ -1488,5 +1488,14 @@
   "tick.h.loss_limit_usd": "When this strategy's net loss today reaches this amount, it stops entering until the end of the day (open positions are still managed). 0 — off.",
   "tick.p.loss_streak": "Stop after losses in a row",
   "tick.h.loss_streak": "After this many losing trades in a row today the strategy stops entering until the end of the day. 0 — off.",
-  "tick.wait.loss_limit": "the strategy's loss limit for today is reached — new entries tomorrow"
+  "tick.wait.loss_limit": "the strategy's loss limit for today is reached — new entries tomorrow",
+  "trade.manual_on_hint": "Manual trading is off: clicks and hotkeys place no orders. Click to turn it on",
+  "trade.manual_turned_on": "Manual trading is on",
+  "futures.one_contract": "amount below 1 contract — 1 contract placed (margin ≈ {margin} USD)",
+  "grid.none_placed": "Grid «{name}» was not placed: every order of the grid is below the smallest size. Raise the grid amounts",
+  "hotkeys.pick_mods": "Key held while clicking",
+  "hotkeys.pick_mouse": "Mouse button",
+  "hotkeys.no_mods": "no key",
+  "hotkeys.keyboard": "keyboard",
+  "hotkeys.capture": "Record…"
 }

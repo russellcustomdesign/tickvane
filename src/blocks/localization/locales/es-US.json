@@ -231,7 +231,7 @@
   "hotkeys.action.moveSell": "Mover orden de venta",
   "hotkeys.action.cancelAll": "Cancelar todas las órdenes",
   "hotkeys.action.panic": "Pánico: vender todo",
-  "hotkeys.help": "Las acciones del gráfico funcionan en velas, cinta de ticks y libro: con el ratón al precio del clic, con una tecla al precio bajo el cursor. Arrastre la línea de su orden para moverla; más allá del precio de mercado se ejecuta al instante. Tamaño y tipo vienen de la barra de trading.",
+  "hotkeys.help": "Las acciones del gráfico funcionan en velas, en la cinta de ticks y en el libro: con el ratón al precio del clic, con una tecla al precio bajo el cursor. Para cada acción elija una tecla (o «sin tecla») y un botón del ratón: p. ej. «sin tecla + doble clic» compra con un doble clic simple. Un clic simple no se puede asignar: sirve para arrastrar y las líneas. «Grabar…» toma una combinación o una tecla. Si el doble clic simple está ocupado, la cinta vuelve a vivo con su botón «Volver a lo último ▶». En el libro sus propias acciones van primero.",
   "hotkeys.capture_mouse": "Mantenga las teclas y haga clic aquí, o pulse una tecla",
   "hotkeys.capture_key": "Pulse las teclas…",
   "hotkeys.change": "Cambiar",
@@ -1489,5 +1489,14 @@
   "tick.h.loss_limit_usd": "Cuando la pérdida neta de esta estrategia hoy llega a este monto, deja de entrar hasta el final del día (las posiciones abiertas se siguen gestionando). 0 — desactivado.",
   "tick.p.loss_streak": "Parar tras pérdidas seguidas",
   "tick.h.loss_streak": "Tras tantas operaciones perdedoras seguidas hoy, la estrategia deja de entrar hasta el final del día. 0 — desactivado.",
-  "tick.wait.loss_limit": "límite de pérdida de la estrategia alcanzado hoy — nuevas entradas mañana"
+  "tick.wait.loss_limit": "límite de pérdida de la estrategia alcanzado hoy — nuevas entradas mañana",
+  "trade.manual_on_hint": "El trading manual está apagado: los clics y atajos no colocan órdenes. Haga clic para encenderlo",
+  "trade.manual_turned_on": "Trading manual encendido",
+  "futures.one_contract": "monto menor a 1 contrato — se colocó 1 contrato (margen ≈ {margin} USD)",
+  "grid.none_placed": "La cuadrícula «{name}» no se colocó: cada orden está por debajo del tamaño mínimo. Aumente los montos",
+  "hotkeys.pick_mods": "Tecla al hacer clic",
+  "hotkeys.pick_mouse": "Botón del ratón",
+  "hotkeys.no_mods": "sin tecla",
+  "hotkeys.keyboard": "teclado",
+  "hotkeys.capture": "Grabar…"
 }

@@ -1,9 +1,9 @@
 // Settings window (☰ in the top-left corner): General, Trading, Hotkeys, Demo account.
 import type { Market } from "./feed.ts";
-import { useEffect, useState, type MouseEvent as RMouseEvent } from "react";
+import { useEffect, useState, type MouseEvent as RMouseEvent, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
 import { LOCALES, LOCALE_LABELS, type Locale } from "../blocks/localization/index.ts";
-import { ACTIONS, BOOK_ACTIONS, GRID_ACTIONS, MOUSE_ACTIONS, DEFAULT_BINDINGS, bindingLabel, conflicts, keyBinding, mouseBinding, type Bindings, type HotkeyAction } from "./hotkeys.ts";
+import { ACTIONS, GRID_ACTIONS, MOUSE_ACTIONS, MOD_CHOICES, MOUSE_TRIGGERS, DEFAULT_BINDINGS, bindingLabel, conflicts, keyBinding, mouseAllowed, mouseBinding, splitMouse, type Bindings, type HotkeyAction } from "./hotkeys.ts";
 import type { ThemeSetting } from "./theme.ts";
 import type { DemoState } from "./demo.ts";
 import { fmtMoney } from "./demo-logic.ts";
@@ -67,14 +67,23 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
     return () => window.removeEventListener("keydown", k, true);
   }, [capture, bindings, onBindings, onClose]);
 
+  // a click waits: the first click of a double click must not be taken as the binding
+  const clickWait = useRef<number | null>(null);
   const mouseCapture = (trigger: "dblclick" | "click" | "rightclick") => (e: RMouseEvent) => {
     if (!capture || !MOUSE_ACTIONS.has(capture)) return;
     e.preventDefault();
+    const b = mouseBinding(e, trigger);
+    if (clickWait.current !== null) { clearTimeout(clickWait.current); clickWait.current = null; }
     if (trigger === "click" && !(e.altKey || e.ctrlKey || e.shiftKey)) return; // a plain click is for normal use
-    // plain double click = back to live on the chart; the book actions may use it
-    if (trigger === "dblclick" && !(e.altKey || e.ctrlKey || e.shiftKey) && !BOOK_ACTIONS.has(capture)) return;
-    onBindings({ ...bindings, [capture]: mouseBinding(e, trigger) });
+    const who = capture;
+    if (trigger === "click") { clickWait.current = window.setTimeout(() => { clickWait.current = null; onBindings({ ...bindings, [who]: b }); setCapture(null); }, 320); return; }
+    onBindings({ ...bindings, [who]: b });
     setCapture(null);
+  };
+  /** Pick the binding from two lists: modifier keys and mouse button (no capture needed). */
+  const setMouse = (a: HotkeyAction, mods: string, trigger: string) => {
+    if (!mouseAllowed(mods, trigger)) return;
+    onBindings({ ...bindings, [a]: mods ? `${mods}+${trigger}` : trigger });
   };
 
   const savePresets = () => {
@@ -163,13 +172,29 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                     <tr key={a} className={clash.has(a) ? "clash" : ""}>
                       <td>{t(`hotkeys.action.${a}`)}</td>
                       <td className="r">
-                        {capture === a
+                        {MOUSE_ACTIONS.has(a) && capture !== a && (() => {
+                          const cur = splitMouse(bindings[a]);
+                          const mods = cur?.[0] ?? "", trig = cur?.[1] ?? "";
+                          return (
+                            <span className="hk-pick">
+                              <select aria-label={t("hotkeys.pick_mods")} value={cur ? mods : "key"} onChange={(e) => { if (e.target.value !== "key") setMouse(a, e.target.value, trig || "dblclick"); }}>
+                                {MOD_CHOICES.map((m) => <option key={m} value={m}>{m ? bindingLabel(`${m}+click`, words).replace(/ \+ [^+]+$/, "") : t("hotkeys.no_mods")}</option>)}
+                                {!cur && <option value="key">{t("hotkeys.keyboard")}</option>}
+                              </select>
+                              <select aria-label={t("hotkeys.pick_mouse")} value={cur ? trig : "key"} onChange={(e) => { if (e.target.value !== "key") setMouse(a, mods, e.target.value); }}>
+                                {MOUSE_TRIGGERS.map((m) => <option key={m} value={m} disabled={!mouseAllowed(mods, m)}>{words[m]}</option>)}
+                                {!cur && <option value="key">{bindingLabel(bindings[a], words)}</option>}
+                              </select>
+                            </span>);
+                        })()}
+                        {!MOUSE_ACTIONS.has(a) && capture === a
                           ? <span className="capture" tabIndex={0} onClick={mouseCapture("click")} onDoubleClick={mouseCapture("dblclick")} onContextMenu={mouseCapture("rightclick")}>
                               {MOUSE_ACTIONS.has(a) ? t("hotkeys.capture_mouse") : t("hotkeys.capture_key")}
                             </span>
-                          : <kbd>{bindingLabel(bindings[a], words)}{GRID_ACTIONS.has(a) ? ` + ${words.click}` : ""}</kbd>}
+                          : !MOUSE_ACTIONS.has(a) && <kbd>{bindingLabel(bindings[a], words)}{GRID_ACTIONS.has(a) ? ` + ${words.click}` : ""}</kbd>}
+                        {MOUSE_ACTIONS.has(a) && capture === a && <span className="capture" tabIndex={0} onClick={mouseCapture("click")} onDoubleClick={mouseCapture("dblclick")} onContextMenu={mouseCapture("rightclick")}>{t("hotkeys.capture_mouse")}</span>}
                       </td>
-                      <td className="r"><button type="button" className="ghost small" onClick={() => setCapture(capture === a ? null : a)}>{capture === a ? t("hotkeys.cancel") : t("hotkeys.change")}</button></td>
+                      <td className="r"><button type="button" className="ghost small" onClick={() => setCapture(capture === a ? null : a)}>{capture === a ? t("hotkeys.cancel") : MOUSE_ACTIONS.has(a) ? t("hotkeys.capture") : t("hotkeys.change")}</button></td>
                     </tr>))}</tbody>
                 </table>
                 {clash.size > 0 && <p className="bad small">{t("hotkeys.conflict")}</p>}

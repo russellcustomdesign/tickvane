@@ -241,7 +241,7 @@ button.ghost.small { font-size: 12px; padding: 2px 8px; }
 .hints td { padding: 3px 8px; white-space: nowrap; } .hints td.r { text-align: right; color: var(--muted); font-family: var(--mono); }
 /* Settings dialog */
 .modal-back { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.45); display: grid; place-items: center; }
-.modal { width: min(760px, calc(100vw - 32px)); height: min(520px, calc(100vh - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; box-shadow: 0 20px 48px var(--shadow); }
+.modal { width: min(880px, calc(100vw - 32px)); height: min(520px, calc(100vh - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; box-shadow: 0 20px 48px var(--shadow); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .modal-head h2 { font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--ink); }
 .modal-body { flex: 1; min-height: 0; display: flex; }
@@ -508,3 +508,12 @@ button.danger { background: var(--down); color: #fff; border: 1px solid var(--do
 .lev-slider input[type=range] { width: 120px; accent-color: var(--accent); }
 .lev-slider b { min-width: 34px; text-align: right; }
 .margin-row td { color: var(--muted); }
+
+button.manual-off { cursor: pointer; border: 1px dashed var(--down, #e5484d); }
+button.manual-off:hover { color: var(--text); }
+
+.hk-pick { display: inline-flex; gap: 4px; }
+.hk-pick select { font-size: 12px; padding: 2px 4px; }
+.hk-pick select { max-width: 130px; }
+.hk .tbl td:first-child { white-space: normal; }
+.hk .tbl td .ghost.small { white-space: nowrap; }

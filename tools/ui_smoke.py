@@ -242,6 +242,17 @@ with sync_playwright() as p:
         pg.mouse.move(cbox["x"] + 300, cbox["y"] + 140); pg.wait_for_timeout(40); pg.keyboard.press("KeyB"); pg.wait_for_timeout(150)
         key_ok = pg.locator(".tabbody .tbl tbody tr").count() == 1
         pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(120)
+        # a buy on a plain double click: «no key» + «double click» picked from the two lists
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=3")
+        pg.locator(".hk tbody tr >> nth=1 >> .hk-pick select >> nth=0").select_option("")
+        pg.locator(".hk tbody tr >> nth=1 >> .hk-pick select >> nth=1").select_option("dblclick"); pg.wait_for_timeout(60)
+        if screens: pg.screenshot(path=f"{screens}/settings-hotkeys-plain-{loc}.png")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
+        pg.locator(".chart-panel .chart-canvas").first.dblclick(position={"x": 300, "y": 140}); pg.wait_for_timeout(200)
+        plain_ok = pg.locator(".tabbody .tbl tbody tr").count() == 1
+        if not plain_ok: print("plain dblclick debug", loc, pg.locator(".tradebar [role=status]").all_inner_texts(), file=sys.stderr)
+        key_ok = key_ok and plain_ok
+        pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(120)
         pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=3"); pg.click(".hk > button"); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         # chart type is kept per pair
         # (a pair without a saved choice opens with the tick chart, the main one)
@@ -299,6 +310,12 @@ with sync_playwright() as p:
         if not fut_ok: print("futures place debug", loc, fp, pg.locator(".tradebar [role=status]").all_inner_texts(), file=sys.stderr)
         if screens: pg.screenshot(path=f"{screens}/futures-{loc}.png")
         pg.click(".tradebar .presets button >> nth=0"); pg.wait_for_timeout(40)
+        # grid on futures with small amounts: orders below one contract go in as 1 contract (not skipped)
+        pg.evaluate("window.__futPlace = null")
+        pg.keyboard.down("KeyG"); pg.locator(".chart-panel .chart-canvas").first.click(position={"x": 300, "y": 90}); pg.keyboard.up("KeyG"); pg.wait_for_timeout(400)
+        gp = pg.evaluate("window.__futPlace || null")
+        fut_ok = fut_ok and gp is not None and gp.get("size") == "1"
+        if gp is None: print("futures grid debug", loc, pg.locator(".tradebar [role=status]").all_inner_texts(), file=sys.stderr)
         pg.select_option(".topbar select.mode-market", "spot"); pg.wait_for_timeout(400)
         fut_ok = fut_ok and pg.locator(".chart-head h2").inner_text() == "BTC-USD"
         if not fut_ok: print("futures debug", loc, pg.locator(".chart-head h2").inner_text(), pg.locator(".pairtab.on").inner_text(), flush=True)

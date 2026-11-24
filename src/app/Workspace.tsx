@@ -192,7 +192,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   };
   /** Manual orders are blocked while «Ручные торги» is off (closing positions, TP/SL and panic still work). */
   const manualBlocked = () => {
-    if (prefs.manualOn) return false; flash(false, t("trade.manual_off")); return true;
+    // the reason stays on screen until the next action: with manual trading off nothing else happens on a click
+    if (prefs.manualOn) return false;
+    if (msgTimer.current) clearTimeout(msgTimer.current);
+    setMsg({ ok: false, text: t("trade.manual_off"), sticky: true });
+    return true;
   };
   const placeAt = (side: "buy" | "sell", px: number, kindOverride?: "limit" | "market") => {
     if (manualBlocked()) return;
@@ -200,11 +204,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     const kind = kindOverride ?? prefs.orderType;
     const ref = kind === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
     // futures: the order size is the margin; contracts = margin × leverage / (price × contract size)
-    const sz = fut ? futContracts(prefs.orderSize, lev, ref, contract, info.base_inc) : baseSize(prefs.orderSize, ref, info.base_inc);
-    if (sz === "0") {
-      if (fut && contract > 0) { flash(false, t("futures.too_small", { min: Math.ceil(futMinMargin(lev, ref, contract)), lev })); return; }
-      fail("size_too_small"); return;
-    }
+    let sz = fut ? futContracts(prefs.orderSize, lev, ref, contract, info.base_inc) : baseSize(prefs.orderSize, ref, info.base_inc);
+    // futures: an amount below one contract still places the smallest order, 1 contract (its margin is shown)
+    let oneNote = "";
+    if (sz === "0" && fut && contract > 0) { sz = "1"; oneNote = " · " + t("futures.one_contract", { margin: Math.ceil(futMinMargin(lev, ref, contract)) }); }
+    if (sz === "0") { fail("size_too_small"); return; }
     // TP / SL go with every opening order: spot buys, futures longs and shorts
     const stops = side === "buy" || fut;
     const tpPct = stops ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
@@ -212,7 +216,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     demoApi.place({ product, side, kind, price: kind === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct,
       leverage: fut ? lev : null, contract: fut ? info.contract_size ?? null : null })
       .then((s) => done(s, fut
-        ? t(side === "buy" ? "futures.placed_long" : "futures.placed_short", { size: sz, lev, type: t(`demo.type.${kind}`) })
+        ? t(side === "buy" ? "futures.placed_long" : "futures.placed_short", { size: sz, lev, type: t(`demo.type.${kind}`) }) + oneNote
         : t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${kind}`) }))).catch(fail);
   };
   /** The active grid at a price: limit orders one after another (buys go down from the price, sells go up). */
@@ -233,7 +237,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!g.cloud && inBook + orders.length > cap) { flash(false, t("grid.venue_limit", { open: inBook, add: orders.length, max: cap })); return; }
     let ok = 0, last: unknown = null;
     for (const o of orders) {
-      const sz = fut ? futContracts(o.quote, lev, o.price, contract, info.base_inc) : baseSize(o.quote, o.price, info.base_inc);
+      // futures: a grid order smaller than one contract still places 1 contract (it used to be skipped silently)
+      let sz = fut ? futContracts(o.quote, lev, o.price, contract, info.base_inc) : baseSize(o.quote, o.price, info.base_inc);
+      if (sz === "0" && fut && contract > 0) sz = "1";
       if (sz === "0") continue;
       try {
         const st = g.cloud
@@ -244,6 +250,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       } catch (e) { if (ok === 0) { fail(e); return; } break; }
     }
     if (last) done(last as DemoState, t("grid.placed", { name: gridName(g, prefs.activeGrid, t("grid.default_name")), count: ok, total: orders.length }));
+    // nothing went in (every order below the smallest size): say so instead of doing nothing
+    else flash(false, t("grid.none_placed", { name: gridName(g, prefs.activeGrid, t("grid.default_name")) }));
   };
   const moveAt = (side: "buy" | "sell", px: number) => {
     if (manualBlocked()) return;
@@ -528,7 +536,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       <TradeBar quote={quote} presets={prefs.presets} size={prefs.orderSize} onSize={prefs.onOrderSize} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
         onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} onDismiss={() => setMsg(null)} onOpenRisk={() => { setSettingsTab("risk"); setSettingsOpen(true); setMsg(null); }}
         tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} lossBlocked={!!demo.state?.loss_blocked} realizedToday={demo.state?.realized_today ?? null} startAsset={demo.state?.start.asset ?? "USD"}
-        grids={prefs.grids} activeGrid={prefs.activeGrid} onActiveGrid={prefs.onActiveGrid} manualOn={prefs.manualOn}
+        grids={prefs.grids} activeGrid={prefs.activeGrid} onActiveGrid={prefs.onActiveGrid} manualOn={prefs.manualOn} onManualOn={() => { prefs.onManualOn(true); setMsg(null); flash(true, t("trade.manual_turned_on")); }}
         algo={{ allowed: runItems.length + prefs.tickItems.length > 0, on: !!rt?.on, running: (rt?.items ?? []).filter((x) => x.status === "running").length + tickRunning, enabled: (rt ? rt.items.length : runItems.length) + (tk.length ? new Set(tk.map((x) => x.id)).size : prefs.tickItems.length) }} onAlgoStart={algoStart} onAlgoStop={algoStop} />
       {replayOn && replay && <ReplayBar status={replay} timeZone={timeZone} onControl={controlReplay} onExit={exitReplay} />}
 

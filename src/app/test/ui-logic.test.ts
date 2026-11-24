@@ -194,6 +194,17 @@ test("hotkeys: defaults like the owner's terminal, matching, conflicts, labels",
   // Alt + click (move a buy) waits: the first click of Alt + double click must not move an order
   assert.equal(h.clickWaits(h.DEFAULT_BINDINGS, "alt", "chart"), true);
   assert.equal(h.clickWaits(h.DEFAULT_BINDINGS, "", "chart"), false);
+  // a plain double click can be bound on the chart; in the book its own action still wins
+  const plain = { ...h.DEFAULT_BINDINGS, buyLimit: "dblclick" };
+  assert.equal(h.findAction(plain, "dblclick", "chart"), "buyLimit");
+  assert.equal(h.findAction(plain, "dblclick", "book"), "bookBuy");
+  assert.equal(h.conflicts(plain).size, 0);
+  assert.equal(h.conflicts({ ...h.DEFAULT_BINDINGS, buyLimit: "dblclick", sellLimit: "dblclick" }).size, 2, "two chart actions on one binding clash");
+  assert.deepEqual(h.splitMouse("ctrl+alt+dblclick"), ["ctrl+alt", "dblclick"]);
+  assert.deepEqual(h.splitMouse("rightclick"), ["", "rightclick"]);
+  assert.equal(h.splitMouse("KeyB"), null);
+  assert.equal(h.mouseAllowed("", "click"), false);
+  assert.equal(h.mouseAllowed("", "dblclick"), true);
 });
 
 test("trading helpers: size from USD, nearest order, pair tabs", async () => {

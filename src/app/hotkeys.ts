@@ -50,7 +50,10 @@ export function isMouseBinding(b: string): boolean { return /(^|\+)(dblclick|cli
 export function findAction(bindings: Bindings, binding: string | null, where: "chart" | "book" | "any" = "any"): HotkeyAction | null {
   if (!binding) return null;
   const ok = (a: HotkeyAction) => !GRID_ACTIONS.has(a) && (where !== "chart" || !BOOK_ACTIONS.has(a)) && (where !== "book" || !CHART_ONLY.has(a));
-  return (ACTIONS.find((a) => ok(a) && bindings[a] === binding) ?? null);
+  // in the book its own actions come first (a plain double click there stays «buy at the book» even when a chart
+  // action uses a plain double click too)
+  const order = where === "book" ? [...ACTIONS.filter((a) => BOOK_ACTIONS.has(a)), ...ACTIONS.filter((a) => !BOOK_ACTIONS.has(a))] : ACTIONS;
+  return (order.find((a) => ok(a) && bindings[a] === binding) ?? null);
 }
 /** A click whose modifiers also have a double-click action there: the click waits a moment, so that the first click
  * of a double click does not act on its own. */
@@ -71,7 +74,9 @@ export function heldGrid(bindings: Bindings, held: Set<string>): HotkeyAction | 
 export function conflicts(bindings: Bindings): Set<HotkeyAction> {
   const out = new Set<HotkeyAction>();
   // a book-only and a chart-only action never meet, so they may share a binding
-  const apart = (a: HotkeyAction, b: HotkeyAction) => (BOOK_ACTIONS.has(a) && CHART_ONLY.has(b)) || (CHART_ONLY.has(a) && BOOK_ACTIONS.has(b));
+  // a book-only action shares a mouse binding with a chart action: in the book the book action wins, on the chart the other
+  const apart = (a: HotkeyAction, b: HotkeyAction) => isMouseBinding(bindings[a])
+    && ((BOOK_ACTIONS.has(a) && MOUSE_ACTIONS.has(b) && !BOOK_ACTIONS.has(b)) || (BOOK_ACTIONS.has(b) && MOUSE_ACTIONS.has(a) && !BOOK_ACTIONS.has(a)));
   for (const a of ACTIONS) for (const b of ACTIONS) if (a !== b && bindings[a] === bindings[b] && !apart(a, b)) out.add(a);
   return out;
 }
@@ -87,6 +92,17 @@ export function isBindings(v: unknown): v is Bindings {
 export function withDefaults(b: Partial<Bindings>): Bindings {
   return { ...DEFAULT_BINDINGS, ...Object.fromEntries(Object.entries(b).filter(([, v]) => typeof v === "string")) } as Bindings;
 }
+
+/** Modifier sets offered in Settings for mouse bindings ("" = none). */
+export const MOD_CHOICES = ["", "ctrl", "shift", "alt", "ctrl+shift", "ctrl+alt", "shift+alt", "ctrl+shift+alt"] as const;
+export const MOUSE_TRIGGERS = ["dblclick", "click", "rightclick"] as const;
+/** Split a mouse binding into its modifiers and trigger ("ctrl+dblclick" → ["ctrl", "dblclick"]). */
+export function splitMouse(b: string): [string, "dblclick" | "click" | "rightclick"] | null {
+  const m = /^(?:(.*)\+)?(dblclick|click|rightclick)$/.exec(b);
+  return m ? [m[1] ?? "", m[2] as "dblclick" | "click" | "rightclick"] : null;
+}
+/** A plain single click stays for normal use of the chart (dragging, picking lines): never a trading binding. */
+export function mouseAllowed(mods: string, trigger: string): boolean { return !(mods === "" && trigger === "click"); }
 
 /** Human label, e.g. "Ctrl + Shift + /" or "Alt + Right click"; `words` gives the localized mouse words. */
 export function bindingLabel(b: string, words: { click: string; dblclick: string; rightclick: string }): string {
