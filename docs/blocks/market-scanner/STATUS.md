@@ -1,10 +1,11 @@
 # Status: `market-scanner`
-- Stage: S1 Specified
+- Stage: S3 Implemented
 - Flags: none
-- Updated: 2026-11-22
+- Updated: 2026-11-24
 - Evidence:
   - PROMPT.md written 2026-11-22 at owner request: terminal must auto-search activity across all pairs
+  - 2026-11-23: «Анализ рынка» (strategy_core::scan + app scanner.rs): every online USD or USDC spot pair — volumes 24h/4h/5m/1m, largest buy/sell trade per 1m/15m/1h/4h, trends 1m…24h over 20 candles as «short | −49°»; REST seed once, then one live WebSocket for all pairs (live table, 1 s UI refresh), venue re-check every 30 min. Tests: tests/scan.rs, UI market-logic tests, smoke 3 locales
 - Open issues:
-  - Exact all-pairs channel and its limits to confirm against Coinbase docs (ticker_batch vs. polling).
-  - Which metrics/thresholds the owner wants first.
-- Next step: M3; earlier if owner asks: S2 contract + spike on ticker_batch for all pairs
+  - Filters on the analysis data (to feed strategies / alerts) not built yet
+  - Load with all pairs live not measured on the owner PC
+- Next step: Filters on market-analysis data → pair lists for strategies and Alerts

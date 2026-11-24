@@ -45,3 +45,20 @@ fn reader_merges_trades_and_book_in_time_order_and_drives_a_session() {
     assert!(ReplayReader::open(&dir, key, "ETH-USD", "2026-11-22").is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recorded_tail_takes_the_newest_trades_across_days() {
+    use market_ingestion::replay::recorded_tail;
+    let dir = std::env::temp_dir().join(format!("tickvane-tail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ETH-USD")).unwrap();
+    std::fs::write(dir.join("ETH-USD/2026-11-22.csv"), "ts_ms,trade_id,price,size,side\n10,1,1,1,buy\n20,2,2,1,sell\n30,3,3,1,\n").unwrap();
+    std::fs::write(dir.join("ETH-USD/2026-11-23.csv"), "ts_ms,trade_id,price,size,side\n40,4,4,1,buy\nbad,line\n50,5,5,1,buy\n").unwrap();
+    std::fs::write(dir.join("ETH-USD/2026-11-23.book.csv"), "ts_ms,kind,side,price,size\n40,S,bid,1,1\n").unwrap();
+    let key = InstrumentKey::spot("coinbase", "ETH-USD").unwrap();
+    let ids = |v: Vec<domain_types::TradeEvent>| v.into_iter().map(|t| t.trade_id).collect::<Vec<_>>();
+    assert_eq!(ids(recorded_tail(&dir, &key, "ETH-USD", 3)), ["3", "4", "5"]);
+    assert_eq!(ids(recorded_tail(&dir, &key, "ETH-USD", 100)), ["1", "2", "3", "4", "5"]);
+    assert!(recorded_tail(&dir, &key, "BTC-USD", 10).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

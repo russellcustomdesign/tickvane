@@ -1,7 +1,7 @@
 # Status: `adapter-coinbase-public`
 - Stage: S3 Implemented
 - Flags: none
-- Updated: 2026-11-22
+- Updated: 2026-11-24
 - Evidence:
   - PROMPT.md v2.0.0 written 2026-11-19
   - S2: crate src-tauri/crates/adapter-coinbase-public: strict JSON parser (numbers kept as text), RFC 3339 → ns, subscribe/unsubscribe builder, parse_message for l2_data, market_trades, heartbeats, subscriptions, venue error frames
@@ -10,6 +10,8 @@
   - Owner Windows 11 PC 2026-11-22: tests pass (market-ingestion 8/8, adapter 7/7); newer cargo flagged unused dependency venue-registry in adapter → moved to dev-dependencies
   - 2026-11-22: REST public candles (url + parser; docs checked: /market/products/{id}/candles, no JWT, max 350); tests 10/10; wire_demo example
   - Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection
+  - 2026-11-22: public products list (REST) + tests; 12/12 tests
+  - 2026-11-24: rest::market_trades_url / parse_market_trades (public ticker trades with start/end paging); product price step = max(quote_increment, price_increment) so futures use the venue step (BTC perp 5 USD); futures list = US -CDE only. Tests: rest_market_trades_url_and_parse, price_increment_wins_when_coarser
 - Open issues:
   - Replace hand-made fixture with a real capture (stream-capture, M2).
   - Rate-limit backoff tests pending.

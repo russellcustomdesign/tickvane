@@ -23,13 +23,15 @@ interface Props {
   timeZone: string;
   onRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
+  recordFav?: boolean; onRecordFav?: (on: boolean) => void;
+  tickHistory?: number; onTickHistory?: (n: number) => void;
   initialTab?: string;
   keepDays?: number; onKeepDays?: (days: number) => void;
   /** spot or futures (the same switch as in the header) */
   market?: Market; onMarket?: (m: Market) => void;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, initialTab, keepDays = 30, onKeepDays, market, onMarket }: Props) {
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, recordFav = true, onRecordFav, tickHistory = 50_000, onTickHistory, initialTab, keepDays = 30, onKeepDays, market, onMarket }: Props) {
   const r = demo?.risk;
   const [maxOrder, setMaxOrder] = useState(r?.max_order_quote ?? "");
   const [maxLoss, setMaxLoss] = useState(r?.max_daily_loss ?? "");
@@ -134,6 +136,14 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
               <div className="form">
                 <label className="check"><input type="checkbox" checked={recordOn} onChange={(e) => onRecord(e.target.checked)} /> {t("record.on")}</label>
                 <p className="muted small">{t("record.help")}</p>
+                <label className="check"><input type="checkbox" checked={recordFav} onChange={(e) => onRecordFav?.(e.target.checked)} /> {t("record.fav")}</label>
+                <p className="muted small">{t("record.fav_help")}</p>
+                <label>{t("ticks.history")}
+                  <select name="tick-history" value={tickHistory} onChange={(e) => onTickHistory?.(+e.target.value)}>
+                    {[10_000, 50_000, 100_000, 200_000].map((n) => <option key={n} value={n}>{n / 1000}k</option>)}
+                  </select>
+                </label>
+                <p className="muted small">{t("ticks.history_help")}</p>
                 <label>{t("record.keep_days")}
                   <input inputMode="numeric" name="keep-days" defaultValue={String(keepDays)} key={`keep${keepDays}`}
                     onBlur={(e) => { const v = +e.target.value.replace(/\D/g, ""); if (Number.isInteger(v) && v >= 0 && v <= 3650 && e.target.value.trim() !== "") onKeepDays?.(v); else e.target.value = String(keepDays); }} />

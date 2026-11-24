@@ -2,7 +2,8 @@
 // dot size = trade size vs. the median on screen. Trades of the same millisecond share one column, so a sweep
 // (someone dumping or buying through many levels) shows as a vertical streak. Bottom: buy/sell volume per column.
 // Right: order book profile at the same price scale; unusually large levels ("walls") are drawn as lines.
-// Wheel = zoom, drag = scroll back, double-click = back to live.
+// Wheel = zoom, drag = scroll back, double-click = back to live. Zoomed far out (history of 100k+ trades on screen)
+// each pixel column is one stroke from its low to its high price, and only trades above the 99th percentile stay circles.
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import type { WireLevel } from "./feed.ts";
 import type { Locale } from "../blocks/localization/index.ts";
@@ -35,9 +36,13 @@ interface Props {
 }
 
 /** Zoom range: pixels per column (a column = trades of one millisecond). Below 1, several columns share a pixel. */
-const PX_MIN = 0.02, PX_MAX = 28;
+const PX_MIN = 0.004, PX_MAX = 28;
 /** Share of the tape width kept empty on the right of the newest trade. */
 const RIGHT_GAP = 0.18;
+/** Below this many pixels per column the tape draws one price stroke per pixel instead of every dot. */
+const DENSE_PX = 0.35;
+/** Trades sampled for the size scale (99th percentile). */
+const SIZE_SAMPLE = 20_000;
 const AXIS_W = 78, TIME_H = 18, FONT = "11px Cascadia Mono, Consolas, ui-monospace, monospace";
 
 export function TickTape(props: Props) {
@@ -161,12 +166,34 @@ export function TickTape(props: Props) {
     g.beginPath(); g.moveTo(plotR + bookW + 0.5, 0); g.lineTo(plotR + bookW + 0.5, h); g.stroke();
 
     // trades: big ones first, small ones on top, so nothing important hides under a big circle
+    // size scale from the visible trades (a sample of them when there are very many)
+    const nVis = slots.length && end > start ? slots[end - 1].to - slots[start].from + 1 : 0;
+    const stride = Math.max(1, Math.floor(nVis / SIZE_SAMPLE));
     const sizes: number[] = [];
-    for (let s = start; s < end; s++) for (let i = slots[s].from; i <= slots[s].to; i++) sizes.push(+ticks[i][3]);
+    if (nVis > 0) for (let i = slots[start].from; i < slots[start].from + nVis; i += stride) sizes.push(+ticks[i][3]);
     const p99 = quantile(sizes, 0.99);
+    // zoomed far out (many trades per pixel): one stroke per pixel column from its low to its high price, coloured by
+    // which side traded more there; only big trades stay circles. Close in: every trade is a dot.
+    const dense = v.px < DENSE_PX;
     const dots: { x: number; y: number; r: number; col: string; size: number; faint: boolean }[] = [];
+    const strokes = new Map<number, [number, number, number, number]>();
     for (let s = start; s < end; s++) {
       const x = xOf(s);
+      if (dense) {
+        const key = Math.floor(x);
+        const st = strokes.get(key) ?? [Infinity, -Infinity, 0, 0];
+        st[2] += slots[s].buy; st[3] += slots[s].sell;
+        strokes.set(key, st);
+        for (let i = slots[s].from; i <= slots[s].to; i++) {
+          const t = ticks[i], price = +t[2];
+          if (price < st[0]) st[0] = price;
+          if (price > st[1]) st[1] = price;
+          const size = +t[3];
+          if (size <= p99 || (minNotional > 0 && price * size < minNotional)) continue;
+          dots.push({ x, y: yOf(price), r: dotRadius(size, p99), col: t[4] === "b" ? P.up : t[4] === "s" ? P.down : P.neutral, size, faint: false });
+        }
+        continue;
+      }
       for (let i = slots[s].from; i <= slots[s].to; i++) {
         const t = ticks[i], size = +t[3], price = +t[2];
         const faint = minNotional > 0 && price * size < minNotional;
@@ -175,6 +202,27 @@ export function TickTape(props: Props) {
     }
     dots.sort((a, b) => b.r - a.r);
     g.save(); g.beginPath(); g.rect(0, 0, plotR, priceB + 4); g.clip();
+    if (!dense && end > start) {
+      // close in: a thin line through the trades in order, so a sparse tape (futures, quiet pairs) reads as a price path
+      g.strokeStyle = P.muted; g.globalAlpha = 0.45; g.lineWidth = 1; g.beginPath();
+      let first = true;
+      for (let s = start; s < end; s++) {
+        const x = xOf(s);
+        for (let i = slots[s].from; i <= slots[s].to; i++) {
+          const y = yOf(+ticks[i][2]);
+          if (first) { g.moveTo(x, y); first = false; } else g.lineTo(x, y);
+        }
+      }
+      g.stroke(); g.globalAlpha = 1;
+    }
+    if (dense) {
+      g.lineWidth = 1;
+      for (const [x, [pl, ph, buy, sell]] of strokes) {
+        const y1 = yOf(ph), y2 = yOf(pl);
+        g.strokeStyle = buy > sell ? P.up : sell > buy ? P.down : P.neutral;
+        g.beginPath(); g.moveTo(x + 0.5, y1 - 0.5); g.lineTo(x + 0.5, Math.max(y2 + 0.5, y1 + 1)); g.stroke();
+      }
+    }
     for (const d of dots) {
       g.beginPath(); g.arc(d.x, d.y, d.r, 0, Math.PI * 2);
       if (d.faint) { g.globalAlpha = 0.35; g.fillStyle = d.col; g.fill(); g.globalAlpha = 1; continue; }

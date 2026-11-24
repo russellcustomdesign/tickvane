@@ -1460,5 +1460,12 @@
   "scan.none_match": "Ningún par coincide.",
   "scan.loading_first": "Primera pasada en curso: los pares aparecen al cargar…",
   "scan.live_on": "operaciones en vivo — la tabla se actualiza cada segundo",
-  "scan.live_off": "flujo de operaciones desconectado — reconectando…"
+  "scan.live_off": "flujo de operaciones desconectado — reconectando…",
+  "chart.tape.src": "Historial: grabado {rec} · del exchange {rest}",
+  "chart.tape.src_loading": "cargando…",
+  "chart.tape.src_hint": "Al abrir un par, los ticks se toman de su grabación en disco y se completan desde el exchange (operaciones públicas de Coinbase). El lado de las operaciones antiguas sale del movimiento del precio: no hay libro de ese momento.",
+  "record.fav": "Grabar siempre los pares favoritos (★) en segundo plano",
+  "record.fav_help": "Las operaciones de los pares favoritos se escriben en disco aunque el par no esté abierto y la grabación esté apagada (sin libro). Al abrir ese par, el gráfico de ticks muestra el historial grabado al instante. Se guardan el tiempo indicado abajo.",
+  "ticks.history": "Ticks de historial al inicio",
+  "ticks.history_help": "Cuántas operaciones recientes cargar al abrir un par: primero del exchange hasta donde termina su grabación, luego de la grabación. El exchange da unas 1–3 horas en pares activos (BTC, ETH) y hasta 7 días en pequeños. Más ticks tardan más y usan más memoria."
 }

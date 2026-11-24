@@ -1459,5 +1459,12 @@
   "scan.none_match": "No pairs match the filter.",
   "scan.loading_first": "The first pass is running: pairs appear as they load…",
   "scan.live_on": "live trades — the table updates every second",
-  "scan.live_off": "trade stream not connected — reconnecting…"
+  "scan.live_off": "trade stream not connected — reconnecting…",
+  "chart.tape.src": "History: recorded {rec} · from the exchange {rest}",
+  "chart.tape.src_loading": "loading…",
+  "chart.tape.src_hint": "When a pair opens, ticks come from your recording on disk and are filled in from the exchange (Coinbase public trades). The side of older trades comes from the price move: there is no book of that time.",
+  "record.fav": "Always record favourite pairs (★) in the background",
+  "record.fav_help": "Trades of favourite pairs are written to disk even when the pair is not open and recording is off (no book). When such a pair opens, the tick chart shows the recorded history at once. Kept as long as set below.",
+  "ticks.history": "Ticks of history at start",
+  "ticks.history_help": "How many recent trades to load when a pair opens: first from the exchange back to where your recording ends, then from the recording. The exchange gives about 1–3 hours for active pairs (BTC, ETH) and up to 7 days for small ones. More ticks take longer to load and use more memory."
 }

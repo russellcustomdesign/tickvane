@@ -1,7 +1,7 @@
 {
   "project": "Crypto Trading Terminal",
   "prompt_pack_version": "2.0.0",
-  "updated": "2026-11-23",
+  "updated": "2026-11-24",
   "current_milestone": "M2",
   "stages": {
     "S0": "Planned",
@@ -1066,7 +1066,8 @@
         "Owner Windows 11 PC 2026-11-22: tests pass (market-ingestion 8/8, adapter 7/7); newer cargo flagged unused dependency venue-registry in adapter → moved to dev-dependencies",
         "2026-11-22: REST public candles (url + parser; docs checked: /market/products/{id}/candles, no JWT, max 350); tests 10/10; wire_demo example",
         "Owner Windows 11 PC 2026-11-22 17:36 (npm run app, dev build): live BTC-USD — REST history + live 1m candles, 20×20 book with spread/imbalance, trades tape, both connections connected, times in America/New_York, no false sequence-gap recoveries on the level2-only connection",
-        "2026-11-22: public products list (REST) + tests; 12/12 tests"
+        "2026-11-22: public products list (REST) + tests; 12/12 tests",
+        "2026-11-24: rest::market_trades_url / parse_market_trades (public ticker trades with start/end paging); product price step = max(quote_increment, price_increment) so futures use the venue step (BTC perp 5 USD); futures list = US -CDE only. Tests: rest_market_trades_url_and_parse, price_increment_wins_when_coarser"
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1535,7 +1536,7 @@
       "master_sections": [
         "4.3"
       ],
-      "stage": "S3",
+      "stage": "S4",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "Tick-by-tick trades display and bars formed from N trades, with the same overlay contract as the candle chart.",
@@ -1568,7 +1569,8 @@
         "2026-11-22: owner request — zoom out to look at tick history: wheel zooms at the cursor, −/+ buttons, zoom-out down to many columns per pixel (volume summed per pixel), history kept in the window up to 50 000 trades (core ring 50 000, whole ring sent once after switching to ticks, later refreshes merged), \"History: N trades since HH:MM:SS\" label. Tests: mergeFullTicks; smoke zooms out/in and back to live",
         "2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile.",
         "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS.",
-        "2026-11-22: owner request: N-trade bars removed from the chart type list (engine support kept, not shown)."
+        "2026-11-22: owner request: N-trade bars removed from the chart type list (engine support kept, not shown).",
+        "2026-11-24: tick chart is the terminal's main chart (owner): default mode «Тики»; ring 200 000 trades; on pair open tickhist.rs pages Coinbase public ticker trades backward (REST, 1000/request) to the chosen target (10k–200k, default 50k) or to the newest own-recorded trade, then adds recorded trades (replay::recorded_tail); MarketSession::add_history puts them in front (indexes below K_BASE, tick-rule sides, de-dup); header «История: из записи N · с биржи M»; far zoom-out draws one price stroke per pixel; a thin path line joins trades when zoomed in (sparse futures tapes). Tests: tick_history_goes_in_front_of_live_trades, recorded_tail_takes_the_newest_trades_across_days, rest_market_trades_url_and_parse; smoke 3 locales"
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1584,11 +1586,11 @@
         }
       ],
       "open_issues": [
-        "History is limited to the last 50 000 trades since the window opened (no historical tick backfill yet).",
-        "200 trades/s performance target not measured.",
-        "Aggressor side is inferred; agreement with Coinbase reported side measured live (ASSUMPTIONS #9)."
+        "REST paging assumes newest-first trades within the window (ASSUMPTIONS #31); how far back Coinbase serves trades per pair not measured",
+        "200 trades/s target and 200k-trade render time not measured on the owner PC",
+        "Aggressor side is inferred; history trades use the tick rule"
       ],
-      "next_step": "S6: verify on owner PC; measure trade throughput (ADR 0001 spike)"
+      "next_step": "S6: owner PC — history loads on open (BTC-USD, BTC PERP), measure load time for 200k"
     },
     {
       "id": "orderbook-view",
@@ -1638,7 +1640,8 @@
         "tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS",
         "2026-11-22: owner PC live run — price step 100 works on BTC-USD; spread percent now keeps 2 significant digits (was 0%)",
         "2026-11-22: owner request (M1): more prices for manual trading — book panel shows up to 100 levels per side, each half scrolls (asks open at the spread), bars by level size, large levels (≥ 4 × median) bold; imbalance stays top-20. Smoke checks 100 rows, scroll, best ask at spread.",
-        "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS."
+        "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS.",
+        "2026-11-24: grouping choices follow the price step (non-power-of-ten steps: 2×/5×/10×/20×, BTC perp 10/25/50/100); both halves snap back to the spread unless the mouse is over them (a scrolled ask half made the spread look 40 USD instead of 10)"
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -1765,7 +1768,8 @@
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-22: first step: public trades of the open pair and of pairs watched in the background recorded to %APPDATA%\\Tickvane\\recordings\\<PAIR>\\<YYYY-MM-DD>.csv (UTC days), switch in Settings → Market data with size on disk (storage-audit recorder, 2 tests).",
         "2026-11-23: order book recording: open pair, top 25 levels per side every 500 ms (changed levels only) + full snapshot each minute → <day>.book.csv (market-ingestion BookSampler, test); retention setting (default 30 days, hourly prune; recorder tests)",
-        "2026-11-23: owner PC (dev build, npm run app) verified: trade + book recording, sizes in Settings → Market data"
+        "2026-11-23: owner PC (dev build, npm run app) verified: trade + book recording, sizes in Settings → Market data",
+        "2026-11-24: favourite pairs' trades recorded in the background by default (record_favorites; watch.rs subscribes them), trades only, same keep-days — history source for the tick chart"
       ],
       "last_change": "2026-11-23",
       "history": [
@@ -2618,7 +2622,8 @@
       "prompt_path": "docs/blocks/strategy-runtime/PROMPT.md",
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
-        "2026-11-23: tick strategies — strategy_core::tick (TickMarket, 17 detectors, EMA formula language, session tab, bot commands), app runtime ticks.rs, strategies window as a folder tree with settings tabs; tests tick.rs (21), UI tests, smoke 3 locales."
+        "2026-11-23: tick strategies — strategy_core::tick (TickMarket, 17 detectors, EMA formula language, session tab, bot commands), app runtime ticks.rs, strategies window as a folder tree with settings tabs; tests tick.rs (21), UI tests, smoke 3 locales.",
+        "2026-11-23/24: tick strategies cleaned (no filters / sessions, EMA strategy removed, 16 types); «Падение» grid modes (independent / cancel_rest / keep_until_tp) and pair_busy; USD / USDC pair sets; tick strategies shown in the chart dropdown and header counts; per-strategy reports with entry reason (reports.rs, tab «Отчёты»)"
       ],
       "last_change": "2026-11-23",
       "history": [
@@ -2636,7 +2641,7 @@
       "open_issues": [
         "Draft contract not yet checked against a repository (no code yet)."
       ],
-      "next_step": "Wait for M2; then S2"
+      "next_step": "Owner check of tick strategies in demo; then per-strategy loss limits"
     },
     {
       "id": "backtesting",
@@ -3383,7 +3388,7 @@
         "4.2",
         "4.5"
       ],
-      "stage": "S1",
+      "stage": "S3",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "Watch ALL spot pairs of a venue at once (not only the open one) and detect unusual activity: volume and trade-count spikes vs. the pair's own baseline, sharp price moves, spread changes, book imbalance, new/relisted pairs. Ranks pairs, shows a live screener and emits typed signals for strategies, AI and alerts.",
@@ -3419,7 +3424,8 @@
       ],
       "prompt_path": "docs/blocks/market-scanner/PROMPT.md",
       "evidence": [
-        "PROMPT.md written 2026-11-22 at owner request: terminal must auto-search activity across all pairs"
+        "PROMPT.md written 2026-11-22 at owner request: terminal must auto-search activity across all pairs",
+        "2026-11-23: «Анализ рынка» (strategy_core::scan + app scanner.rs): every online USD or USDC spot pair — volumes 24h/4h/5m/1m, largest buy/sell trade per 1m/15m/1h/4h, trends 1m…24h over 20 candles as «short | −49°»; REST seed once, then one live WebSocket for all pairs (live table, 1 s UI refresh), venue re-check every 30 min. Tests: tests/scan.rs, UI market-logic tests, smoke 3 locales"
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -3430,10 +3436,10 @@
         }
       ],
       "open_issues": [
-        "Exact all-pairs channel and its limits to confirm against Coinbase docs (ticker_batch vs. polling).",
-        "Which metrics/thresholds the owner wants first."
+        "Filters on the analysis data (to feed strategies / alerts) not built yet",
+        "Load with all pairs live not measured on the owner PC"
       ],
-      "next_step": "M3; earlier if owner asks: S2 contract + spike on ticker_batch for all pairs"
+      "next_step": "Filters on market-analysis data → pair lists for strategies and Alerts"
     }
   ]
 }

@@ -5,7 +5,7 @@
 use domain_types::{Side, TradeEvent};
 use market_ingestion::replay::BookSampler;
 use market_ingestion::MarketSession;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Mutex;
 use storage_audit::TradeRecorder;
@@ -22,19 +22,23 @@ pub struct RecState {
     samplers: Mutex<HashMap<String, (i64, BookSampler)>>,
     keep_days: AtomicU32,
     last_prune: AtomicI64,
+    /// Favourite pairs' trades are recorded in the background (even with recording off) — the tick chart's history.
+    fav_on: AtomicBool,
+    fav: Mutex<BTreeSet<String>>,
 }
 
 impl RecState {
     pub fn new(app: &AppHandle) -> RecState {
         let rec = app.path().config_dir().ok().map(|d| TradeRecorder::new(d.join("Tickvane").join("recordings")));
-        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0) }
+        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0), fav_on: AtomicBool::new(true), fav: Mutex::new(BTreeSet::new()) }
     }
 }
 
 /// Called with every batch of new trades (open pair and background pairs).
 pub fn trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
     let Some(st) = app.try_state::<RecState>() else { return };
-    if !st.on.load(Ordering::Relaxed) || trades.is_empty() { return; }
+    if trades.is_empty() { return; }
+    if !st.on.load(Ordering::Relaxed) && !is_fav(&st, product) { return; }
     let Ok(mut g) = st.rec.lock() else { return };
     let Some(r) = g.as_mut() else { return };
     for t in trades {
@@ -47,6 +51,25 @@ pub fn trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
         st.last_prune.store(now, Ordering::Relaxed);
         let _ = r.prune(st.keep_days.load(Ordering::Relaxed), now);
     }
+}
+
+fn is_fav(st: &RecState, product: &str) -> bool {
+    st.fav_on.load(Ordering::Relaxed) && st.fav.lock().map(|f| f.contains(product)).unwrap_or(false)
+}
+
+/// Favourite pairs watched in the background for recording (empty when that is off).
+pub fn favourites(app: &AppHandle) -> Vec<String> {
+    let Some(st) = app.try_state::<RecState>() else { return vec![] };
+    if !st.fav_on.load(Ordering::Relaxed) { return vec![]; }
+    st.fav.lock().map(|f| f.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// Record the favourite pairs' trades in the background (on / off) and the current favourites.
+#[tauri::command]
+pub fn record_favorites(st: State<'_, RecState>, on: bool, pairs: Vec<String>) {
+    st.fav_on.store(on, Ordering::Relaxed);
+    let ok = |p: &String| !p.is_empty() && p.len() <= 30 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if let Ok(mut f) = st.fav.lock() { *f = pairs.into_iter().filter(ok).take(200).collect(); }
 }
 
 /// Called by the live emitter every 100 ms: samples the open pair's book (see BOOK_EVERY_MS).

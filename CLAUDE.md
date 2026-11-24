@@ -63,4 +63,7 @@ Tick strategies (2026-11-23): `strategy_core::tick` (market, 17 detectors, EMA f
 table = tick-schema.json, golden test), app `src-tauri/src/ticks.rs` (0.5 s loop, pairs via watch, REST book budget,
 listings/top/combo). Strategies window = tree of folders (strategy-layout.json) + settings tabs + management buttons + hint.
 Tick strategies have no filters / sessions (owner). Reports: reports.rs → reports\\trades.jsonl, tab «Отчёты».
+Tick chart = main chart (2026-11-24): default mode «Тики»; ring 200k; on pair open `tickhist.rs` pages REST ticker
+trades backward (to the target or own recording), then recorded trades (`replay::recorded_tail`); favourites recorded
+in the background (record_favorites); snapshot `tick_hist`. Candles are an extra.
 Next: owner check; per-strategy limits; M3 AI in the core, scanner → Alerts, tick strategies. News later.

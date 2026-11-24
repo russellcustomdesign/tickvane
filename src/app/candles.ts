@@ -39,7 +39,7 @@ export function mergeTicks<T extends [number, ...unknown[]]>(all: T[], tail: T[]
 }
 
 /** Trades kept in the window for the tape (same as the core's ring). */
-export const TICK_CAP = 50_000;
+export const TICK_CAP = 200_000;
 
 /** A full tick refresh: keep the older history we already have when the refresh continues it; otherwise take the refresh. */
 export function mergeFullTicks<T extends [number, ...unknown[]]>(all: T[], full: T[], cap = TICK_CAP): T[] {

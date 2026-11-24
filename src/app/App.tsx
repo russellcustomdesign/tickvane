@@ -60,10 +60,16 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [algoItems, setAlgoItems] = useState<AlgoItem[]>(() => normAlgoItems(settings.get<unknown[]>("ui.algoItems")));
   const [tickItems, setTickItems] = useState<string[]>(() => settings.get<string[]>("ui.tickItems"));
   useEffect(() => { recordApi.set(recordOn, recordKeep).catch(() => undefined); }, [recordOn, recordKeep]);
+  const [recordFav, setRecordFav] = useState<boolean>(() => settings.get<boolean>("ui.recordFav"));
+  const [tickHistory, setTickHistory] = useState<number>(() => settings.get<number>("ui.tickHistory"));
+  useEffect(() => { recordApi.favorites(recordFav, favorites).catch(() => undefined); }, [recordFav, favorites]);
+  useEffect(() => { recordApi.tickHistory(tickHistory).catch(() => undefined); }, [tickHistory]);
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
   const prefs: TradePrefs = {
     recordOn, onRecord: (v) => { setRecordOn(v); void settings.set("ui.recordOn", v); },
     recordKeepDays: recordKeep, onRecordKeepDays: (v) => { setRecordKeep(v); void settings.set("ui.recordKeepDays", v); },
+    recordFav, onRecordFav: (v) => { setRecordFav(v); void settings.set("ui.recordFav", v); },
+    tickHistory, onTickHistory: (v) => { setTickHistory(v); void settings.set("ui.tickHistory", v); },
     tpsl, onTpsl: (v) => { setTpsl(v); void settings.set("ui.tpsl", v); },
     manualOn, onManualOn: (v) => { setManualOn(v); void settings.set("ui.manualOn", v); },
     algoOn, onAlgoOn: (v) => { setAlgoOn(v); void settings.set("ui.algoOn", v); },

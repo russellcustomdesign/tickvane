@@ -52,6 +52,8 @@ export async function invoke(cmd, args) {
   if (cmd === "demo_set_tpsl") { const p = demo.pos.find((x) => x.id === args.id); if (!p) throw "unknown_position"; if (args.tp !== null) p.tp = args.tp === "" ? null : +args.tp; if (args.sl !== null) p.sl = args.sl === "" ? null : +args.sl; return demoJson(); }
   if (cmd === "demo_set_risk") { demo.risk = { max_order_quote: args.maxOrder || null, max_daily_loss: args.maxLoss || null, max_positions: args.maxPositions || null, dup_ms: args.dupMs, day_offset_min: args.dayOffsetMin }; demo.log.push({ ts: 1795377000000, kind: "risk", product: "", detail: "limits" }); return demoJson(); }
   if (cmd === "record_set") { window.__recordOn = args.on; return null; }
+  if (cmd === "record_favorites") { window.__recordFav = args.on; return null; }
+  if (cmd === "tick_history_set") { window.__tickHistory = args.n; return null; }
   if (cmd === "record_info") return JSON.stringify({ on: !!window.__recordOn, bytes: 1234567, dir: "C:\\Users\\you\\AppData\\Roaming\\Tickvane\\recordings", journal_bytes: 52000, journal_dir: "C:\\Users\\you\\AppData\\Roaming\\Tickvane\\journal" });
   if (cmd === "demo_split") { const i = demo.pos.findIndex((x) => x.id === args.id); if (i < 0) throw "unknown_position"; const p = demo.pos[i]; const q = p.qty / args.parts; p.qty = q; for (let k = 1; k < args.parts; k++) demo.pos.splice(i + k, 0, { ...p, id: demo.nextPos++ }); return demoJson(); }
   if (cmd === "demo_merge") { const ps = demo.pos.filter((p) => args.ids.includes(p.id)); if (ps.length < 2) throw "unknown_position"; const k = ps[0]; for (const p of ps.slice(1)) { k.qty += p.qty; demo.pos = demo.pos.filter((x) => x !== p); } return demoJson(); }
@@ -137,6 +139,7 @@ export async function invoke(cmd, args) {
   if (cmd === "replay_control") { const r = window.__replay; if (!r) throw "busy"; if (args.speed !== null) r.speed = args.speed; if (args.paused !== null) r.paused = args.paused; if (args.seekMs !== null) r.clock = args.seekMs; return JSON.stringify(r); }
   if (cmd === "replay_stop") { window.__replay = null; return null; }
   if (cmd === "start_feed") { if (window.__replay) window.__replay = null; resnap(false); return null; }
+  if (cmd === "set_chart_mode") window.__pendingMode = args.mode;
   if (cmd === "set_chart_mode" && window.__snapCb && window.__baseSnap) {
     const mode = args.mode, base = window.__baseSnap;
     let extra = { chart_mode: mode, candles: base.candles, bar_times: [], ticks: [] };
@@ -153,7 +156,7 @@ export async function invoke(cmd, args) {
       const bids = Array.from({ length: 20 }, (_, i) => [(p - 0.5 - i * 2).toFixed(2), (i === 7 ? 18 : 0.2 + rnd() * 2).toFixed(4), "0"]);
       const asks = Array.from({ length: 20 }, (_, i) => [(p + 0.5 + i * 2).toFixed(2), (i === 11 ? 14 : 0.2 + rnd() * 2).toFixed(4), "0"]);
       const depth = { step: "2", bids: Array.from({ length: 300 }, (_, i) => [(Math.floor(p / 2) * 2 - i * 2).toFixed(2), (i === 30 ? 40 : i === 9 ? 18 : 0.5 + rnd() * 4).toFixed(4)]), asks: Array.from({ length: 300 }, (_, i) => [(Math.ceil(p / 2) * 2 + i * 2).toFixed(2), (i === 22 ? 35 : 0.5 + rnd() * 4).toFixed(4)]) };
-      extra = { chart_mode: mode, candles: [], bar_times: [], ticks, side_check: [930, 1000], book: { ...base.book, bids, asks }, depth };
+      extra = { chart_mode: mode, candles: [], bar_times: [], ticks, side_check: [930, 1000], tick_hist: [12000, 38000, false], book: { ...base.book, bids, asks }, depth };
     }
     if (mode.startsWith("candles:")) { const k = +mode.slice(8) / 60; extra = { chart_mode: mode, candles: base.candles.filter((_, i) => i % Math.min(k, 10) === 0), bar_times: [], ticks: [] }; }
     if (mode.startsWith("n_trades:")) extra = { chart_mode: mode, candles: base.candles.map((c, i) => [i, ...c.slice(1)]), bar_times: base.candles.map((c, i) => [i, c[0] * 1000]), ticks: [] };
@@ -161,3 +164,4 @@ export async function invoke(cmd, args) {
   }
   return null;
 }
+window.__invokeMock = invoke;

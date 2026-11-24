@@ -165,3 +165,30 @@ pub fn day_range(dir: &Path, key: InstrumentKey, product: &str, day: &str) -> io
     let last = [format!("{day}.csv"), format!("{day}.book.csv")].iter().filter_map(|n| last_ts(&base.join(n))).max().unwrap_or(first);
     Ok((first, last.max(first)))
 }
+
+/// The newest `max` recorded trades of a pair (all recorded days, newest day first), oldest first — the tick
+/// chart's history at start. Each day file is read whole; lines that do not parse are skipped.
+pub fn recorded_tail(dir: &Path, key: &InstrumentKey, product: &str, max: usize) -> Vec<TradeEvent> {
+    let base = dir.join(product);
+    let Ok(rd) = std::fs::read_dir(&base) else { return vec![] };
+    let mut days: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.len() == 14 && n.ends_with(".csv") && !n.ends_with(".book.csv")).collect();
+    days.sort();
+    let mut out: Vec<TradeEvent> = vec![];
+    for day in days.iter().rev() {
+        if out.len() >= max { break; }
+        let Ok(text) = std::fs::read_to_string(base.join(day)) else { continue };
+        let mut part: Vec<TradeEvent> = vec![];
+        for line in text.lines().rev() {
+            if out.len() + part.len() >= max { break; }
+            let f: Vec<&str> = line.split(',').collect();
+            let [ts, id, price, size, side] = f.as_slice() else { continue };
+            let (Ok(ts), Ok(price), Ok(size)) = (ts.parse::<i64>(), Decimal::parse(price), Decimal::parse(size)) else { continue };
+            let reported_side = match *side { "buy" => Some(Side::Bid), "sell" => Some(Side::Ask), _ => None };
+            part.push(TradeEvent { instrument: key.clone(), trade_id: id.to_string(), price, size, reported_side, ts_exchange: ts as i128 * 1_000_000 });
+        }
+        out.extend(part);
+    }
+    out.reverse();
+    out
+}

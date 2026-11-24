@@ -231,11 +231,12 @@ with sync_playwright() as p:
         pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(120)
         pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=3"); pg.click(".hk > button"); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         # chart type is kept per pair
-        pg.select_option(".chart-head select", "ticks"); pg.wait_for_timeout(80)
+        # (a pair without a saved choice opens with the tick chart, the main one)
+        pg.select_option(".chart-head select", "candles:300"); pg.wait_for_timeout(80)
         pg.click(".pairtabs .picker-btn"); pg.fill("#instrument-search", "eth"); pg.keyboard.press("Enter"); pg.wait_for_timeout(150)
         eth_mode = pg.input_value(".chart-head select")
         pg.click(".pairtab >> nth=0 >> .pairtab-name"); pg.wait_for_timeout(150)
-        mode_ok = eth_mode == "candles" and pg.input_value(".chart-head select") == "ticks"
+        mode_ok = eth_mode == "ticks" and pg.input_value(".chart-head select") == "candles:300"
         pg.click(".pairtab >> nth=1 >> .pairtab-x"); pg.select_option(".chart-head select", "candles"); pg.wait_for_timeout(80)
         demo_ok = demo_ok and key_ok and mode_ok
         # risk: max order 10 USD → a 25 USD buy is refused with the reason; the log shows it; recording toggle

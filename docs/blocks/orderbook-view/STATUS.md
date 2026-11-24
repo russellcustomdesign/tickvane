@@ -1,7 +1,7 @@
 # Status: `orderbook-view`
 - Stage: S4 Tested
 - Flags: none
-- Updated: 2026-11-22
+- Updated: 2026-11-24
 - Evidence:
   - PROMPT.md v2.0.0 written 2026-11-19
   - S2: src/app/OrderBook.tsx: 20×20 levels, cumulative depth bars, spread (abs + %), imbalance, out-of-sync banner, click to pick price
@@ -10,6 +10,8 @@
   - tools/ui_smoke.py (sandbox, mocked backend): en/ru/es render without page errors or error boxes, no clipped text, picker filters, step selector calls backend — PASS
   - 2026-11-22: owner PC live run — price step 100 works on BTC-USD; spread percent now keeps 2 significant digits (was 0%)
   - 2026-11-22: owner request (M1): more prices for manual trading — book panel shows up to 100 levels per side, each half scrolls (asks open at the spread), bars by level size, large levels (≥ 4 × median) bold; imbalance stays top-20. Smoke checks 100 rows, scroll, best ask at spread.
+  - 2026-11-22: owner PC — deep book, centred tape, vertical zoom: "всё работает". PASS.
+  - 2026-11-24: grouping choices follow the price step (non-power-of-ten steps: 2×/5×/10×/20×, BTC perp 10/25/50/100); both halves snap back to the spread unless the mouse is over them (a scrolled ask half made the spread look 40 USD instead of 10)
 - Open issues:
   - Heatmap from recorded L2 (M2, needs stream-capture).
   - Step selector not yet verified on owner PC.

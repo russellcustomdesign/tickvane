@@ -4,6 +4,7 @@ import type { WireSnapshot, WireLevel } from "./feed.ts";
 import { price, size, percent, spreadPercent, priceScale } from "./format.ts";
 import { useI18n } from "./i18n.tsx";
 import type { ChartHover, ChartMouse } from "./chartTrade.ts";
+import { useEffect, useRef } from "react";
 
 function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine, onHover }: { levels: WireLevel[]; side: "bid" | "ask"; maxSize: number; bigFrom: number; scale: number; onPick: (p: string) => void; onTrade?: ChartMouse; mine?: Map<string, number>; onHover?: ChartHover }) {
   const { locale } = useI18n();
@@ -32,6 +33,16 @@ function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine, on
 
 export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine, onHover }: { snap: WireSnapshot | null; onPick: (p: string) => void; steps: string[]; step: string; onStep: (s: string) => void; onTrade?: ChartMouse; mine?: Map<string, number>; onHover?: ChartHover }) {
   const { t, locale } = useI18n();
+  // both halves stay at the spread (best ask at the bottom of the asks, best bid at the top of the bids) unless the
+  // mouse is over that half: a half scrolled away earlier hid the best levels and made the spread look wider
+  const asksRef = useRef<HTMLDivElement>(null), bidsRef = useRef<HTMLDivElement>(null);
+  const hold = useRef<"asks" | "bids" | null>(null);
+  useEffect(() => {
+    const a = asksRef.current, b = bidsRef.current;
+    // asks are flex column-reverse: scrollTop 0 is the bottom (best ask); scrolled up it goes negative
+    if (a && hold.current !== "asks" && a.scrollTop !== 0) a.scrollTop = 0;
+    if (b && hold.current !== "bids" && b.scrollTop !== 0) b.scrollTop = 0;
+  });
   const stepSelect = steps.length > 0 && (
     <label className="step">
       <span className="muted small">{t("book.aggregation")}</span>
@@ -57,12 +68,12 @@ export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine, on
       {!synced && <div className="banner warn" role="status">{t("book.integrity_lost")}</div>}
       <div className="book-head"><span>{t("book.price")}</span><span>{t("book.size")}</span><span>{t("book.total")}</span></div>
       <div className={`book-body ${synced ? "" : "dim"}`}>
-        <div className="asks" tabIndex={0} aria-label={t("book.asks")}><Rows levels={asks} side="ask" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} onHover={onHover} /></div>
+        <div className="asks" ref={asksRef} onMouseEnter={() => { hold.current = "asks"; }} onMouseLeave={() => { hold.current = null; }} tabIndex={0} aria-label={t("book.asks")}><Rows levels={asks} side="ask" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} onHover={onHover} /></div>
         <div className="book-mid">
           <span>{t("book.spread_short")}: <b>{price(locale, spread, scale)}</b> ({spreadPercent(locale, spread, mid)})</span>
           <span>{t("book.imbalance_short")}: <b className={imbalance && imbalance.startsWith("-") ? "neg" : "pos"}>{percent(locale, imbalance)}</b></span>
         </div>
-        <div className="bids" tabIndex={0} aria-label={t("book.bids")}><Rows levels={bids} side="bid" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} onHover={onHover} /></div>
+        <div className="bids" ref={bidsRef} onMouseEnter={() => { hold.current = "bids"; }} onMouseLeave={() => { hold.current = null; }} tabIndex={0} aria-label={t("book.bids")}><Rows levels={bids} side="bid" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} onHover={onHover} /></div>
       </div>
     </section>
   );

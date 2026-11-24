@@ -126,7 +126,8 @@ pub fn snapshot_json_mode_max(instrument: &str, source: &str, session: &crate::s
             }).collect();
             let fixed = base.replacen("\"candles_full\":false", &format!("\"candles_full\":{}", tail.is_none()), 1);
             let sc = session.side_check;
-            return format!("{},\"chart_mode\":{},\"bar_times\":[],\"side_check\":[{},{}],\"ticks\":[{}]}}", fixed, esc(&mode.as_str()), sc.equal, sc.compared, rows.join(","));
+            let h = session.tick_hist();
+            return format!("{},\"chart_mode\":{},\"bar_times\":[],\"side_check\":[{},{}],\"tick_hist\":[{},{},{}],\"ticks\":[{}]}}", fixed, esc(&mode.as_str()), sc.equal, sc.compared, h.rec, h.rest, h.loading, rows.join(","));
         }
     };
     format!("{base}{extra},\"chart_mode\":{},\"bar_times\":[],\"ticks\":[]}}", esc(&mode.as_str()))

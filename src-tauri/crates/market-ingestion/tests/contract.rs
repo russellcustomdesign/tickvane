@@ -156,7 +156,8 @@ fn n_trade_bars_have_stable_ids_and_drop_a_cut_first_bar() {
     let trades: Vec<TradeEvent> = (0..25).map(|i| tr(&format!("k{i}"), i as i128 * 1_000_000, &format!("{}", 100 + (i % 7)), "1")).collect();
     s.on_trades(&trades, 0);
     let bars = s.tick_bars(10);
-    assert_eq!(bars.iter().map(|b| (b.id, b.trades, b.complete)).collect::<Vec<_>>(), vec![(0, 10, true), (1, 10, true), (2, 5, false)]);
+    let b0 = K_BASE / 10;
+    assert_eq!(bars.iter().map(|b| (b.id, b.trades, b.complete)).collect::<Vec<_>>(), vec![(b0, 10, true), (b0 + 1, 10, true), (b0 + 2, 5, false)]);
     assert_eq!((bars[0].open, bars[0].high, bars[0].low, bars[0].close), (d("100"), d("106"), d("100"), d("102")));
     // duplicates do not count
     s.on_trades(&trades[..5], 0);
@@ -166,9 +167,35 @@ fn n_trade_bars_have_stable_ids_and_drop_a_cut_first_bar() {
     s.on_trades(&more, 0);
     let bars = s.tick_bars(10);
     assert!(bars[0].complete, "first bar is never a partial left-over");
-    assert_eq!(bars.last().unwrap().id, (TICK_RING as u64 + 30) / 10);
+    assert_eq!(bars.last().unwrap().id, b0 + (TICK_RING as u64 + 30) / 10);
     let pts = s.tick_points(3);
-    assert_eq!(pts.iter().map(|p| p.k).collect::<Vec<_>>(), vec![TICK_RING as u64 + 28, TICK_RING as u64 + 29, TICK_RING as u64 + 30]);
+    let r = K_BASE + TICK_RING as u64;
+    assert_eq!(pts.iter().map(|p| p.k).collect::<Vec<_>>(), vec![r + 28, r + 29, r + 30]);
+}
+
+#[test]
+fn tick_history_goes_in_front_of_live_trades() {
+    let mut s = MarketSession::new(key(), 60_000_000_000);
+    let ms = 1_000_000i128;
+    s.on_trades(&[tr("10", 100 * ms, "100", "1"), tr("11", 101 * ms, "101", "1")], 0);
+    let rev = s.tick_rev();
+    // history overlaps the live part (ids 10, 11 and a newer 12 are ignored), comes in any order
+    let hist = vec![tr("9", 100 * ms, "99", "1"), tr("12", 102 * ms, "1", "1"), tr("7", 90 * ms, "98", "2"), tr("8", 95 * ms, "97", "1"), tr("10", 100 * ms, "100", "1"), tr("7", 90 * ms, "98", "2")];
+    let rec: std::collections::HashSet<String> = ["7".to_string()].into_iter().collect();
+    assert_eq!(s.add_history(hist, &rec), 3);
+    assert_ne!(s.tick_rev(), rev);
+    let pts = s.tick_points(10);
+    assert_eq!(pts.iter().map(|p| p.k).collect::<Vec<_>>(), vec![K_BASE - 3, K_BASE - 2, K_BASE - 1, K_BASE, K_BASE + 1]);
+    assert_eq!(pts.iter().map(|p| p.price).collect::<Vec<_>>(), vec![d("98"), d("97"), d("99"), d("100"), d("101")]);
+    // tick rule: 98 → 97 down (sell), 97 → 99 up (buy)
+    assert_eq!(pts.iter().take(3).map(|p| p.aggressor).collect::<Vec<_>>(), vec![None, Some(Side::Ask), Some(Side::Bid)]);
+    let h = s.tick_hist();
+    assert_eq!((h.rec, h.rest), (1, 2));
+    // bars keep the live grouping: the first live trade starts a bar
+    let bars = s.tick_bars(2);
+    assert_eq!(bars.last().unwrap().id, K_BASE / 2);
+    // nothing older than what is there: no change
+    assert_eq!(s.add_history(vec![tr("10", 100 * ms, "100", "1")], &rec), 0);
 }
 
 #[test]

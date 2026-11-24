@@ -17,8 +17,15 @@ const FRESH_CAP: usize = 20_000;
 /// Levels used for the book imbalance figure.
 pub const IMBALANCE_DEPTH: usize = 20;
 
-/// Trades kept for the tick tape and N-trade bars (history since the window opened).
-pub const TICK_RING: usize = 50_000;
+/// Trades kept for the tick tape and N-trade bars (history loaded at start + live trades since the window opened).
+pub const TICK_RING: usize = 200_000;
+
+/// Index of the first live trade: history loaded later gets the indexes below it.
+pub const K_BASE: u64 = 1 << 40;
+
+/// Where the tick history came from: trades from own recordings, from the venue's REST, and whether loading runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TickHist { pub rec: usize, pub rest: usize, pub loading: bool }
 
 /// One N-trade bar. `id` = global trade index / N, so ids stay stable as old trades leave the ring.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +35,11 @@ pub struct TickBar { pub id: u64, pub first_ts: UnixNanos, pub last_ts: UnixNano
 /// One trade for the tick view. `aggressor`: Bid = buyer initiated, Ask = seller initiated (inferred, see `classify`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TickPoint { pub k: u64, pub ts: UnixNanos, pub price: Decimal, pub size: Decimal, pub aggressor: Option<Side> }
+
+/// Trade ids in time order: numeric ids by value, others as text.
+fn id_order(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.parse::<u128>(), b.parse::<u128>()) { (Ok(x), Ok(y)) => x.cmp(&y), _ => a.cmp(b) }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SideCheck { pub compared: u64, pub equal: u64 }
@@ -50,6 +62,9 @@ pub struct MarketSession {
     /// Live check of ASSUMPTIONS #9: how often the venue's reported side equals the side inferred from the book.
     pub side_check: SideCheck,
     next_k: u64,
+    /// changes when older trades were put in front of the ring (the UI then takes the whole series again)
+    tick_rev: u64,
+    hist: TickHist,
     pub gaps: u64,
     pub reconnects: u64,
     last_event_ms: Option<i64>,
@@ -87,7 +102,9 @@ impl MarketSession {
             last_trade_price: None,
             last_aggressor: None,
             side_check: SideCheck::default(),
-            next_k: 0,
+            next_k: K_BASE,
+            tick_rev: 0,
+            hist: TickHist::default(),
             gaps: 0,
             reconnects: 0,
             last_event_ms: None,
@@ -189,6 +206,47 @@ impl MarketSession {
         }
     }
 
+    /// Older trades (any order, e.g. from recordings and the venue's REST) put in front of the tick ring. Only trades
+    /// older than the first trade in the ring are taken, ids already there are skipped; the side comes from the tick
+    /// rule (no book of that time). `rec` = how many of `trades` came from own recordings (the rest from REST),
+    /// counted as taken. Returns the number added. The ring keeps its cap: the oldest trades go first.
+    pub fn add_history(&mut self, mut trades: Vec<TradeEvent>, rec_ids: &std::collections::HashSet<String>) -> usize {
+        let first_ts = self.ticks.front().map(|(_, t, _)| t.ts_exchange);
+        let have: std::collections::HashSet<&str> = match first_ts {
+            Some(f) => self.ticks.iter().take_while(|(_, t, _)| t.ts_exchange == f).map(|(_, t, _)| t.trade_id.as_str()).collect(),
+            None => Default::default(),
+        };
+        trades.retain(|t| t.instrument == self.instrument && match first_ts { Some(f) => t.ts_exchange < f || (t.ts_exchange == f && !have.contains(t.trade_id.as_str())), None => true });
+        drop(have);
+        trades.sort_by(|a, b| a.ts_exchange.cmp(&b.ts_exchange).then_with(|| id_order(&a.trade_id, &b.trade_id)));
+        trades.dedup_by(|a, b| a.trade_id == b.trade_id);
+        let room = TICK_RING.saturating_sub(self.ticks.len());
+        if trades.len() > room { trades.drain(..trades.len() - room); }
+        if trades.is_empty() { return 0; }
+        let first_k = self.ticks.front().map(|(k, _, _)| *k).unwrap_or(self.next_k);
+        let n = trades.len() as u64;
+        let mut prev: Option<Decimal> = None;
+        let mut side: Option<Side> = None;
+        let mut rows = Vec::with_capacity(trades.len());
+        for (i, t) in trades.into_iter().enumerate() {
+            side = match prev { Some(p) if t.price > p => Some(Side::Bid), Some(p) if t.price < p => Some(Side::Ask), _ => side };
+            prev = Some(t.price);
+            if rec_ids.contains(&t.trade_id) { self.hist.rec += 1; } else { self.hist.rest += 1; }
+            rows.push((first_k - n + i as u64, t, side));
+        }
+        // the newest history trades may still come over the live feed (its first message repeats recent trades)
+        for (_, t, _) in rows.iter().rev().take(1_000) { self.recent_ids.insert(&t.trade_id); }
+        for r in rows.into_iter().rev() { self.ticks.push_front(r); }
+        self.tick_rev += 1;
+        n as usize
+    }
+
+    pub fn tick_rev(&self) -> u64 { self.tick_rev }
+    pub fn tick_hist(&self) -> TickHist { self.hist }
+    pub fn set_hist_loading(&mut self, on: bool) { self.hist.loading = on; }
+    /// Time of the oldest trade in the ring.
+    pub fn first_tick_ts(&self) -> Option<UnixNanos> { self.ticks.front().map(|(_, t, _)| t.ts_exchange) }
+
     /// Aggressor side inferred from the book (quote rule), falling back to the tick rule:
     /// price at/above best ask → buyer hit the ask (Bid = buy); at/below best bid → seller hit the bid (Ask = sell);
     /// inside the spread → compare with the previous trade price (up = buy, down = sell, same = previous side).
@@ -246,8 +304,10 @@ impl MarketSession {
     pub fn tick_bars(&self, n: u32) -> Vec<TickBar> {
         let n = n.max(1) as u64;
         let mut out: Vec<TickBar> = vec![];
+        // groups are aligned so that the first live trade (K_BASE) starts one, whatever history comes before it
+        let shift = K_BASE % n;
         for (k, t, _) in &self.ticks {
-            let id = k / n;
+            let id = (k - shift) / n;
             match out.last_mut() {
                 Some(b) if b.id == id => {
                     if t.price > b.high { b.high = t.price; }
@@ -261,7 +321,7 @@ impl MarketSession {
             }
         }
         for b in out.iter_mut() { b.complete = b.trades as u64 == n; }
-        let cut = self.ticks.front().map(|(k, _, _)| k % n != 0).unwrap_or(false);
+        let cut = self.ticks.front().map(|(k, _, _)| (k - shift) % n != 0).unwrap_or(false);
         if cut && !out.is_empty() { out.remove(0); }
         out
     }

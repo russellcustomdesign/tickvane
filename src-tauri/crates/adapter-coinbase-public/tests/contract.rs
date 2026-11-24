@@ -308,9 +308,34 @@ fn perpetual_futures_products_and_keys() {
     assert_eq!(ps[0].base_name, "nano Ether Perp");
     let j = rest::products_json(&ps);
     assert!(j.contains(r#""market":"futures","contract_size":"0.01","funding_rate":"0.000012""#), "{j}");
-    assert!(rest::perps_url().ends_with("market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL"));
+    assert!(rest::futures_url().ends_with("market/products?product_type=FUTURE"));
     // keys: futures for -CDE ids, spot otherwise
     assert!(is_futures("BIP-20DEC30-CDE") && !is_futures("BTC-USD"));
     assert_eq!(instrument_key("BIP-20DEC30-CDE").unwrap().market(), domain_types::MarketType::Futures);
     assert_eq!(instrument_key("BTC-USD").unwrap().market(), domain_types::MarketType::Spot);
+}
+
+#[test]
+fn rest_market_trades_url_and_parse() {
+    use adapter_coinbase_public::rest::{market_trades_url, parse_market_trades};
+    assert_eq!(market_trades_url("BTC-USD", 5000, 100, 200), "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/ticker?limit=1000&start=100&end=200");
+    let body = r#"{"trades":[{"trade_id":"35","product_id":"BTC-USD","price":"91000.5","size":"0.01","time":"2026-11-24T05:00:01.250Z","side":"BUY","exchange":"coinbase"},
+        {"trade_id":"34","product_id":"BTC-USD","price":"91000.1","size":"0.2","time":"2026-11-24T05:00:00.5Z","side":"SELL"},
+        {"trade_id":"x","product_id":"BTC-USD","price":"bad","size":"1","time":"2026-11-24T05:00:00Z"}],"best_bid":"91000","best_ask":"91001"}"#;
+    let t = parse_market_trades("BTC-USD", body).unwrap();
+    assert_eq!(t.len(), 2);
+    assert_eq!(t[0].trade_id, "35");
+    assert!(t[0].ts_exchange > t[1].ts_exchange);
+    assert!(parse_market_trades("BTC-USD", r#"{"error":"NOT_FOUND","message":"no product"}"#).is_err());
+}
+
+#[test]
+fn price_increment_wins_when_coarser() {
+    use adapter_coinbase_public::rest::parse_products;
+    let body = r#"{"products":[{"product_id":"BIP-20DEC30-CDE","price":"60125","volume_24h":"1","base_increment":"1","quote_increment":"0.01","price_increment":"5","product_type":"FUTURE","status":"","trading_disabled":false},
+      {"product_id":"BTC-USD","price":"60125","volume_24h":"1","base_increment":"0.00000001","quote_increment":"0.01","price_increment":"0.01","product_type":"SPOT","status":"online","trading_disabled":false}]}"#;
+    let ps = parse_products(body).unwrap();
+    let inc = |id: &str| ps.iter().find(|p| p.id == id).and_then(|p| p.quote_increment).map(|d| d.to_string());
+    assert_eq!(inc("BIP-20DEC30-CDE").as_deref(), Some("5"));
+    assert_eq!(inc("BTC-USD").as_deref(), Some("0.01"));
 }

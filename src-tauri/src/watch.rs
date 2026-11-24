@@ -1,5 +1,6 @@
 // Background watch (M2): pairs with open demo orders or positions that are not open in the window still get
-// their public trades (one WebSocket, market_trades for all of them). Resting limits fill, TP/SL trigger
+// their public trades (one WebSocket, market_trades for all of them); so do pairs of running strategies and, for
+// the tick chart's history, favourite pairs (Settings → Data). Resting limits fill, TP/SL trigger
 // (a public REST book is fetched for the market exit), live prices for P&L, and the trades are recorded.
 use crate::demo::{now_ms, DemoState};
 use crate::feed::FeedState;
@@ -22,7 +23,8 @@ fn wanted(app: &AppHandle) -> BTreeSet<String> {
         if let Ok(e) = d.engine.lock() { all = e.active_products(); }
     }
     // pairs of running strategies
-    for p in crate::runtime::pairs(app).into_iter().chain(crate::ticks::pairs(app)) { if !all.contains(&p) { all.push(p); } }
+    // favourites recorded in the background (tick history for the chart)
+    for p in crate::runtime::pairs(app).into_iter().chain(crate::ticks::pairs(app)).chain(crate::record::favourites(app)) { if !all.contains(&p) { all.push(p); } }
     all.into_iter().filter(|p| Some(p) != open_pair.as_ref()).collect()
 }
 

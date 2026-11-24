@@ -58,6 +58,9 @@ export interface TradePrefs {
   tpsl: TpSl; onTpsl: (v: TpSl) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
   recordKeepDays: number; onRecordKeepDays: (days: number) => void;
+  /** favourite pairs' trades recorded in the background; trades of tick history loaded at start */
+  recordFav: boolean; onRecordFav: (on: boolean) => void;
+  tickHistory: number; onTickHistory: (n: number) => void;
   /** manual trading allowed (hotkeys, clicks); algorithms with indicators allowed */
   manualOn: boolean; onManualOn: (v: boolean) => void;
   algoOn: boolean; onAlgoOn: (v: boolean) => void;
@@ -77,6 +80,7 @@ const NO_PREFS: TradePrefs = {
   chartModes: {}, onChartMode: () => undefined,
   tpsl: DEFAULT_TPSL, onTpsl: () => undefined,
   recordOn: false, onRecord: () => undefined, recordKeepDays: 30, onRecordKeepDays: () => undefined,
+  recordFav: true, onRecordFav: () => undefined, tickHistory: 50_000, onTickHistory: () => undefined,
   manualOn: true, onManualOn: () => undefined, algoOn: false, onAlgoOn: () => undefined,
   grids: DEFAULT_GRIDS, onGrids: () => undefined, activeGrid: 0, onActiveGrid: () => undefined, algoItems: [], market: "spot", onMarket: () => undefined, onAlgoItems: () => undefined,
   tickItems: [], onTickItems: () => undefined,
@@ -127,8 +131,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     ...TF.map((s): [string, string] => [s === 60 ? "candles" : `candles:${s}`, t("chart.mode.candles_tf", { tf: t(`chart.tf.${s}`) })]),
     ["ticks", t("chart.mode.ticks")],
   ];
-  const saved = prefs.chartModes[product] ?? "candles";
-  const chartMode = modeOptions.some(([v]) => v === saved) ? saved : "candles";
+  // the tick chart is the terminal's main chart: pairs without a saved choice open with it
+  const saved = prefs.chartModes[product] ?? "ticks";
+  const chartMode = modeOptions.some(([v]) => v === saved) ? saved : "ticks";
   const setMode = (m: string) => prefs.onChartMode(product, m);
   useEffect(() => { setChartMode(chartMode).catch(() => undefined); }, [chartMode, product]);
   const ticksShown = feed.mode === "ticks";
@@ -141,6 +146,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     zoomIn: t("chart.tape.zoom_in"), zoomOut: t("chart.tape.zoom_out"),
   };
   const sideCheck = snap?.side_check;
+  const tickHist = snap?.tick_hist;
 
   // ---- demo trading from the chart / book with hotkeys
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -507,6 +513,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
               </select>
             )}
             {ticksShown && <span className="legend small"><i className="dot up" /> {t("chart.tape.buy")} <i className="dot down" /> {t("chart.tape.sell")}</span>}
+            {ticksShown && tickHist && (tickHist[0] > 0 || tickHist[1] > 0 || tickHist[2]) && <span className="muted small tick-hist" title={t("chart.tape.src_hint")}>{t("chart.tape.src", { rec: compactN(tickHist[0]), rest: compactN(tickHist[1]) })}{tickHist[2] ? " · " + t("chart.tape.src_loading") : ""}</span>}
             {ticksShown && sideCheck && sideCheck[1] >= 50 && <span className="muted small" title={t("chart.tape.side_check_hint")}>{t("chart.tape.side_check", { pct: Math.round((sideCheck[0] / sideCheck[1]) * 100) })}</span>}
           </div>
           <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
@@ -550,8 +557,12 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
           onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)}
           timeZone={timeZone} onRisk={(r) => void demoApi.setRisk(r).then((s) => done(s, t("risk.saved"))).catch(fail)}
           recordOn={prefs.recordOn} onRecord={prefs.onRecord} keepDays={prefs.recordKeepDays} onKeepDays={prefs.onRecordKeepDays}
+          recordFav={prefs.recordFav} onRecordFav={prefs.onRecordFav} tickHistory={prefs.tickHistory} onTickHistory={prefs.onTickHistory}
           market={prefs.market} onMarket={prefs.onMarket} />
       )}
     </div>
   );
 }
+
+/** 51234 → 51.2k (counts in the tick history line) */
+function compactN(n: number): string { return n >= 1000 ? (n / 1000).toFixed(n >= 100_000 ? 0 : 1) + "k" : String(n); }

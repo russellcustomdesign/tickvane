@@ -80,6 +80,10 @@ export { errorCode, floorTo, sizeForPercent } from "./demo-logic.ts";
 
 export const recordApi = {
   set: (on: boolean, keepDays?: number) => invoke<void>("record_set", { on, keepDays: keepDays ?? null }),
+  /** record the favourite pairs' trades in the background (tick chart history) */
+  favorites: (on: boolean, pairs: string[]) => invoke<void>("record_favorites", { on, pairs }),
+  /** trades of tick history loaded when a pair opens */
+  tickHistory: (n: number) => invoke<void>("tick_history_set", { n }),
   info: () => invoke<string>("record_info").then((r) => JSON.parse(r) as { on: boolean; bytes: number; dir: string; journal_bytes?: number; journal_dir?: string }),
 };
 

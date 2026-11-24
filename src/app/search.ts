@@ -26,6 +26,12 @@ export function priceSteps(quoteInc: string | null | undefined): string[] {
   if (inc.isNegative || inc.isZero) return [];
   const ten = Decimal.parse("10");
   const out: string[] = [];
+  // a step that is not a power of ten (futures: BTC perp moves in 5 USD): 2×, 5×, 10×, 20× of it
+  const digits = inc.toString().replace(/[-.]/g, "").replace(/^0+/, "");
+  if (digits !== "1") {
+    for (const k of ["2", "5", "10", "20"]) out.push(inc.mul(Decimal.parse(k)).normalize().toString());
+    return out;
+  }
   let s = inc;
   for (let i = 0; i < 4; i++) { s = s.mul(ten).normalize(); out.push(s.toString()); }
   return out;

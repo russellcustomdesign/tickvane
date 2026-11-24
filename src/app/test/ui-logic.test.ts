@@ -47,6 +47,9 @@ test("instrument search: symbol, pair, name, favourites first, disabled last", (
 test("price steps from the tick size, and percent conversion", () => {
   assert.deepEqual(priceSteps("0.01"), ["0.1", "1", "10", "100"]);
   assert.deepEqual(priceSteps("0.00000100"), ["0.00001", "0.0001", "0.001", "0.01"]);
+  assert.deepEqual(priceSteps("5"), ["10", "25", "50", "100"], "futures step 5 USD");
+  assert.deepEqual(priceSteps("0.5"), ["1", "2.5", "5", "10"]);
+  assert.deepEqual(priceSteps("1"), ["10", "100", "1000", "10000"]);
   assert.deepEqual(priceSteps(null), []);
   assert.deepEqual(priceSteps("0"), []);
   assert.equal(pctToRatio("9.43"), "0.0943");

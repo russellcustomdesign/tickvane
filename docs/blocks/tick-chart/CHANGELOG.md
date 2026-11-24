@@ -12,3 +12,6 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-22
 - owner request: N-trade bars removed from the chart type list (engine support kept, not shown).
+
+## 2026-11-24
+- 2026-11-24: tick chart is the terminal's main chart (owner): default mode «Тики»; ring 200 000 trades; on pair open tickhist.rs pages Coinbase public ticker trades backward (REST, 1000/request) to the chosen target (10k–200k, default 50k) or to the newest own-recorded trade, then adds recorded trades (replay::recorded_tail); MarketSession::add_history puts them in front (indexes below K_BASE, tick

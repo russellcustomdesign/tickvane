@@ -1,7 +1,7 @@
 # Status: `tick-chart`
-- Stage: S3 Implemented
-- Flags: needs-review
-- Updated: 2026-11-22
+- Stage: S4 Tested
+- Flags: none
+- Updated: 2026-11-24
 - Evidence:
   - PROMPT.md v2.0.0 written 2026-11-19
   - S2/S3: MarketSession tick ring (6000 trades, stable global trade index), tick_bars(N) with stable bar ids (index / N) and the cut oldest bar dropped, tick_points; wire ChartMode (candles | ticks | n_trades:N) via snapshot_json_mode; app command set_chart_mode; UI chart-type selector (1m candles, ticks, 10/50/100/500-trade bars), TickChart line view, N-trade bars reuse the candle chart with bar-time labels
@@ -10,8 +10,11 @@
   - 2026-11-22: owner PC live run (ETH-USD): tape works but too many large overlapping dots. Readability pass: dot size vs. 99th percentile of sizes on screen (sqrt scale), large trades as translucent rings drawn under small ones, size labels on the top 1%, "highlight trades from N quote" filter (smaller trades as faint specks)
   - 2026-11-22: owner request — zoom out to look at tick history: wheel zooms at the cursor, −/+ buttons, zoom-out down to many columns per pixel (volume summed per pixel), history kept in the window up to 50 000 trades (core ring 50 000, whole ring sent once after switching to ticks, later refreshes merged), "History: N trades since HH:MM:SS" label. Tests: mergeFullTicks; smoke zooms out/in and back to live
   - 2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile.
+  - 2026-11-22: owner PC — deep book, centred tape, vertical zoom: "всё работает". PASS.
+  - 2026-11-22: owner request: N-trade bars removed from the chart type list (engine support kept, not shown).
+  - 2026-11-24: tick chart is the terminal's main chart (owner): default mode «Тики»; ring 200 000 trades; on pair open tickhist.rs pages Coinbase public ticker trades backward (REST, 1000/request) to the chosen target (10k–200k, default 50k) or to the newest own-recorded trade, then adds recorded trades (replay::recorded_tail); MarketSession::add_history puts them in front (indexes below K_BASE, tick-rule sides, de-dup); header «История: из записи N · с биржи M»; far zoom-out draws one price stroke per pixel; a thin path line joins trades when zoomed in (sparse futures tapes). Tests: tick_history_goes_in_front_of_live_trades, recorded_tail_takes_the_newest_trades_across_days, rest_market_trades_url_and_parse; smoke 3 locales
 - Open issues:
-  - History is limited to the last 50 000 trades since the window opened (no historical tick backfill yet).
-  - 200 trades/s performance target not measured.
-  - Aggressor side is inferred; agreement with Coinbase reported side measured live (ASSUMPTIONS #9).
-- Next step: S6: verify on owner PC; measure trade throughput (ADR 0001 spike)
+  - REST paging assumes newest-first trades within the window (ASSUMPTIONS #31); how far back Coinbase serves trades per pair not measured
+  - 200 trades/s target and 200k-trade render time not measured on the owner PC
+  - Aggressor side is inferred; history trades use the tick rule
+- Next step: S6: owner PC — history loads on open (BTC-USD, BTC PERP), measure load time for 200k

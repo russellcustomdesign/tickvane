@@ -89,11 +89,13 @@ pub fn products_url(product_type: &str) -> String {
     format!("{REST_BASE}/market/products?product_type={product_type}")
 }
 
-/// US perpetual-style futures (Coinbase Financial Markets). Docs checked 2026-11-23: List Public Products takes
-/// product_type=FUTURE and contract_expiry_type=PERPETUAL; each product carries future_product_details
-/// (contract_size, contract_root_unit, display names, perpetual_details with funding_rate).
-pub fn perps_url() -> String {
-    format!("{REST_BASE}/market/products?product_type=FUTURE&contract_expiry_type=PERPETUAL")
+/// US futures of Coinbase Derivatives (ids end in -CDE): perpetual-style (e.g. BIP-20DEC30-CDE, BTC perp) and dated
+/// ones. Docs checked 2026-11-24: List Public Products with product_type=FUTURE; each product carries
+/// future_product_details (contract_size, contract_root_unit, display names, perpetual_details with funding_rate).
+/// The «PERPETUAL» filter is not used: it returns Coinbase International perpetuals (…-PERP-INTX), which are not for
+/// US accounts and get no live trades or book on the public feed; the app keeps -CDE ids only.
+pub fn futures_url() -> String {
+    format!("{REST_BASE}/market/products?product_type=FUTURE")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +163,12 @@ pub fn parse_products(body: &str) -> Result<Vec<ProductInfo>, VenueError> {
             price: opt_dec(p, "price"),
             change_24h_pct: opt_dec(p, "price_percentage_change_24h"),
             volume_24h: opt_dec(p, "volume_24h"),
-            quote_increment: opt_dec(p, "quote_increment"),
+            // the smallest price move: futures carry it in `price_increment` (BTC perp: 5 USD) while `quote_increment`
+            // may be finer; the larger of the two is the step a price can really take
+            quote_increment: match (opt_dec(p, "quote_increment"), opt_dec(p, "price_increment")) {
+                (Some(q), Some(x)) => Some(if x > q { x } else { q }),
+                (q, x) => q.or(x),
+            },
             base_increment: opt_dec(p, "base_increment"),
             id,
         });
@@ -220,4 +227,37 @@ pub fn parse_product_book(body: &str) -> Result<BookSides, VenueError> {
     bids.sort_by_key(|l| std::cmp::Reverse(l.0));
     asks.sort_by_key(|l| l.0);
     Ok((bids, asks))
+}
+
+/// Public market trades (REST), for the tick chart's history at start. Docs checked 2026-11-24:
+/// GET /api/v3/brokerage/market/products/{product_id}/ticker?limit&start&end — `start` / `end` are UNIX seconds;
+/// the newest `limit` trades of the window come back, newest first. Paging backward: the next `end` is the oldest
+/// second seen plus one (trades of that second come again and are de-duplicated by id).
+pub const TRADES_PAGE: u32 = 1000;
+
+pub fn market_trades_url(product_id: &str, limit: u32, start_s: i64, end_s: i64) -> String {
+    format!("{REST_BASE}/market/products/{product_id}/ticker?limit={}&start={start_s}&end={end_s}", limit.clamp(1, TRADES_PAGE))
+}
+
+/// Trades of the ticker response, in the order given (newest first).
+pub fn parse_market_trades(product_id: &str, body: &str) -> Result<Vec<domain_types::TradeEvent>, VenueError> {
+    let j = json::parse(body).map_err(|e| bad(&format!("json at {}: {}", e.pos, e.msg)))?;
+    if let Some(msg) = j.get("message").and_then(Json::str) {
+        return Err(VenueError::new(ErrorCode::InvalidRequest, VENUE).with_provider(j.get("error").and_then(Json::str).unwrap_or("ERROR"), msg));
+    }
+    let key = crate::instrument_key(product_id)?;
+    let mut out = vec![];
+    for t in j.get("trades").and_then(Json::arr).unwrap_or(&[]) {
+        if t.get("product_id").and_then(Json::str).is_some_and(|p| p != product_id) { continue; }
+        let Some(id) = t.get("trade_id").and_then(Json::text) else { continue };
+        let Some(ts) = t.get("time").and_then(Json::str).and_then(crate::time::parse_rfc3339) else { continue };
+        let num = |k: &str| t.get(k).and_then(Json::text).and_then(|x| Decimal::parse(x).ok());
+        let (Some(price), Some(size)) = (num("price"), num("size")) else { continue };
+        out.push(domain_types::TradeEvent {
+            instrument: key.clone(), trade_id: id.to_string(), price, size,
+            reported_side: match t.get("side").and_then(Json::str) { Some("BUY") => Some(domain_types::Side::Bid), Some("SELL") => Some(domain_types::Side::Ask), _ => None },
+            ts_exchange: ts,
+        });
+    }
+    Ok(out)
 }

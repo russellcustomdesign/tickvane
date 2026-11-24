@@ -17,3 +17,6 @@ Newest first. Upgrade Requests go here before any change.
 
 ## 2026-11-23 — tick strategies and the folder tree
 - tick strategies — strategy_core::tick (TickMarket, 17 detectors, EMA formula language, session tab, bot commands), app runtime ticks.rs, strategies window as a folder tree with settings tabs; tests tick.rs (21), UI tests, smoke 3 locales.
+
+## 2026-11-24
+- 2026-11-23/24: tick strategies cleaned (no filters / sessions, EMA strategy removed, 16 types); «Падение» grid modes (independent / cancel_rest / keep_until_tp) and pair_busy; USD / USDC pair sets; tick strategies shown in the chart dropdown and header counts; per-strategy reports with entry reason (reports.rs, tab «Отчёты»)

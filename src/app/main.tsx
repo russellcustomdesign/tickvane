@@ -49,6 +49,8 @@ async function start() {
       { name: "chartModes", default: () => ({}), validate: (v): v is Record<string, string> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 100
           && Object.entries(v).every(([k, m]) => /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(k) && typeof m === "string" && /^(candles|candles:\d{3,5}|ticks|n_trades:\d{1,5})$/.test(m)) },
       { name: "recordOn", default: false, validate: (v): v is boolean => typeof v === "boolean" },
+      { name: "recordFav", default: true, validate: (v): v is boolean => typeof v === "boolean" },
+      { name: "tickHistory", default: 50_000, validate: (v): v is number => v === 10_000 || v === 50_000 || v === 100_000 || v === 200_000 },
       { name: "recordKeepDays", default: 30, validate: (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 3650 },
       { name: "tpsl", default: () => ({ ...DEFAULT_TPSL }), validate: isTpSl },
       { name: "manualOn", default: true, validate: (v): v is boolean => typeof v === "boolean" },

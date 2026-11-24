@@ -14,7 +14,7 @@ use market_ingestion::{wire, MarketSession};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 const SOURCE: &str = "coinbase/ws";
@@ -89,6 +89,9 @@ pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) 
             send_full.store(true, Ordering::SeqCst); // show history at once, not at the next periodic refresh
         });
     }
+    // tick history (own recordings + the venue's recent trades) in front of the live trades
+    let target = app.try_state::<crate::tickhist::TickHistState>().map(|t| t.target.load(Ordering::Relaxed)).unwrap_or(crate::tickhist::DEFAULT_TARGET);
+    tauri::async_runtime::spawn(crate::tickhist::load(app.clone(), session.clone(), product.clone(), gen, current.clone(), target));
     tauri::async_runtime::spawn(book_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
     tauri::async_runtime::spawn(trades_connection(app.clone(), session.clone(), product.clone(), gen, current.clone()));
     tauri::async_runtime::spawn(tf_loader(app.clone(), session.clone(), product.clone(), gen, current.clone(), mode.clone(), send_full.clone()));
@@ -125,11 +128,14 @@ pub fn set_chart_mode(state: State<'_, FeedState>, mode: String) -> Result<(), S
 #[tauri::command]
 pub async fn products(market: Option<String>) -> Result<String, String> {
     let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-    let url = if market.as_deref() == Some("futures") { rest::perps_url() } else { rest::products_url("SPOT") };
+    let url = if market.as_deref() == Some("futures") { rest::futures_url() } else { rest::products_url("SPOT") };
     let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     let body = resp.bytes().await.map_err(|e| e.to_string())?;
-    let list = rest::parse_products(&String::from_utf8_lossy(&body))
+    let mut list = rest::parse_products(&String::from_utf8_lossy(&body))
         .map_err(|e| format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default()))?;
+    // futures: only the US contracts (ids ending in -CDE); Coinbase International perpetuals (…-PERP-INTX) are not
+    // for US accounts and the public feed sends them no live trades or book.
+    if market.as_deref() == Some("futures") { list.retain(|p| cb::is_futures(&p.id)); }
     Ok(rest::products_json(&list))
 }
 
@@ -305,6 +311,7 @@ pub(crate) async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, 
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut n: u64 = 0;
     let mut shown_mode: Option<wire::ChartMode> = None;
+    let mut shown_rev: u64 = 0;
     while current.load(Ordering::SeqCst) == gen {
         tick.tick().await;
         let now = clock();
@@ -324,7 +331,10 @@ pub(crate) async fn emitter(app: AppHandle, session: Arc<Mutex<MarketSession>>, 
                 // all candles every 5 s or when history just arrived; last 2 otherwise
                 let full = n % 50 == 0 || send_full.swap(false, Ordering::SeqCst);
                 // after a chart-mode switch the whole tick history goes out once; later full refreshes send the recent part
-                let switched = shown_mode != Some(chart);
+                // older trades were put in front (tick history loading): the whole ring goes out again, as after a switch
+                let grown = s.tick_rev() != shown_rev;
+                shown_rev = s.tick_rev();
+                let switched = shown_mode != Some(chart) || (grown && matches!(chart, wire::ChartMode::Ticks | wire::ChartMode::NTrades(_)));
                 shown_mode = Some(chart);
                 let full = full || switched;
                 let tail = if full { None } else if chart == wire::ChartMode::Ticks { Some(200) } else { Some(2) };

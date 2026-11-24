@@ -35,6 +35,8 @@ export interface WireSnapshot {
   depth?: { step: string; bids: [string, string][]; asks: [string, string][] };
   /** ticks: [venue side equal to side inferred from the book, compared] (ASSUMPTIONS #9 live check) */
   side_check?: [number, number];
+  /** ticks: history put in front of the live trades: [from own recordings, from the venue, still loading] */
+  tick_hist?: [number, number, boolean];
 }
 
 export interface ConnStatus { state: string; detail: string; tsMs: number }

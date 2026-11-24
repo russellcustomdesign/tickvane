@@ -11,6 +11,8 @@ export async function listen(name, cb) {
     const snap = { v: 1, instrument: "coinbase:spot:BTC-USD", source: "mock", integrity: "synced", freshness: { state: "fresh", age_ms: 80 }, latency_ms: -12, gaps: 2, reconnects: 1, book: { bids, asks, spread: "0.3", mid: "60719.75", imbalance: "-0.0812" }, candles, candles_full: true, trades };
     window.__baseSnap = snap;
     setTimeout(() => cb({ payload: JSON.stringify(snap) }), 20);
+    // a chart mode chosen before the feed listener existed (the backend keeps it; the mock replays it)
+    if (window.__pendingMode && window.__pendingMode !== "candles") setTimeout(() => window.__invokeMock?.("set_chart_mode", { mode: window.__pendingMode }), 60);
   }
   return () => {};
 }
