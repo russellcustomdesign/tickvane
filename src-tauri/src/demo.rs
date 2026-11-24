@@ -45,6 +45,10 @@ impl DemoState {
     pub fn unseen<'a>(&self, trades: &'a [TradeEvent]) -> Vec<&'a TradeEvent> {
         match self.seen.lock() { Ok(mut d) => trades.iter().filter(|t| d.insert(&t.trade_id)).collect(), Err(_) => trades.iter().collect() }
     }
+    /// Remember a pair's size / price steps (from the product list).
+    pub fn set_incs(&self, product: &str, base: Decimal, quote: Decimal) {
+        if let Ok(mut m) = self.incs.lock() { m.entry(product.to_string()).or_insert((base, quote)); }
+    }
     pub fn incs_of(&self, product: &str) -> (Decimal, Decimal) {
         self.incs.lock().ok().and_then(|m| m.get(product).copied()).unwrap_or((execution_engine::d("0.00000001"), execution_engine::d("0.01")))
     }

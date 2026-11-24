@@ -22,7 +22,7 @@ fn wanted(app: &AppHandle) -> BTreeSet<String> {
         if let Ok(e) = d.engine.lock() { all = e.active_products(); }
     }
     // pairs of running strategies
-    for p in crate::runtime::pairs(app) { if !all.contains(&p) { all.push(p); } }
+    for p in crate::runtime::pairs(app).into_iter().chain(crate::ticks::pairs(app)) { if !all.contains(&p) { all.push(p); } }
     all.into_iter().filter(|p| Some(p) != open_pair.as_ref()).collect()
 }
 
@@ -54,6 +54,7 @@ pub async fn run(app: AppHandle) {
                                 if !set.contains(&product) { continue; }
                                 crate::record::trades(&app, &product, &ts);
                                 crate::runtime::on_trades(&app, &product, &ts);
+                                crate::ticks::on_trades(&app, &product, &ts);
                                 on_trades(&app, &product, &ts, client.as_ref()).await;
                             }
                         }

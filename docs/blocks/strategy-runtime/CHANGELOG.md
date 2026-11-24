@@ -14,3 +14,6 @@ Newest first. Upgrade Requests go here before any change.
 - Entry order plan in the strategy (format v1.1 `order`): market / limit below the price / cloud; unfilled entries cancelled after `ttl_min` or when the signal is gone — never before 5 minutes; `max_live` waiting orders. Stop cancels waiting strategy entries.
 - `runtime_inspect`: conditions met / missing with values, indicator lines on the price scale — shown on the main chart (strategy picker in the chart header).
 - Header «trading type» select removed (owner); the Strategies button shows ✋ manual / ▶ running / 🔔 signals.
+
+## 2026-11-23 — tick strategies and the folder tree
+- tick strategies — strategy_core::tick (TickMarket, 17 detectors, EMA formula language, session tab, bot commands), app runtime ticks.rs, strategies window as a folder tree with settings tabs; tests tick.rs (21), UI tests, smoke 3 locales.

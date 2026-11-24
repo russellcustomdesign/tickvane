@@ -14,6 +14,7 @@ import { demoApi, replayApi, useDemo, type DemoState, type ReplayStatus } from "
 import { ReplayDialog } from "./ReplayDialog.tsx";
 import { ReplayBar } from "./ReplayBar.tsx";
 import { StrategiesDialog } from "./StrategiesDialog.tsx";
+import { MarketAnalysis } from "./MarketAnalysis.tsx";
 import { errorCode } from "./demo-logic.ts";
 import { PairTabs } from "./PairTabs.tsx";
 import { TradeBar } from "./TradeBar.tsx";
@@ -24,7 +25,7 @@ import { SessionClock } from "./SessionClock.tsx";
 import { BOOK_ACTIONS, findAction, heldGrid, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
 import { baseSize, cloudTrigger, gridName, gridOrders, nearestOrder, nearestPosition, pctRatio, DEFAULT_GRIDS, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type Grid, type TpSl } from "./trading.ts";
 import { useStrategyView } from "./StrategyView.tsx";
-import { runtimeApi, runnable, type AlgoItem, type RuntimeStatus } from "./strategies.ts";
+import { runtimeApi, runnable, ticksApi, type AlgoItem, type RuntimeStatus, type TickSlot } from "./strategies.ts";
 import type { ChartLine, ChartMouse } from "./chartTrade.ts";
 import { PALETTES, type Palette, type ThemeSetting } from "./theme.ts";
 import { InstrumentPicker } from "./InstrumentPicker.tsx";
@@ -64,6 +65,8 @@ export interface TradePrefs {
   activeGrid: number; onActiveGrid: (i: number) => void;
   /** enabled strategies: [strategy id, pair] */
   algoItems: AlgoItem[]; onAlgoItems: (v: AlgoItem[]) => void;
+  /** enabled tick strategies (ids); each runs on the pairs of its own list */
+  tickItems: string[]; onTickItems: (v: string[]) => void;
   /** spot or US perpetual-style futures */
   market: Market; onMarket: (m: Market) => void;
 }
@@ -76,6 +79,7 @@ const NO_PREFS: TradePrefs = {
   recordOn: false, onRecord: () => undefined, recordKeepDays: 30, onRecordKeepDays: () => undefined,
   manualOn: true, onManualOn: () => undefined, algoOn: false, onAlgoOn: () => undefined,
   grids: DEFAULT_GRIDS, onGrids: () => undefined, activeGrid: 0, onActiveGrid: () => undefined, algoItems: [], market: "spot", onMarket: () => undefined, onAlgoItems: () => undefined,
+  tickItems: [], onTickItems: () => undefined,
 };
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
@@ -237,6 +241,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   // ---- replay of a recorded day (separate replay account while it plays)
   const [replay, setReplay] = useState<ReplayStatus | null>(null);
   const [replayOpen, setReplayOpen] = useState(false);
+  const [marketOpen, setMarketOpen] = useState(false);
   const [strategiesOpen, setStrategiesOpen] = useState(false);
   const [pendingReplay, setPendingReplay] = useState<{ product: string; day: string } | null>(null);
   const replayOn = !!replay?.active;
@@ -366,17 +371,29 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const runItems = runnable(prefs.algoItems, prefs.algoOn, prefs.manualOn);
   const itemsKey = JSON.stringify(runItems) + prefs.manualOn;
   useEffect(() => { runtimeApi.configure(runItems, prefs.manualOn).then(setRt).catch(() => undefined); }, [itemsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // tick strategies: trading ones run with «Algorithms» on (the app checks each one's role)
+  const tickKey = prefs.tickItems.join(",") + prefs.algoOn;
+  useEffect(() => { ticksApi.configure(prefs.tickItems, prefs.algoOn).catch(() => undefined); }, [tickKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const id = setInterval(() => { runtimeApi.status().then(setRt).catch(() => undefined); }, 2000);
     return () => clearInterval(id);
   }, []);
   const algoStart = () => {
-    if (runItems.length === 0) { flash(false, t(prefs.algoItems.length === 0 ? "algo.none_enabled" : "algo.enable_first")); return; }
-    runtimeApi.start().then((s) => { setRt(s); flash(true, t("algo.started", { count: s.items.length })); }).catch(fail);
+    if (runItems.length === 0 && prefs.tickItems.length === 0) { flash(false, t(prefs.algoItems.length === 0 ? "algo.none_enabled" : "algo.enable_first")); return; }
+    runtimeApi.start().then((s) => { setRt(s); flash(true, t("algo.started", { count: s.items.length + prefs.tickItems.length })); }).catch(fail);
   };
   const algoStop = () => { runtimeApi.stop().then((s) => { setRt(s); flash(true, t("algo.stopped")); demo.refresh(); }).catch(fail); };
   // strategy on the chart: indicator lines + which conditions are met / missing
-  const sview = useStrategyView(rt, product, onProduct);
+  // tick strategies: what each one waits for on its pairs, last detections
+  const [tk, setTk] = useState<TickSlot[]>([]);
+  useEffect(() => {
+    const pull = () => { if (prefs.tickItems.length) ticksApi.status().then((x) => setTk(x.slots)).catch(() => undefined); else setTk([]); };
+    pull();
+    const id = setInterval(pull, 3000);
+    return () => clearInterval(id);
+  }, [prefs.tickItems.length]);
+  const tickRunning = rt?.on ? new Set(tk.map((x) => x.id)).size : 0;
+  const sview = useStrategyView(rt, product, onProduct, tk);
   // a new signal for manual trading: tell the owner at once
   const signalCount = (demo.state?.log ?? []).filter((l) => l.kind === "signal").length;
   const seenSignals = useRef<number | null>(null);
@@ -438,10 +455,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <button type="button" className="ghost small strategies-open" onClick={() => setStrategiesOpen(true)} title={t("strat.status_hint")}>
           ⚙ {t("strat.button")}
           <span className={`mode-badge ${prefs.manualOn ? "on" : "off"}`}>✋ {t(prefs.manualOn ? "strat.badge.manual" : "strat.badge.manual_off")}</span>
-          {rt?.on && <span className="mode-badge on">▶ {(rt.items ?? []).filter((x) => x.mode === "trade" && x.status === "running").length}</span>}
+          {rt?.on && <span className="mode-badge on">▶ {(rt.items ?? []).filter((x) => x.mode === "trade" && x.status === "running").length + tickRunning}</span>}
           {rt?.on && (rt.items ?? []).some((x) => x.mode === "signal") && <span className="mode-badge on">🔔 {(rt.items ?? []).filter((x) => x.mode === "signal").length}</span>}
         </button>
         <button type="button" className="ghost small replay-open" onClick={() => setReplayOpen(true)} title={t("replay.help")}>⏪ {t("replay.button")}</button>
+        <button type="button" className="ghost small market-open" onClick={() => setMarketOpen(true)} title={t("scan.button_hint")}>📊 {t("scan.button")}</button>
         <span className="spacer" />
         <span className="meta">{t("app.source.label", { source: replayOn ? t("replay.source") : t("app.source.live") })}</span>
         <span className={`meta fresh-${fresh?.state ?? "no_data"}`}>{freshText}</span>
@@ -460,7 +478,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} onDismiss={() => setMsg(null)} onOpenRisk={() => { setSettingsTab("risk"); setSettingsOpen(true); setMsg(null); }}
         tpsl={prefs.tpsl} onTpsl={prefs.onTpsl} lossBlocked={!!demo.state?.loss_blocked} realizedToday={demo.state?.realized_today ?? null} startAsset={demo.state?.start.asset ?? "USD"}
         grids={prefs.grids} activeGrid={prefs.activeGrid} onActiveGrid={prefs.onActiveGrid} manualOn={prefs.manualOn}
-        algo={{ allowed: runItems.length > 0, on: !!rt?.on, running: (rt?.items ?? []).filter((x) => x.status === "running").length, enabled: runItems.length }} onAlgoStart={algoStart} onAlgoStop={algoStop} />
+        algo={{ allowed: runItems.length + prefs.tickItems.length > 0, on: !!rt?.on, running: (rt?.items ?? []).filter((x) => x.status === "running").length + tickRunning, enabled: (rt ? rt.items.length : runItems.length) + (tk.length ? new Set(tk.map((x) => x.id)).size : prefs.tickItems.length) }} onAlgoStart={algoStart} onAlgoStop={algoStop} />
       {replayOn && replay && <ReplayBar status={replay} timeZone={timeZone} onControl={controlReplay} onExit={exitReplay} />}
 
       <div className="grid" ref={grid} style={{ gridTemplateColumns: `minmax(0, 1fr) ${fit.bookW}px`, gridTemplateRows: `minmax(0, 1fr) ${fit.tradesH}px` }}>
@@ -524,6 +542,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         incs={(pair) => { const p = products?.find((x) => x.id === pair); return p?.base_inc && p.quote_inc ? { base: p.base_inc, quote: p.quote_inc, contract: p.contract_size ?? undefined } : null; }}
         market={prefs.market} products={products} />}
       {replayOpen && <ReplayDialog onClose={() => setReplayOpen(false)} onPick={pickReplay} />}
+      {marketOpen && <MarketAnalysis onClose={() => setMarketOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
       {settingsOpen && (
         <SettingsDialog initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
           presets={prefs.presets} onPresets={prefs.onPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}

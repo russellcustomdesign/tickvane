@@ -25,7 +25,7 @@ pub struct LiveRun {
 impl LiveRun {
     pub fn new(strat: Strategy, product: &str) -> LiveRun {
         let keep = strat.lookback_s(60);
-        let feats = Features::new(keep, 60, 1, [0.0, 0.0]).with_indicators(strat.inds());
+        let feats = Features::new(keep, 60, 1, [0.0, 0.0]).with_indicators(strat.inds(), &strat.indicators);
         let n = strat.conds().count();
         LiveRun { strat, product: product.to_string(), feats, eval: Evaluator::new(n), last_eval_s: i64::MIN, last_entry_ms: None, signals: 0, last_signal_ms: None, entry_now: false }
     }
@@ -34,7 +34,7 @@ impl LiveRun {
     pub fn warmup(&self) -> Vec<(u32, usize)> {
         let mut out: Vec<(u32, usize)> = vec![];
         for i in self.strat.inds() {
-            let n = indicators::warmup(i.kind, &i.p) + 5;
+            let n = indicators::warmup(&i, &self.strat.indicators) + 5;
             match out.iter_mut().find(|x| x.0 == i.tf) { Some(x) => x.1 = x.1.max(n), None => out.push((i.tf, n)) }
         }
         out
@@ -81,14 +81,16 @@ impl LiveRun {
         let mut seen: Vec<Ind> = vec![];
         let mut lines: Vec<String> = vec![];
         for i in self.strat.inds() {
-            if !indicators::on_price_scale(i.kind, i.out) || seen.contains(&i) { continue; }
+            let defs = &self.strat.indicators;
+            if !indicators::on_price_scale(&i, defs) || seen.contains(&i) { continue; }
             seen.push(i);
-            let m = indicators::meta_of(i.kind);
+            let Some(d) = i.def(defs) else { continue };
             let pts = self.feats.series_timed(&i);
             let from = pts.len().saturating_sub(max_points);
             let pts: Vec<String> = pts[from..].iter().filter(|(_, v)| v.is_finite()).map(|(t, v)| format!("[{},{}]", t / 1000, crate::json::num(*v))).collect();
-            let params: Vec<String> = m.params.iter().enumerate().map(|(k, (name, _))| format!("{}={}", name, crate::json::num(i.p[k]))).collect();
-            lines.push(format!("{{\"f\":\"{}\",\"out\":\"{}\",\"tf\":{},\"params\":\"{}\",\"points\":[{}]}}", m.id, m.outs.get(i.out).copied().unwrap_or(""), i.tf, params.join(" "), pts.join(",")));
+            let params: Vec<String> = d.params.iter().enumerate().map(|(k, (name, _))| format!("{}={}", name, crate::json::num(i.p[k]))).collect();
+            lines.push(format!("{{\"f\":{},\"name\":{},\"out\":{},\"tf\":{},\"params\":\"{}\",\"points\":[{}]}}", crate::json::esc(&d.id), crate::json::esc(&d.name),
+                crate::json::esc(&d.lines[i.out].name), i.tf, params.join(" "), pts.join(",")));
         }
         format!("{{\"entry_now\":{},\"price\":{},\"conds\":[{}],\"lines\":[{}]}}", self.entry_now, num(self.feats.last_price()), conds.join(","), lines.join(","))
     }

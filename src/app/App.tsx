@@ -58,6 +58,7 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [grids, setGrids] = useState<Grid[]>(() => settings.get<Grid[]>("ui.grids"));
   const [activeGrid, setActiveGrid] = useState<number>(() => settings.get<number>("ui.activeGrid"));
   const [algoItems, setAlgoItems] = useState<AlgoItem[]>(() => normAlgoItems(settings.get<unknown[]>("ui.algoItems")));
+  const [tickItems, setTickItems] = useState<string[]>(() => settings.get<string[]>("ui.tickItems"));
   useEffect(() => { recordApi.set(recordOn, recordKeep).catch(() => undefined); }, [recordOn, recordKeep]);
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
   const prefs: TradePrefs = {
@@ -69,6 +70,7 @@ export function App({ settings }: { settings: SettingsStore }) {
     grids, onGrids: (v) => { setGrids(v); void settings.set("ui.grids", v); },
     activeGrid: Math.min(activeGrid, grids.length - 1), onActiveGrid: (v) => { setActiveGrid(v); void settings.set("ui.activeGrid", v); },
     algoItems, onAlgoItems: (v) => { setAlgoItems(v); void settings.set("ui.algoItems", v); },
+    tickItems, onTickItems: (v) => { setTickItems(v); void settings.set("ui.tickItems", v); },
     chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
     tabs, onCloseTab: closePair,
     presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },

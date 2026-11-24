@@ -1,5 +1,6 @@
 // Bottom panel tabs: Balance, Active orders, Closed orders, Alerts, Reports, Market trades.
 import { useState, type ReactNode } from "react";
+import { humanNotes } from "./report-logic.ts";
 import { useI18n } from "./i18n.tsx";
 import { clock, price as fmtPrice, size as fmtSize } from "./format.ts";
 import { demoApi, sourceLabel, type DemoOrder, type DemoState } from "./demo.ts";
@@ -54,7 +55,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
 
   const orderRow = (o: DemoOrder, withCancel: boolean) => (
     <tr key={o.id}>
-      <td className="muted">{clock(locale, o.ts, timeZone)}</td><td>{o.product}</td><td>{side(o.side)}</td><td>{t(`demo.type.${o.type}`)}{o.source && o.source !== "manual" && <span className="src-algo small"> · {sourceLabel(o.source, "")}</span>}</td>
+      <td className="muted">{clock(locale, o.ts, timeZone)}</td><td><button type="button" className="linklike pair-link" onClick={() => onOpenPair(o.product)} title={t("demo.open_pair")}>{o.product}</button></td><td>{side(o.side)}</td><td>{t(`demo.type.${o.type}`)}{o.source && o.source !== "manual" && <span className="src-algo small"> · {sourceLabel(o.source, "")}</span>}</td>
       <td className="r">{fmtPrice(locale, o.price)}</td>
       {!withCancel && <td className="r">{fmtPrice(locale, o.avg)}</td>}
       <td className="r">{fmtSize(locale, o.filled)} / {fmtSize(locale, o.size)}</td>
@@ -134,7 +135,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
                 <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th>{t("demo.col.side")}</th><th className="r">{t("demo.col.price")}</th><th className="r">{t("cloud.trigger")}</th><th className="r">{t("cloud.back")}</th><th className="r">{t("demo.col.filled")}</th><th>{t("demo.col.status")}</th><th /></tr></thead>
                 <tbody>{clouds.slice().reverse().map((c) => (
                   <tr key={c.id}>
-                    <td className="muted">{clock(locale, c.created, timeZone)}</td><td>{c.product}</td>
+                    <td className="muted">{clock(locale, c.created, timeZone)}</td><td><button type="button" className="linklike pair-link" onClick={() => onOpenPair(c.product)} title={t("demo.open_pair")}>{c.product}</button></td>
                     <td className={`small ${c.source !== "manual" ? "src-algo" : "muted"}`}>{sourceLabel(c.source, t("demo.source.manual"))}</td>
                     <td>{side(c.side)}</td><td className="r">{fmtPrice(locale, c.price)}</td><td className="r">{fmtPrice(locale, c.trigger)}</td><td className="r muted">{fmtPrice(locale, c.back)}</td>
                     <td className="r">{fmtSize(locale, c.size)}</td>
@@ -158,7 +159,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
             <thead><tr><th>{t("demo.col.time")}</th><th>{t("log.col.event")}</th><th>{t("demo.col.product")}</th><th>{t("log.col.detail")}</th></tr></thead>
             <tbody>{state!.log!.map((l, i) => (
               <tr key={`${l.ts}-${i}`} className={`log-${l.kind}`}>
-                <td className="muted">{clock(locale, l.ts, timeZone, true)}</td><td>{t(`log.kind.${l.kind}`)}</td><td>{l.product}</td><td className="detail">{l.detail.replace(/: ([a-z_]+)$/, (_, c: string) => `: ${t(`demo.error.${c}`)}`)}</td>
+                <td className="muted">{clock(locale, l.ts, timeZone, true)}</td><td>{t(`log.kind.${l.kind}`)}</td><td>{l.product}</td><td className="detail">{humanNotes(l.detail, t).replace(/: ([a-z_]+)$/, (_, c: string) => `: ${t(`demo.error.${c}`)}`)}</td>
               </tr>))}</tbody>
           </table>
         ))}
@@ -167,7 +168,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
           <table className="tbl alerts">
             <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.product")}</th><th>{t("alerts.col.signal")}</th><th /></tr></thead>
             <tbody>{signals.map((l, i) => (
-              <tr key={`${l.ts}-${i}`}><td className="muted">{clock(locale, l.ts, timeZone, true)}</td><td>{l.product}</td><td>🔔 {l.detail}</td>
+              <tr key={`${l.ts}-${i}`}><td className="muted">{clock(locale, l.ts, timeZone, true)}</td><td>{l.product}</td><td>🔔 {humanNotes(l.detail, t)}</td>
                 <td className="r"><button type="button" className="ghost small" onClick={() => onOpenPair(l.product)}>{t("alerts.open")}</button></td></tr>))}</tbody>
           </table>
         ))}
@@ -190,7 +191,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
               <table className="tbl closed-positions">
                 <thead><tr><th>{t("demo.col.time")}</th><th>#</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.exit")}</th><th className="r">{t("demo.col.realized")}</th><th>{t("demo.col.reason")}</th></tr></thead>
                 <tbody>{state!.closed_positions!.map((c) => (
-                  <tr key={`${c.id}-${c.closed}`}><td className="muted">{clock(locale, c.closed, timeZone)}</td><td className="muted">{c.id}</td><td>{c.product}</td><td className="muted small">{sourceLabel(c.source, t("demo.source.manual"))}</td>
+                  <tr key={`${c.id}-${c.closed}`}><td className="muted">{clock(locale, c.closed, timeZone)}</td><td className="muted">{c.id}</td><td><button type="button" className="linklike pair-link" onClick={() => onOpenPair(c.product)} title={t("demo.open_pair")}>{c.product}</button></td><td className="muted small">{sourceLabel(c.source, t("demo.source.manual"))}</td>
                     <td className="r">{fmtPrice(locale, c.entry)}</td><td className="r">{fmtPrice(locale, c.exit)}</td><td className="r">{signed(+c.realized, c.product.split("-")[1] ?? "")}</td>
                     <td>{c.reason.startsWith("strategy:") ? `⚙ ${t("demo.reason.strategy")}` : t(`demo.reason.${c.reason || "sell"}`)}</td></tr>))}</tbody>
               </table>

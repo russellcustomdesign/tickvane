@@ -65,6 +65,14 @@ with sync_playwright() as p:
         pg.click(".sort-price"); pg.wait_for_timeout(60); by_price = first()
         pg.click(".sort-price"); pg.click(".sort-price"); pg.wait_for_timeout(60)
         sort_ok = (by_change, by_change_asc, by_volume, by_price) == ("BTC-USD", "ETH-USD", "BTC-USD", "BTC-USD") and pg.locator(".sort.on").count() == 0
+        # quote filter: USDC shows only the -USDC pairs, «all» everything again
+        pg.click(".quote-filter .q-USDC"); pg.wait_for_timeout(60)
+        usdc_txt = pg.locator(".picker-meta .count").inner_text()
+        sort_ok = sort_ok and first().endswith("-USDC")
+        pg.click(".quote-filter .q-USD"); pg.wait_for_timeout(60)
+        sort_ok = sort_ok and pg.locator(".picker-row .sym").filter(has_text="USDC").count() == 0
+        pg.click(".quote-filter .q-all"); pg.wait_for_timeout(60)
+        sort_ok = sort_ok and pg.locator(".picker-meta .count").inner_text() != usdc_txt
         pg.fill("#instrument-search", "eth"); pg.wait_for_timeout(100)
         found = pg.locator(".picker-row").count()
         if screens: pg.screenshot(path=f"{screens}/picker-{loc}.png")
@@ -261,16 +269,12 @@ with sync_playwright() as p:
         sel_ok = pg.locator(".topbar select.mode-select").count() == 2 and pg.locator(".topbar select.mode-trading").count() == 0 \
             and pg.locator(".topbar select.mode-select option:disabled").count() == 1 and pg.locator(".topbar .strategies-open .mode-badge").count() >= 1
         # futures: the busiest perp opens, tab and title say "ETH PERP", contract chip; orders are refused for now;
-        # the strategy search lists futures; back to spot → BTC-USD
+        # back to spot → BTC-USD
         pg.select_option(".topbar select.mode-market", "futures"); pg.wait_for_timeout(400)
         fut_ok = pg.locator(".chart-head h2").inner_text() == "ETH PERP" and pg.locator(".chart-head .fut-chip").count() == 1 \
             and pg.locator(".pairtab.on .pairtab-name").inner_text().replace("\n", " ").strip() == "ETH PERP"
         fut_ok = fut_ok and "USD" in pg.locator(".tradebar").inner_text() and "20DEC30" not in pg.locator(".tradebar").inner_text()
         if screens: pg.screenshot(path=f"{screens}/futures-{loc}.png")
-        pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies", timeout=2000)
-        pg.click(".modal.strategies .search-open"); pg.wait_for_selector(".search-pane", timeout=1000)
-        fut_ok = fut_ok and pg.locator(".search-pane fieldset.pairs label").count() == 3 and "PERP" in pg.locator(".search-pane fieldset.pairs").inner_text()
-        pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         pg.select_option(".topbar select.mode-market", "spot"); pg.wait_for_timeout(400)
         fut_ok = fut_ok and pg.locator(".chart-head h2").inner_text() == "BTC-USD"
         if not fut_ok: print("futures debug", loc, pg.locator(".chart-head h2").inner_text(), pg.locator(".pairtab.on").inner_text(), flush=True)
@@ -299,48 +303,138 @@ with sync_playwright() as p:
         btn.click(); pg.wait_for_selector(".storage-result", timeout=2000)
         st_ok = st_ok and pg.evaluate("!!window.__recCleaned")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
-        # strategies: template → builder, add a condition, save, test on candles → results
-        pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies .cond-row", timeout=2000)
-        sg_ok = pg.locator(".modal.strategies .strat-item.tpl:not(.soon)").count() == 5 and pg.locator(".modal.strategies .strat-item.tpl.soon").count() == 2 and pg.locator(".modal.strategies .cond-row").count() == 2
-        sg_ok = sg_ok and len(pg.input_value(".modal.strategies textarea[name=strat-desc]")) > 200 and pg.locator(".strat-summary li").count() >= 4 and pg.locator(".cond-help").count() == 2
-        pg.click(".modal.strategies .strat-item.tpl >> nth=1"); pg.wait_for_timeout(50)
-        sg_ok = sg_ok and "RSI" in pg.input_value(".modal.strategies textarea[name=strat-desc]") and pg.locator(".modal.strategies .cond-row").count() == 3
-        if screens: pg.screenshot(path=f"{screens}/strategy-desc-{loc}.png")
-        # multi-timeframe template: indicator rows with timeframe, right-side indicator, rising operator
-        pg.click(".modal.strategies .strat-item.tpl >> nth=4"); pg.wait_for_timeout(50)
-        sg_ok = sg_ok and pg.locator(".modal.strategies .cond-tf").count() >= 4 and pg.locator(".modal.strategies .rhs-box").count() == 1 and pg.input_value(".modal.strategies .cond-op >> nth=1") == "rising"
-        if screens: pg.screenshot(path=f"{screens}/strategy-mtf-{loc}.png")
-        # switch a condition to compare with another indicator
-        pg.select_option(".modal.strategies .cond-rhs >> nth=1", "ind"); pg.wait_for_timeout(30)
-        sg_ok = sg_ok and pg.locator(".modal.strategies .rhs-box").count() == 2
-        pg.click(".modal.strategies .strat-item.tpl >> nth=0"); pg.wait_for_timeout(50)
-        pg.click(".modal.strategies .add-cond >> nth=0"); sg_ok = sg_ok and pg.locator(".modal.strategies .cond-row").count() == 3
-        pg.click(".modal.strategies button.primary:has-text('" + ("Сохранить" if loc == "ru-RU" else "Save" if loc == "en-US" else "Guardar") + "')"); pg.wait_for_timeout(150)
-        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-item:not(.tpl)").count() == 1
+        # market analysis: rows of the scanner, trends "short | -49°", sorting, USDC, click a pair → it opens
+        pg.click(".topbar .market-open"); pg.wait_for_selector(".scan-table tbody tr", timeout=2000)
+        mk_ok = pg.locator(".scan-table tbody tr").count() == 3 and "short | -49°" in pg.locator(".scan-table tbody tr >> nth=0").inner_text()
+        if screens: pg.screenshot(path=f"{screens}/market-analysis-{loc}.png")
+        pg.click(".market-analysis .q-USDC"); pg.wait_for_timeout(300)
+        mk_ok = mk_ok and "ETH-USDC" in pg.locator(".scan-table").inner_text()
+        pg.click(".market-analysis .q-USD"); pg.wait_for_timeout(300)
+        pg.locator(".scan-table .pair-link").filter(has_text="ETH-USD").click(); pg.wait_for_timeout(300)
+        mk_ok = mk_ok and pg.locator(".market-analysis").count() == 0 and pg.locator(".chart-head h2").inner_text() == "ETH-USD"
+        if not mk_ok: print("market debug", loc, flush=True)
+        pg.click(".pairtab.on .pairtab-x"); pg.wait_for_timeout(200)
+        pg.locator(".pairtab").filter(has_text="BTC").first.click(); pg.wait_for_timeout(300)
+        # strategies window: the tree (empty, delete / select-all locked), then the indicators tab
+        pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies .tree-pane", timeout=2000)
+        sg_ok = pg.locator(".modal.strategies .tree-row.strategy").count() == 0 and pg.locator(".tree-manage .tm-del").is_disabled() and pg.locator(".tree-manage .tm-all").is_disabled()
+        hint0 = pg.locator(".tree-hint").inner_text()
+        # Indicators tab: MACD example → check on candles (chart + last values); a bad formula marks its line; save
+        pg.click(".modal.strategies .strat-tabs button >> nth=2"); pg.wait_for_selector(".ind-edit", timeout=1000)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-item.tpl").count() == 4
+        pg.click(".modal.strategies .strat-item.tpl >> nth=3"); pg.wait_for_timeout(50)
+        sg_ok = sg_ok and pg.input_value(".ind-edit input[name=ind-id]") == "my_macd" and pg.locator(".ind-edit .ind-line").count() == 3
+        pg.click(".ind-edit .ind-check"); pg.wait_for_selector(".ind-chart", timeout=2000)
+        sg_ok = sg_ok and pg.locator(".ind-last b").count() == 3
+        if screens: pg.screenshot(path=f"{screens}/indicator-check-{loc}.png")
+        f1 = pg.input_value(".ind-edit input[name=formula-1]")
+        pg.fill(".ind-edit input[name=formula-1]", "foo(close)"); pg.click(".ind-edit .ind-check"); pg.wait_for_timeout(150)
+        sg_ok = sg_ok and pg.locator(".ind-edit .ind-line.bad").count() == 1 and pg.locator(".ind-error").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/indicator-error-{loc}.png")
+        pg.fill(".ind-edit input[name=formula-1]", f1)
+        pg.click(".ind-edit .ind-save"); pg.wait_for_timeout(150)
+        ind_saved = [d["id"] for d in pg.evaluate("window.__inds || []")]
+        sg_ok = sg_ok and ind_saved == ["my_macd"] and pg.locator(".ind-edit .ind-error").count() == 0
+        # back to strategies: + Add → indicator (candle) strategy; its condition uses the own indicator; saving embeds a copy
+        pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_selector(".tree-pane", timeout=1000)
+        pg.click(".tree-manage .tm-add"); pg.click(".tree-types .tt-candle"); pg.wait_for_selector(".modal.strategies .cond-row", timeout=1000)
+        sg_ok = sg_ok and pg.locator(".tree-types button").count() == 0 and pg.locator(".tree-row.strategy").count() == 1
+        pg.select_option(".modal.strategies .cond-f >> nth=0", "i:my_macd"); pg.wait_for_timeout(30)
+        sg_ok = sg_ok and pg.locator(".modal.strategies .cond-out").count() >= 1 and pg.locator(".modal.strategies .cond-help").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/strategy-own-ind-{loc}.png")
+        pg.click(".modal.strategies .add-cond >> nth=0"); sg_ok = sg_ok and pg.locator(".modal.strategies .cond-row").count() == 2
+        pg.click(".tree-manage .tm-save"); pg.wait_for_timeout(200)
+        strats = pg.evaluate("window.__strats || []")
+        sg_ok = sg_ok and len(strats) == 1 and [d["id"] for d in (strats[0].get("indicators") or [])] == ["my_macd"]
         pg.click(".modal.strategies .run-test"); pg.wait_for_selector(".bt-tiles", timeout=2000)
         sg_ok = sg_ok and pg.locator(".bt-trades tbody tr").count() == 12 and pg.locator(".modal.strategies svg.equity path").count() == 1 and pg.locator(".modal.strategies .warn-text").count() >= 1
         if screens: pg.screenshot(path=f"{screens}/strategies-{loc}.png")
-        # enable the saved strategy, turn on algorithms, Start → running; Stop
         # results come with the simulation chart (candles + ▲▼ markers)
         sg_ok = sg_ok and pg.locator(".bt-result .sim-chart").count() == 1 and len(pg.evaluate("window.__markers || []")) == 24
         # entry order: cloud with a 5-minute minimum life
         pg.select_option(".modal.strategies select[name=order-type]", "cloud"); pg.wait_for_timeout(30)
         pg.fill(".modal.strategies input[name=order-ttl]", "2"); pg.locator(".modal.strategies input[name=order-ttl]").blur(); pg.wait_for_timeout(30)
         sg_ok = sg_ok and pg.input_value(".modal.strategies input[name=order-ttl]") == "5" and pg.locator(".modal.strategies .strat-summary li").filter(has_text="5").count() >= 1
-        pg.click(".modal.strategies button.primary:has-text('" + ("Сохранить" if loc == "ru-RU" else "Save" if loc == "en-US" else "Guardar") + "')"); pg.wait_for_timeout(150)
+        pg.click(".tree-manage .tm-save"); pg.wait_for_timeout(200)
         sg_ok = sg_ok and any((x.get("order") or {}).get("type") == "cloud" for x in pg.evaluate("window.__strats"))
-        # role «trades», algorithms on, Start → running; the picked strategy shows its simulation
-        pg.select_option(".modal.strategies .strat-role >> nth=0", "trade"); pg.check(".modal.strategies input[name=sw-algo]"); pg.wait_for_timeout(80)
+        # role «trades», algorithms on, Start → the bulb lights up; the picked strategy shows its simulation
+        pg.select_option(".modal.strategies .strat-role", "trade"); pg.check(".modal.strategies input[name=sw-algo]"); pg.wait_for_timeout(80)
         pg.click(".modal.strategies .strat-switches .algo-btn"); pg.wait_for_timeout(2300)
-        sg_ok = sg_ok and pg.locator(".modal.strategies .rt-running").count() == 1 and pg.locator(".tradebar .algo-btn.on").count() == 1
+        sg_ok = sg_ok and pg.locator(".tree-row.strategy .bulb.lit").count() == 1 and pg.locator(".tradebar .algo-btn.on").count() == 1
         sg_ok = sg_ok and pg.locator(".modal.strategies .sim-box .sim-chart").count() == 1
         if screens: pg.screenshot(path=f"{screens}/strategies-run-{loc}.png")
+        # tick strategy: + Add → Drop; 7 settings tabs; a change is marked ** until saved; the hint line explains it
+        pg.click(".tree-manage .tm-add"); pg.click(".tree-types .tt-drop"); pg.wait_for_selector(".tick-editor", timeout=1000)
+        sg_ok = sg_ok and pg.locator(".tick-tabs button").count() == 5 and pg.locator(".tree-title").inner_text().endswith(")")
+        pg.click(".tick-tabs button >> nth=4"); pg.wait_for_timeout(30)
+        pg.hover("label[for=tp-drop_pct]"); pg.wait_for_timeout(30)
+        sg_ok = sg_ok and pg.locator(".tree-hint").inner_text() != hint0
+        pg.fill("#tp-drop_pct", "3"); pg.locator("#tp-drop_pct").blur(); pg.wait_for_timeout(50)
+        sg_ok = sg_ok and "**" in pg.locator(".tree-row.strategy.sel").inner_text() and "**" in pg.locator(".tree-manage .tm-save").inner_text()
+        if screens: pg.screenshot(path=f"{screens}/strategies-tick-{loc}.png")
+        pg.click(".tree-manage .tm-save"); pg.wait_for_timeout(250)
+        ticks = [x for x in pg.evaluate("window.__strats") if x.get("kind") == "tick"]
+        tick_ok = len(ticks) == 1 and ticks[0]["type"] == "drop" and ticks[0]["p"]["drop_pct"] == 3 and len(pg.evaluate("window.__changes || []")) >= 1
+        tid = ticks[0]["id"] if ticks else ""
+        # enable it: the app gets it; the editor shows what it waits for on its pairs
+        pg.check(f"input[name=on-{tid}]"); pg.wait_for_timeout(2300)
+        tick_ok = tick_ok and (pg.evaluate("window.__ticksOn") or {}).get("ids") == [tid] and pg.locator(".tick-live li").count() >= 1
+        # folders: right click on the tree → new folder «Longs»; move the tick strategy into it
+        box = pg.locator(".tree-pane").bounding_box()
+        pg.mouse.click(box["x"] + 60, box["y"] + box["height"] - 20, button="right"); pg.wait_for_timeout(50)
+        pg.click(".tree-menu .tmn-new"); pg.wait_for_selector(".tree-rename", timeout=1000)
+        pg.fill(".tree-rename", "Longs"); pg.keyboard.press("Enter"); pg.wait_for_timeout(50)
+        tick_ok = tick_ok and pg.locator(".tree-row.folder").count() == 1
+        row = pg.locator(".tree-row.strategy").filter(has=pg.locator(f"input[name=on-{tid}]"))
+        row.click(); row.click(button="right"); pg.wait_for_timeout(30)
+        pg.click(".tree-menu .tmn-to >> nth=0"); pg.wait_for_timeout(50)
+        tick_ok = tick_ok and "/1]" in pg.locator(".tree-row.folder").inner_text()
+        # copy / paste into the folder, save; the copy can be deleted only after the lock is opened
+        row = pg.locator(".tree-row.strategy").filter(has=pg.locator(f"input[name=on-{tid}]"))
+        row.click(); pg.click(".tree-manage .tm-copy"); pg.click(".tree-manage .tm-paste"); pg.wait_for_timeout(50)
+        tick_ok = tick_ok and pg.locator(".tree-row.strategy").count() == 3
+        pg.click(".tree-manage .tm-save"); pg.wait_for_timeout(250)
+        tick_ok = tick_ok and len([x for x in pg.evaluate("window.__strats") if x.get("kind") == "tick"]) == 2
+        # Ctrl + click both drops: one editor for both («multiple selection»)
+        rows_t = pg.locator(".tree-row.strategy").filter(has_text=("Падение" if loc == "ru-RU" else "Drop" if loc == "en-US" else "Caída"))
+        rows_t.nth(0).click(); rows_t.nth(1).click(modifiers=["Control"]); pg.wait_for_timeout(50)
+        tick_ok = tick_ok and "2" in pg.locator(".tree-title").inner_text() and pg.locator(".tick-editor").count() == 1
+        copy_row = pg.locator(".tree-row.strategy").filter(has_text=("копия" if loc == "ru-RU" else "copy" if loc == "en-US" else "copia"))
+        copy_row.click(); pg.wait_for_timeout(30)
+        tick_ok = tick_ok and pg.locator(".tree-manage .tm-del").is_disabled()
+        pg.click(".tree-manage .row >> nth=2 >> .lock"); pg.click(".tree-manage .tm-del"); pg.wait_for_timeout(250)
+        tick_ok = tick_ok and pg.locator(".tree-row.strategy").count() == 2 and len([x for x in pg.evaluate("window.__strats") if x.get("kind") == "tick"]) == 1
+        # arrows move inside the folder; the change log lists the saved change
+        pg.click(".tree-arrows button >> nth=0"); pg.wait_for_timeout(30)
+        pg.click(".tree-top .tree-changes"); pg.wait_for_selector(".changes-log pre", timeout=1000)
+        tick_ok = tick_ok and "(drop)" in pg.locator(".changes-log pre").inner_text()
+        pg.click(".changes-log .modal-head button"); pg.wait_for_timeout(30)
+        if screens: pg.screenshot(path=f"{screens}/strategies-tree-{loc}.png")
+        # reports: one row per strategy, its trades with the entry reason
+        pg.click(".modal.strategies .strat-tabs button >> nth=3"); pg.wait_for_selector(".report-sum tbody tr", timeout=2000)
+        pg.click(".report-sum tbody tr >> nth=0"); pg.wait_for_timeout(50)
+        tick_ok = tick_ok and pg.locator(".report-trades tbody tr").count() == 1 and "2.31" in pg.locator(".report-trades .report-why").inner_text()
+        if screens: pg.screenshot(path=f"{screens}/strategies-report-{loc}.png")
+        pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_timeout(50)
+        if not tick_ok: print("tick debug", loc, ticks, pg.evaluate("window.__ticksOn"), pg.locator(".tree-pane").inner_text(), flush=True)
+        sg_ok = sg_ok and tick_ok and mk_ok
         # the running strategy on the main chart: indicator line + conditions met / missing
         pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         opt = pg.locator(".chart-head select.strat-on-chart option").nth(1).get_attribute("value")
         pg.select_option(".chart-head select.strat-on-chart", opt); pg.wait_for_timeout(400)
         sg_ok = sg_ok and pg.locator(".strat-view .sv-conds li").count() >= 2 and pg.locator(".strat-view li.miss").count() >= 1 and pg.locator(".strat-view .sv-legend span").count() == 1
         if screens: pg.screenshot(path=f"{screens}/chart-strategy-{loc}.png")
+        # a tick strategy in the same list: its pairs and latest signals
+        pg.wait_for_timeout(3200)
+        tick_opt = pg.locator(".chart-head select.strat-on-chart option[value^='t:']")
+        tv_ok = tick_opt.count() == 1
+        if tv_ok:
+            pg.select_option(".chart-head select.strat-on-chart", tick_opt.get_attribute("value")); pg.wait_for_timeout(200)
+            tv_ok = pg.locator(".strat-view.tick-view li").count() == 1
+            if screens: pg.screenshot(path=f"{screens}/chart-tick-strategy-{loc}.png")
+            pg.select_option(".chart-head select.strat-on-chart", opt); pg.wait_for_timeout(200)
+        if not tv_ok: print("tick view debug", loc, pg.locator(".chart-head select.strat-on-chart").inner_text(), flush=True)
+        sg_ok = sg_ok and tv_ok
         pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies", timeout=2000)
         pg.click(".modal.strategies .strat-switches .algo-btn.on"); pg.wait_for_timeout(100)
         sg_ok = sg_ok and pg.locator(".modal.strategies .strat-switches .algo-btn.on").count() == 0
@@ -356,15 +450,6 @@ with sync_playwright() as p:
         sg_ok = sg_ok and pg.locator(".tradebar .manual-off").count() >= 1
         pg.check(".manual-pane input[name=manual-on]"); pg.wait_for_timeout(30)
         pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_timeout(30)
-        # strategy search: run, 3 picks + 2 near misses; save all → ★ strategies in the list
-        pg.click(".modal.strategies .search-open"); pg.wait_for_selector(".search-pane", timeout=1000)
-        pg.click(".search-pane .search-run"); pg.wait_for_selector(".search-tbl", timeout=2000)
-        sg_ok = sg_ok and pg.locator(".search-tbl:not(.near) tbody tr").count() == 3 and pg.locator(".search-tbl.near tbody tr").count() == 2
-        if screens: pg.screenshot(path=f"{screens}/strategy-search-{loc}.png")
-        n_saved = pg.locator(".modal.strategies .strat-row").count()
-        pg.click(".search-pane .search-save-all"); pg.wait_for_timeout(250)
-        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-row").count() == n_saved + 3 and pg.locator(".search-pane").count() == 0
-        sg_ok = sg_ok and pg.locator(".modal.strategies .strat-row .strat-item").filter(has_text="★").count() == 3
         pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         # cloud grid: hold G, click a bid in the book → 5 cloud orders wait in the app (Active orders tab)
         pg.keyboard.down("KeyG"); pg.locator(".bids .book-row.bid").first.click(); pg.keyboard.up("KeyG"); pg.wait_for_timeout(400)
@@ -373,6 +458,9 @@ with sync_playwright() as p:
         if screens: pg.screenshot(path=f"{screens}/cloud-orders-{loc}.png")
         if cloud_rows != 5: print("cloud debug", loc, cloud_rows, pg.evaluate("JSON.stringify(window.__invokes.slice(-4))"), flush=True)
         sg_ok = sg_ok and cloud_rows == 5
+        # the pair in an order row opens that pair
+        pg.locator(".tbl.clouds .pair-link").first.click(); pg.wait_for_timeout(200)
+        sg_ok = sg_ok and pg.locator(".tbl.clouds .pair-link").count() == 5
         pg.click(".tabbody .tbl-actions button"); pg.wait_for_timeout(100)
         demo_ok = demo_ok and sel_ok and replay_ok and st_ok and sg_ok
         tab("trades")

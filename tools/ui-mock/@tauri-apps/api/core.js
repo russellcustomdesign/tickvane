@@ -6,7 +6,7 @@ const products = [
   { id: "OLD-USD", base: "OLD", quote: "USD", name: "Old Coin With A Very Long Name That Must Not Break The Row", status: "delisted", disabled: true, price: null, change_pct: null, volume: "0", quote_inc: "0.0001", base_inc: "1" },
 ];
 // ~800 extra pairs, like the real Coinbase spot list, to exercise the virtualized picker
-for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, quote: "USDC", name: `Test token ${i}`, status: "online", disabled: false, price: "1.2345", change_pct: "0.1", volume: "1", quote_inc: "0.0001", base_inc: "0.01" });
+for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, quote: "USD", name: `Test token ${i}`, status: "online", disabled: false, price: "1.2345", change_pct: "0.1", volume: "1", quote_inc: "0.0001", base_inc: "0.01" });
 window.__invokes = [];
 // tiny demo engine for UI tests (the real one is Rust, see execution-engine tests)
 const demo = { clouds: [], nextCloud: 1, log: [], risk: { max_order_quote: null, max_daily_loss: null, max_positions: null, dup_ms: 700, day_offset_min: -300 }, usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
@@ -84,16 +84,44 @@ export async function invoke(cmd, args) {
   if (cmd === "runtime_start") { window.__rtOn = true; return rtJson(); }
   if (cmd === "runtime_stop") { window.__rtOn = false; return rtJson(); }
   if (cmd === "runtime_status") return rtJson();
-  if (cmd === "strategy_search") {
-    const ev = window.__searchCb;
-    if (ev) [["fetch", 0, 3], ["test", 120, 360], ["test", 360, 360]].forEach(([phase, done, total]) => ev({ payload: JSON.stringify({ phase, done, total, pair: args.pairs[0][0] }) }));
-    const part = (trades, wins, net) => ({ trades, wins, win_rate: wins * 100 / trades, net });
-    const st = (id, tp, sl) => ({ id, name: id, description: "", entry: { mode: "all", conds: [{ f: "rsi", tf: 900, n: 14, op: "cross_up", value: 30 }] }, exit: { mode: "any", conds: [] }, size_quote: "50", tp_pct: tp, sl_pct: sl, max_positions: 1, cooldown_s: 1800, hours: null });
-    const mk = (family, product, tf, tr, ck) => ({ family, tf, product, train: part(...tr), check: part(...ck), all: part(tr[0] + ck[0], tr[1] + ck[1], tr[2] + ck[2]), strategy: st(`auto_${family}`, 3, 6) });
-    return JSON.stringify({ days: args.days, tested: 360, min_win: args.minWin, picked: [mk("rsi_dip", "BTC-USD", 900, [21, 16, 6.2], [9, 7, 2.1]), mk("bb_bounce", "ETH-USD", 300, [30, 22, 4.4], [12, 9, 1.2]), mk("cci_trend", "SOL-USD", 900, [18, 14, 3.9], [7, 5, 0.8])],
-      near: [mk("stoch_trend", "BTC-USD", 300, [25, 18, 1.1], [10, 6, -0.4]), mk("macd_trend", "ETH-USD", 3600, [14, 10, 0.9], [6, 4, 0.2])] });
+  if (cmd === "indicator_list") return JSON.stringify((window.__inds ?? []).map((d) => ({ builtin: false, def: d })));
+  if (cmd === "indicator_save") {
+    const d = JSON.parse(args.text);
+    if (!/^[a-z][a-z0-9_]{0,31}$/.test(d.id ?? "") || d.id === "price") throw "id: latin small letters, digits and _";
+    const bad = (d.lines ?? []).findIndex((l) => /foo\(/.test(l.formula));
+    if (bad >= 0) throw `line ${bad + 1}: unknown function foo (at ${d.lines[bad].formula.indexOf("foo") + 1})`;
+    window.__inds = [...(window.__inds ?? []).filter((x) => x.id !== d.id), d]; return JSON.stringify(d);
+  }
+  if (cmd === "indicator_delete") { window.__inds = (window.__inds ?? []).filter((x) => x.id !== args.id); return null; }
+  if (cmd === "indicator_check") {
+    const d = JSON.parse(args.text);
+    const bad = (d.lines ?? []).findIndex((l) => /foo\(/.test(l.formula));
+    if (bad >= 0) throw `line ${bad + 1}: unknown function foo (at ${d.lines[bad].formula.indexOf("foo") + 1})`;
+    const n = 120, times = Array.from({ length: n }, (_, i) => 1795000000 + i * args.tf);
+    const close = times.map((_, i) => 64000 + Math.sin(i / 9) * 300 + i * 2);
+    const lines = d.lines.map((l, k) => ({ name: l.name, values: close.map((c, i) => (i < 14 ? null : d.price_scale ? c - 50 * (k + 1) : 50 + Math.sin(i / 7) * 20)) }));
+    return JSON.stringify({ times, close, lines, warmup: 14 });
   }
   if (cmd === "strategy_list") return JSON.stringify(window.__strats ?? []);
+  if (cmd === "strategy_report") return JSON.stringify({ trades: [{ id: 1, strategy: "drop-1", product: "ETH-USD", qty: "0.01", entry: "3000", exit: "3060", pnl: "0.31", opened: 1795376000000, closed: 1795377000000, exit_reason: "tp", entry_reason: "drop|pct=2.31;from=3070" }], open: [] });
+  if (cmd === "scan_open" || cmd === "scan_table" || cmd === "scan_refresh") {
+    if (cmd === "scan_open") window.__scanQuote = args.quote;
+    const q = window.__scanQuote ?? "USD";
+    const tr = (a, d) => ({ a, d, c: a / 10, w: 1.2 });
+    const row = (id, v, p) => ({ id, price: p, chg: -1.2, vol24: v, vol4h: v / 6, vol5m: v / 300, vol1m: v / 1500, max: [[5000, 12000], [50000, 100000], [80000, 120000], [150000, 400000]], span: 37,
+      trends: [tr(-49.4, -1), tr(-12, -1), tr(4, 0), tr(22, 1), tr(31, 1), null], at: Date.now() });
+    return JSON.stringify({ quote: q, total: 3, done: 3, live: true, now: Date.now(), error: "",
+      rows: [row(`BTC-${q}`, 1.2e9, 60000), row(`ETH-${q}`, 4.4e8, 1700), row(`SOL-${q}`, 1.3e8, 71)] });
+  }
+  if (cmd === "strategy_layout_get") return window.__layout ?? "{}";
+  if (cmd === "strategy_layout_set") { window.__layout = args.text; return null; }
+  if (cmd === "strategy_changes_add") { window.__changes = [...(window.__changes ?? []), ...args.lines]; return null; }
+  if (cmd === "strategy_changes_read") return (window.__changes ?? []).slice(-args.n);
+  if (cmd === "ticks_configure" || cmd === "ticks_status") {
+    if (cmd === "ticks_configure") window.__ticksOn = { ids: args.ids, algo: args.algo };
+    const ids = (window.__ticksOn?.ids ?? []).filter((id) => (window.__strats ?? []).some((x) => x.id === id && x.kind === "tick"));
+    return JSON.stringify({ pairs: ids.length ? 2 : 0, slots: ids.map((id) => ({ id, name: (window.__strats ?? []).find((x) => x.id === id)?.name ?? id, type: "drop", role: "trade", last_trade: Date.now(), warm: true, product: "BTC-USD", waiting: "next_detect", note: "drop|pct=2.31;from=64000", note_at: 1795377000000, live: true })) });
+  }
   if (cmd === "strategy_save") { const d = JSON.parse(args.text); if (!d.id) throw "id: 1–60 latin letters, digits, - or _"; window.__strats = [...(window.__strats ?? []).filter((x) => x.id !== d.id), d]; return JSON.stringify(d); }
   if (cmd === "strategy_delete") { window.__strats = (window.__strats ?? []).filter((x) => x.id !== args.id); return null; }
   if (cmd === "backtest_run") {

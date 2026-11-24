@@ -1,0 +1,363 @@
+// Tick strategies in the app (block strategy-runtime, M2): every enabled tick strategy runs on each pair of its
+// list (or on every online USD pair), on live trades from the window or the background watch. Every 0.5 s each
+// (strategy, pair) bot looks at its market and its own orders and positions on the demo account and returns
+// commands (strategy_core::tick::bot), carried out here. Start / Stop and the manual switch are the runtime's.
+// Pairs that are not open in the window get the book over REST on a small budget (walls / volumes need it).
+// New listings: the online product list is fetched every minute; a product that was not there before starts
+// the «listing» strategies on it. «Top of the market», «combo» are decided here across pairs / strategies.
+use crate::demo::{now_ms, DemoState};
+use adapter_coinbase_public::rest;
+use domain_types::{Decimal, Rounding, TradeEvent};
+use execution_engine::{OrderKind, OrderRequest, OrderSide};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+use std::time::Duration;
+use strategy_core::tick::bot::{Bot, Cmd, Env, OrderView, PosView};
+use strategy_core::tick::detect::{self, Ctx, Detect};
+use strategy_core::tick::market::{Book, TickMarket};
+use strategy_core::tick::TickStrategy;
+use tauri::{AppHandle, Manager, State};
+
+/// At most this many pairs are watched for tick strategies (one WebSocket).
+const MAX_PAIRS: usize = 300;
+const BTC: &str = "BTC-USD";
+
+struct Slot { s: TickStrategy, product: String, bot: Bot, note: String, note_at: i64, external: Option<Detect>, combo_seen: i64 }
+
+#[derive(Default)]
+struct Inner {
+    enabled: Vec<TickStrategy>,
+    slots: Vec<Slot>,
+    markets: BTreeMap<String, TickMarket>,
+    warmed: BTreeSet<String>,
+    /// online USD spot products and their price step
+    products: Vec<(String, f64)>,
+    known: Option<BTreeSet<String>>,
+    listings: Vec<String>,
+    /// (strategy id, pair, time, short) of recent detections (for combos)
+    detections: Vec<(String, String, i64, bool)>,
+    book_rr: usize,
+    last_top: i64,
+}
+
+#[derive(Default)]
+pub struct TickState { inner: Mutex<Inner> }
+
+fn f(d: &Decimal) -> f64 { d.to_string().parse().unwrap_or(0.0) }
+fn dec(x: f64) -> Option<Decimal> { if x.is_finite() && x > 0.0 { Decimal::parse(&format!("{x:.10}")).ok() } else { None } }
+
+/// Pairs of one strategy now.
+fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String]) -> Vec<String> {
+    let black = s.list("blacklist");
+    // "usd" / "usdc": every online pair quoted in that currency
+    let quote = match s.text("pairs") { "usd" => Some("-USD"), "usdc" => Some("-USDC"), _ => None };
+    let mut out: Vec<String> = if s.ty == "listing" {
+        listings.iter().filter(|p| quote.map(|q| p.ends_with(q)).unwrap_or(false) || s.list("whitelist").contains(p)).cloned().collect()
+    } else if let Some(q) = quote {
+        products.iter().filter(|p| p.0.ends_with(q)).map(|p| p.0.clone()).collect()
+    } else { s.list("whitelist") };
+    out.retain(|p| !black.contains(p));
+    out.dedup();
+    out
+}
+
+fn rebuild(g: &mut Inner) {
+    let mut old: Vec<Slot> = std::mem::take(&mut g.slots);
+    let mut total = BTreeSet::new();
+    for s in g.enabled.clone() {
+        for p in pairs_of(&s, &g.products, &g.listings) {
+            if !total.contains(&p) && total.len() >= MAX_PAIRS { continue; }
+            total.insert(p.clone());
+            // keep a running bot (its state) when the strategy stays the same
+            let slot = match old.iter().position(|x| x.s.id == s.id && x.product == p) {
+                Some(i) => { let mut x = old.remove(i); if x.s != s { x.s = s.clone(); } x }
+                None => Slot { s: s.clone(), product: p.clone(), bot: Bot::new(), note: String::new(), note_at: 0, external: None, combo_seen: 0 },
+            };
+            g.slots.push(slot);
+        }
+    }
+    for p in &total { g.markets.entry(p.clone()).or_insert_with(|| TickMarket::new(p)); }
+    if !g.slots.is_empty() { g.markets.entry(BTC.into()).or_insert_with(|| TickMarket::new(BTC)); }
+    let keep: BTreeSet<String> = total.into_iter().chain(std::iter::once(BTC.to_string())).collect();
+    g.markets.retain(|k, _| keep.contains(k));
+    g.warmed.retain(|k| keep.contains(k));
+}
+
+/// Enable these tick strategies (ids of saved files); the others stop. Their open positions keep their TP / SL.
+/// `algo`: the «Algorithms» switch — strategies with the role «trade» run only with it on (signals and
+/// detectors run anyway; signals reach the owner only while manual trading is on).
+#[tauri::command]
+pub fn ticks_configure(app: AppHandle, st: State<'_, TickState>, ids: Vec<String>, algo: bool) -> Result<String, String> {
+    let dir = crate::strategy::dir(&app)?;
+    let mut list = vec![];
+    for id in ids {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { continue; }
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("{id}.json"))) else { continue };
+        if let Ok(s) = TickStrategy::parse(&text) { if algo || s.text("role") != "trade" { list.push(s); } }
+    }
+    let mut g = st.inner.lock().map_err(|_| "busy")?;
+    g.enabled = list;
+    rebuild(&mut g);
+    Ok(status_json(&g))
+}
+
+#[tauri::command]
+pub fn ticks_status(st: State<'_, TickState>) -> Result<String, String> { st.inner.lock().map(|g| status_json(&g)).map_err(|_| "busy".to_string()) }
+
+/// The parameter table of tick strategies (tabs, defaults, limits).
+#[tauri::command]
+pub fn ticks_schema() -> String { strategy_core::tick::schema_json() }
+
+fn status_json(g: &Inner) -> String {
+    use market_ingestion::wire::esc;
+    let items: Vec<String> = g.slots.iter().map(|s| {
+        let m = g.markets.get(&s.product);
+        format!("{{\"id\":{},\"name\":{},\"type\":{},\"role\":{},\"product\":{},\"waiting\":{},\"note\":{},\"note_at\":{},\"live\":{},\"last_trade\":{},\"warm\":{}}}",
+            esc(&s.s.id), esc(&s.s.name), esc(&s.s.ty), esc(s.s.text("role")), esc(&s.product), esc(s.bot.waiting_for), esc(&s.note), s.note_at,
+            m.map(|m| m.first_live.is_some()).unwrap_or(false), m.and_then(|m| m.trades.back().map(|t| t.ts)).unwrap_or(0), g.warmed.contains(&s.product))
+    }).collect();
+    format!("{{\"slots\":[{}],\"pairs\":{}}}", items.join(","), g.markets.len())
+}
+
+/// Pairs the tick strategies need (the background watch subscribes to them while the runtime is on).
+pub fn pairs(app: &AppHandle) -> Vec<String> {
+    if !crate::runtime::running(app).0 { return vec![]; }
+    let Some(st) = app.try_state::<TickState>() else { return vec![] };
+    let g = st.inner.lock().ok();
+    g.map(|g| g.markets.keys().cloned().collect()).unwrap_or_default()
+}
+
+/// Live trades of a pair (from the window's feed or the background watch).
+pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
+    let Some(st) = app.try_state::<TickState>() else { return };
+    let Ok(mut g) = st.inner.lock() else { return };
+    let Some(m) = g.markets.get_mut(product) else { return };
+    for t in trades { m.on_trade((t.ts_exchange / 1_000_000) as i64, f(&t.price), f(&t.size)); }
+}
+
+async fn get(client: &reqwest::Client, url: String) -> Option<String> { client.get(url).send().await.ok()?.text().await.ok() }
+
+/// Minute data before live trades: 300 one-minute and 300 five-minute candles (≈ 25 hours).
+async fn warm(client: &reqwest::Client, product: &str) -> Option<(Vec<(i64, f64, f64, f64, f64, f64)>, Vec<(i64, f64, f64, f64, f64, f64)>)> {
+    let now_s = now_ms() / 1000;
+    let mut out = vec![];
+    for g in [rest::Granularity::FiveMinute, rest::Granularity::OneMinute] {
+        let body = get(client, rest::candles_url(product, g, now_s, 300)).await?;
+        let cs = rest::parse_candles(product, g, &body, now_ms() as i128 * 1_000_000).ok()?;
+        out.push(cs.iter().filter(|c| c.complete).map(|c| ((c.start / 1_000_000) as i64, f(&c.open), f(&c.high), f(&c.low), f(&c.close), f(&c.volume))).collect::<Vec<_>>());
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    let one = out.pop()?;
+    let five = out.pop()?;
+    Some((five, one))
+}
+
+/// Online USD and USDC spot products with their price step.
+async fn products(client: &reqwest::Client) -> Option<Vec<(String, f64, Decimal, Decimal)>> {
+    let body = get(client, rest::products_url("SPOT")).await?;
+    let list = rest::parse_products(&body).ok()?;
+    Some(list.into_iter().filter(|p| (p.quote == "USD" || p.quote == "USDC") && p.status.eq_ignore_ascii_case("online") && !p.trading_disabled)
+        .filter_map(|p| Some((p.id.clone(), p.quote_increment.map(|q| f(&q)).unwrap_or(0.0), p.base_increment?, p.quote_increment?))).collect())
+}
+
+pub async fn run(app: AppHandle) {
+    let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(15)).build().ok();
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut last_products: i64 = 0;
+    loop {
+        tick.tick().await;
+        let Some(st) = app.try_state::<TickState>() else { continue };
+        let (on, manual) = crate::runtime::running(&app);
+        let now = now_ms();
+        let any = st.inner.lock().map(|g| !g.enabled.is_empty()).unwrap_or(false);
+        if !any { continue; }
+        let Some(client) = client.as_ref() else { continue };
+
+        // the product list: increments for orders, «all pairs», new listings (every minute)
+        if now - last_products >= 60_000 {
+            last_products = now;
+            if let Some(ps) = products(client).await {
+                if let Some(d) = app.try_state::<DemoState>() { for (id, _, bi, qi) in &ps { d.set_incs(id, *bi, *qi); } }
+                if let Ok(mut g) = st.inner.lock() {
+                    let ids: BTreeSet<String> = ps.iter().map(|p| p.0.clone()).collect();
+                    if let Some(known) = &g.known {
+                        let fresh: Vec<String> = ids.difference(known).cloned().collect();
+                        for p in fresh { if !g.listings.contains(&p) { g.listings.push(p); } }
+                    }
+                    g.known = Some(ids);
+                    g.products = ps.iter().map(|p| (p.0.clone(), p.1)).collect();
+                    for (id, step, _, _) in &ps { if let Some(m) = g.markets.get_mut(id) { m.tick = *step; } }
+                    rebuild(&mut g);
+                };
+            }
+        }
+        if !on { continue; }
+
+        // warm up two new pairs per step
+        let todo: Vec<String> = st.inner.lock().map(|g| g.markets.keys().filter(|k| !g.warmed.contains(*k)).take(2).cloned().collect()).unwrap_or_default();
+        for p in todo {
+            let w = warm(client, &p).await;
+            if let Ok(mut g) = st.inner.lock() {
+                g.warmed.insert(p.clone());
+                if let (Some((five, one)), Some(m)) = (w, g.markets.get_mut(&p)) {
+                    // five-minute candles only before the first one-minute candle
+                    let first = one.iter().map(|c| c.0).min().unwrap_or(i64::MAX);
+                    let older: Vec<_> = five.into_iter().filter(|c| c.0 + 300_000 <= first).collect();
+                    m.warm(&older, 5);
+                    m.warm(&one, 1);
+                }
+            };
+        }
+
+        // the book for one pair that needs it (round robin)
+        let need: Vec<String> = st.inner.lock().map(|g| { let mut v: Vec<String> = g.slots.iter().filter(|s| s.s.needs_book()).map(|s| s.product.clone()).collect(); v.dedup(); v }).unwrap_or_default();
+        if !need.is_empty() {
+            let i = st.inner.lock().map(|mut g| { g.book_rr = (g.book_rr + 1) % need.len(); g.book_rr }).unwrap_or(0);
+            let p = need[i % need.len()].clone();
+            if let Some((asks, bids)) = crate::runtime::book(&app, &p, Some(client)).await {
+                let lv = |v: &[(Decimal, Decimal)]| v.iter().take(500).map(|(a, b)| (f(a), f(b))).collect::<Vec<_>>();
+                if let Ok(mut g) = st.inner.lock() { if let Some(m) = g.markets.get_mut(&p) { m.set_book(Book { ts: now, bids: lv(&bids), asks: lv(&asks) }); } };
+            }
+        }
+
+        // what the engine knows: own orders and positions of every tick strategy
+        let Some(demo) = app.try_state::<DemoState>() else { continue };
+        #[allow(clippy::type_complexity)]
+        let (orders, positions, blocked): (Vec<(String, String, OrderView)>, Vec<(String, String, PosView)>, bool) = match demo.engine.lock() {
+            Ok(e) => (
+                e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:") && o.side == OrderSide::Buy)
+                    .filter_map(|o| match o.kind { OrderKind::Limit(p) => Some((o.reason[9..].to_string(), o.product.clone(), OrderView { id: o.id, price: f(&p), placed: o.created_ms })), _ => None }).collect(),
+                e.positions().iter().filter(|p| p.source.starts_with("strategy:"))
+                    .map(|p| (p.source[9..].to_string(), p.product.clone(), PosView { id: p.id, entry: p.entry().map(|x| f(&x)).unwrap_or(0.0), opened: p.opened_ms, tp: p.tp.map(|x| f(&x)), sl: p.sl.map(|x| f(&x)) })).collect(),
+                e.loss_blocked(now)),
+            Err(_) => continue,
+        };
+
+        // run the bots
+        let mut todo: Vec<(String, String, String, Cmd)> = vec![];
+        if let Ok(mut g) = st.inner.lock() {
+            let g = &mut *g;
+            for m in g.markets.values_mut() { m.set_now(now); }
+            // top of the market: the pair with the largest 15-minute move, every 5 s
+            if now - g.last_top >= 5_000 {
+                g.last_top = now;
+                for s in g.enabled.iter().filter(|s| s.ty == "top") {
+                    let cands: Vec<(String, f64, f64)> = g.slots.iter().filter(|x| x.s.id == s.id).filter_map(|x| {
+                        let m = g.markets.get(&x.product)?;
+                        let d15 = m.delta(900.0)?;
+                        let closes: Vec<f64> = m.min_closes(60).into_iter().filter(|v| v.is_finite()).collect();
+                        let avg = closes.iter().sum::<f64>() / closes.len().max(1) as f64;
+                        Some((x.product.clone(), d15, (m.last()? / avg - 1.0) * 100.0))
+                    }).collect();
+                    if let Some((p, short)) = detect::top_pick(s, &cands) {
+                        let px = g.markets.get(&p).and_then(|m| m.last()).unwrap_or(0.0);
+                        if let Some(x) = g.slots.iter_mut().find(|x| x.s.id == s.id && x.product == p) { x.external = Some(Detect::at(short, px, format!("top|pair={p}"))); }
+                    }
+                }
+            }
+            g.detections.retain(|d| now - d.2 <= 86_400_000);
+            let btc = g.markets.get(BTC).cloned();
+            let mut new_detects: Vec<(String, String, i64, bool)> = vec![];
+            for slot in g.slots.iter_mut() {
+                let Some(m) = g.markets.get(&slot.product) else { continue };
+                let id = slot.s.id.clone();
+                // a new listing: buy on its first trades
+                if slot.s.ty == "listing" && slot.external.is_none() && slot.bot.last_detect == 0 {
+                    if let Some(px) = m.last().filter(|_| m.first_live.is_some()) {
+                        let mut d = Detect::at(false, px, format!("listing|pair={}", slot.product));
+                        d.buy = if slot.s.flag("list_price_abs") { slot.s.num("list_price") } else { px * (1.0 + slot.s.num("list_price") / 100.0) };
+                        slot.external = Some(d);
+                    }
+                }
+                // combo: the end strategy fired now, the start one fired within [min, max] seconds before
+                if slot.s.ty == "combo" {
+                    let (a, b) = (slot.s.text("combo_start").to_string(), slot.s.text("combo_end").to_string());
+                    let (lo, hi) = ((slot.s.num("combo_delay_min") * 1000.0) as i64, (slot.s.num("combo_delay_max") * 1000.0) as i64);
+                    let hit = g.detections.iter().filter(|d| d.0 == b && d.1 == slot.product && d.2 > slot.combo_seen)
+                        .find(|e| g.detections.iter().any(|s0| s0.0 == a && s0.1 == slot.product && e.2 - s0.2 >= lo && e.2 - s0.2 <= hi)).cloned();
+                    if let Some(e) = hit {
+                        slot.combo_seen = e.2;
+                        slot.external = Some(Detect::at(e.3, m.last().unwrap_or(0.0), format!("combo|a={a};b={b}")));
+                    }
+                }
+                let ords: Vec<OrderView> = orders.iter().filter(|o| o.0 == id && o.1 == slot.product).map(|o| o.2).collect();
+                let poss: Vec<PosView> = positions.iter().filter(|p| p.0 == id && p.1 == slot.product).map(|p| p.2).collect();
+                let total = orders.iter().filter(|o| o.0 == id).count() + positions.iter().filter(|p| p.0 == id).count();
+                let ext = slot.external.take();
+                let env = Env { ctx: Ctx { btc: btc.as_ref(), now }, blocked, can_short: false, active_total: total, external: ext.as_ref() };
+                let cmds = slot.bot.step(&slot.s, m, &env, &ords, &poss);
+                for c in cmds {
+                    if let Cmd::Detected { short, note, .. } = &c {
+                        new_detects.push((id.clone(), slot.product.clone(), now, *short));
+                        slot.note = note.clone();
+                        slot.note_at = now;
+                    }
+                    todo.push((id.clone(), slot.product.clone(), slot.s.name.clone(), c));
+                }
+            }
+            g.detections.extend(new_detects);
+        };
+
+        // carry out the commands on the demo account
+        for (id, product, name, c) in todo {
+            let src = format!("strategy:{id}");
+            let label = if name.is_empty() { id.clone() } else { name.clone() };
+            let (bi, qi) = demo.incs_of(&product);
+            let window = window_book(&app, &product);
+            let empty: Vec<(Decimal, Decimal)> = vec![];
+            match c {
+                Cmd::Buy { market, price, usd, tp, sl, short, note } => {
+                    if short { continue; }
+                    let (asks, bids) = if market { match crate::runtime::book(&app, &product, Some(client)).await { Some(b) => b, None => continue } } else { window.clone().unwrap_or((empty.clone(), empty.clone())) };
+                    let px = if market { asks.first().map(|l| l.0) } else { dec(price).and_then(|p| p.quantize(&qi, Rounding::Floor).ok()).filter(|p| *p > Decimal::ZERO) };
+                    let Some(px) = px else { continue };
+                    let Some(size) = dec(usd).and_then(|q| q.div(&px, 18, Rounding::Floor).ok()).and_then(|q| q.quantize(&bi, Rounding::Floor).ok()).filter(|s| *s > Decimal::ZERO) else { continue };
+                    let pxf = f(&px);
+                    let mut req = OrderRequest::new(&product, OrderSide::Buy, if market { OrderKind::Market } else { OrderKind::Limit(px) }, size, bi, qi);
+                    req.tp_pct = tp.map(|t| t / pxf - 1.0).filter(|x| *x > 0.0).and_then(|x| Decimal::parse(&format!("{x:.6}")).ok());
+                    req.sl_pct = sl.map(|s| 1.0 - s / pxf).filter(|x| *x > 0.0 && *x < 1.0).and_then(|x| Decimal::parse(&format!("{x:.6}")).ok());
+                    req.reason = src.clone();
+                    if let Ok(mut e) = demo.engine.lock() {
+                        e.set_clock(now);
+                        if e.place(&req, &asks, &bids, now).is_ok() {
+                            e.log_note(now, "detect", &product, format!("{label}: {note}"));
+                            crate::reports::remember(&app, &id, &product, &note, now);
+                        }
+                        demo.save(&mut e);
+                    };
+                }
+                Cmd::Move { order, price } => {
+                    let Some(px) = dec(price).and_then(|p| p.quantize(&qi, Rounding::Floor).ok()).filter(|p| *p > Decimal::ZERO) else { continue };
+                    let (asks, bids) = window.unwrap_or((empty.clone(), empty.clone()));
+                    if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); if e.move_order(order, px, bi, qi, &asks, &bids, now).is_ok() { demo.save(&mut e); } };
+                }
+                Cmd::Cancel { order, .. } => { if let Ok(mut e) = demo.engine.lock() { if e.cancel(order).is_ok() { demo.save(&mut e); } }; }
+                Cmd::SetExit { pos, tp, sl } => {
+                    if let Ok(mut e) = demo.engine.lock() { if e.set_tp_sl(pos, Some(tp.and_then(dec)), Some(sl.and_then(dec))).is_ok() { demo.save(&mut e); } };
+                }
+                Cmd::Close { pos, why } => {
+                    let Some((_asks, bids)) = crate::runtime::book(&app, &product, Some(client)).await else { continue };
+                    if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); if e.close_position(pos, bi, qi, &bids, now, &format!("{src} {why}")).is_ok() { demo.save(&mut e); } };
+                }
+                Cmd::Signal { short, price, note } => {
+                    if !manual { continue; }
+                    let px = dec(price).map(|p| p.normalize().to_string()).unwrap_or_default();
+                    if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); e.log_note(now, "signal", &product, format!("{} {label} · {px} · {note}", if short { "▼" } else { "▲" })); demo.save(&mut e); };
+                }
+                Cmd::Detected { .. } => {}
+            }
+        }
+    }
+}
+
+/// The pair's book from the window when it is open there (no REST call).
+#[allow(clippy::let_and_return)] // the guards must drop before the value is returned (Rust 2021 tail temporaries)
+fn window_book(app: &AppHandle, product: &str) -> Option<(crate::runtime::Levels, crate::runtime::Levels)> {
+    let feed = app.try_state::<crate::feed::FeedState>()?;
+    let cur = feed.current.lock().ok()?;
+    let (p, s) = cur.as_ref()?;
+    if p != product { return None; }
+    let s = s.lock().ok()?;
+    let out = if s.book_synced() { Some(s.book_levels(1000)) } else { None };
+    out
+}

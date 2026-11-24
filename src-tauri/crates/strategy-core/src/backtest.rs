@@ -87,7 +87,7 @@ impl Backtest {
         let keep = strat.lookback_s(bar_s);
         let mut wr = [0.0, 0.0];
         for f in strat.markets() { if let Feature::WallEaten { side, range_pct, .. } = f { wr[if side == BookSide::Bid { 0 } else { 1 }] = range_pct; } }
-        let feats = Features::new(keep, bar_s, if ticks { 1 } else { bar_s }, wr).with_indicators(strat.inds());
+        let feats = Features::new(keep, bar_s, if ticks { 1 } else { bar_s }, wr).with_indicators(strat.inds(), &strat.indicators);
         let quote = product.split('-').nth(1).unwrap_or("USD").to_string();
         let mut engine = Engine::new(&quote, Decimal::parse(START).unwrap_or(Decimal::ZERO), Fees::coinbase_us_entry());
         engine.sandbox = true;

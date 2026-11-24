@@ -19,6 +19,8 @@ interface Props {
 
 // remembered while the app runs (closing and reopening the list keeps the order)
 let lastSort: { key: SortKey; dir: SortDir } | null = null;
+/** quote currency filter of the spot list (remembered while the app runs) */
+let lastQuote: "all" | "USD" | "USDC" = "all";
 
 export function InstrumentPicker({ current, products, error, favorites, onPick, onToggleFavorite, label, buttonTitle }: Props) {
   const { t, locale } = useI18n();
@@ -27,6 +29,10 @@ export function InstrumentPicker({ current, products, error, favorites, onPick, 
   const [onlyFav, setOnlyFav] = useState(false);
   const [sort, setSortState] = useState(lastSort);
   const setSort = (v: typeof sort) => { lastSort = v; setSortState(v); };
+  const [quote, setQuoteState] = useState(lastQuote);
+  const setQuote = (v: typeof quote) => { lastQuote = v; setQuoteState(v); };
+  // by the pair id: Coinbase may report USDC books with the quote "USD"
+  const hasUsdc = useMemo(() => (products ?? []).some((p) => p.id.endsWith("-USDC")), [products]);
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -40,9 +46,10 @@ export function InstrumentPicker({ current, products, error, favorites, onPick, 
 
   const rates = useMemo(() => usdRates(products ?? []), [products]);
   const all = useMemo(() => {
-    const found = filterProducts(products ?? [], query, favorites, onlyFav, Infinity);
+    const byQuote = hasUsdc && quote !== "all" ? (products ?? []).filter((p) => p.id.endsWith(`-${quote}`)) : products ?? [];
+    const found = filterProducts(byQuote, query, favorites, onlyFav, Infinity);
     return sort ? sortProducts(found, sort.key, sort.dir, rates) : found;
-  }, [products, query, favorites, onlyFav, sort, rates]);
+  }, [products, query, favorites, onlyFav, sort, rates, quote, hasUsdc]);
   const usd = useMemo(() => new Intl.NumberFormat(locale, { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }), [locale]);
   const matched = all.length;
   const rows = all;
@@ -50,7 +57,7 @@ export function InstrumentPicker({ current, products, error, favorites, onPick, 
   const ROW = 34, OVERSCAN = 8;
   const list = useRef<HTMLUListElement>(null);
   const [scroll, setScroll] = useState({ top: 0, height: 440 });
-  useEffect(() => { list.current?.scrollTo({ top: 0 }); setScroll((s) => ({ ...s, top: 0 })); }, [query, onlyFav, sort]);
+  useEffect(() => { list.current?.scrollTo({ top: 0 }); setScroll((s) => ({ ...s, top: 0 })); }, [query, onlyFav, sort, quote]);
   const first = Math.max(0, Math.floor(scroll.top / ROW) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((scroll.top + scroll.height) / ROW) + OVERSCAN);
   const visible = rows.slice(first, last);
@@ -69,6 +76,11 @@ export function InstrumentPicker({ current, products, error, favorites, onPick, 
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); if (e.key === "Enter" && rows[0]) pick(rows[0]); }} />
             <button type="button" className={`ghost ${onlyFav ? "on" : ""}`} aria-pressed={onlyFav} onClick={() => setOnlyFav((v) => !v)}>★ {t("search.favorites")}</button>
+            {hasUsdc && (
+              <span className="quote-filter" role="group" aria-label={t("search.quote")}>
+                {(["all", "USD", "USDC"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} aria-pressed={quote === q} onClick={() => setQuote(q)}>{q === "all" ? t("search.quote_all") : q}</button>)}
+              </span>
+            )}
           </div>
           <div className="picker-meta small">
             <span className="muted count">{error ? t("search.failed", { detail: error }) : !products ? t("search.loading") : t("search.results", { count: matched })}</span>

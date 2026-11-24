@@ -1,6 +1,7 @@
 //! Market features for strategy conditions, from trades (or candles) and the order book.
 //! Trades are aggregated into buckets (1 s on ticks, one candle on candles); bars for indicators are 1 minute on
 //! ticks and the candle interval on candles. Analytics only (f64); orders use the exact Decimal market data.
+use crate::formula::Def;
 use crate::indicators::{self, Kind, TfBars};
 use crate::schema::{BookSide, Feature, Ind};
 use std::collections::{BTreeMap, VecDeque};
@@ -30,6 +31,8 @@ pub struct Features {
     tfs: BTreeMap<u32, TfBars>,
     /// candle length on candle data (indicators need a timeframe that is a whole multiple of it)
     base_ms: i64,
+    /// the strategy's own indicator definitions (`Kind::Custom(k)` = `defs[k]`)
+    defs: Vec<Def>,
 }
 
 fn side_ix(s: BookSide) -> usize { if s == BookSide::Bid { 0 } else { 1 } }
@@ -40,13 +43,14 @@ impl Features {
         let max_bars = ((keep_s / bar_s.max(1)) as usize + 5).clamp(50, 5_000);
         Features { buckets: VecDeque::new(), keep_ms: keep_s.max(60) as i64 * 1000 + 60_000, bucket_ms: bucket_s.max(1) as i64 * 1000, bar_ms: bar_s.max(1) as i64 * 1000,
             closes: VecDeque::new(), bar: None, max_bars, pv: 0.0, v: 0.0, last: None, last_aggr: None, bids: vec![], asks: vec![],
-            walls: [VecDeque::new(), VecDeque::new()], wall_range: wall_range_pct, tfs: BTreeMap::new(), base_ms: 0 }
+            walls: [VecDeque::new(), VecDeque::new()], wall_range: wall_range_pct, tfs: BTreeMap::new(), base_ms: 0, defs: vec![] }
     }
 
     /// Indicators the strategy uses: keep enough closed bars of each timeframe.
-    pub fn with_indicators(mut self, inds: impl Iterator<Item = Ind>) -> Features {
+    pub fn with_indicators(mut self, inds: impl Iterator<Item = Ind>, defs: &[Def]) -> Features {
+        self.defs = defs.to_vec();
         for i in inds {
-            let keep = indicators::warmup(i.kind, &i.p) + 10;
+            let keep = indicators::warmup(&i, &self.defs) + 10;
             self.tfs.entry(i.tf).or_insert_with(|| TfBars::new(i.tf, keep)).want(keep);
         }
         self
@@ -56,7 +60,7 @@ impl Features {
     pub fn series(&self, i: &Ind) -> Vec<f64> {
         if self.base_ms > 0 && (i.tf as i64 * 1000) % self.base_ms != 0 { return vec![]; }
         let Some(t) = self.tfs.get(&i.tf) else { return vec![] };
-        indicators::compute(i.kind, &i.p, i.out, &t.bars())
+        indicators::compute(i, &self.defs, &t.bars())
     }
 
     /// The series with the start time (ms) of each closed bar, for drawing.

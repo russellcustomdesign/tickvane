@@ -56,6 +56,7 @@ async function start() {
       { name: "grids", default: () => DEFAULT_GRIDS.map((g) => ({ ...g })), validate: (v): v is unknown[] => Array.isArray(v) && v.length >= 1 && v.length <= MAX_GRIDS && v.every(isGrid) },
       { name: "activeGrid", default: 0, validate: (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v < MAX_GRIDS },
       { name: "algoItems", default: () => [], validate: (v): v is unknown[] => Array.isArray(v) && v.length <= 20 && v.every((x) => Array.isArray(x) && (x.length === 2 || x.length === 3) && typeof x[0] === "string" && typeof x[1] === "string") },
+      { name: "tickItems", default: () => [], validate: (v): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[A-Za-z0-9_-]{1,60}$/.test(x)) },
       { name: "hotkeys", default: () => ({ ...DEFAULT_BINDINGS }), validate: isBindings },
       { name: "favorites", default: () => ["BTC-USD", "ETH-USD"], validate: (v): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(x)) },
     ],

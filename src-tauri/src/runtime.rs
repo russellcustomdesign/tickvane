@@ -39,6 +39,11 @@ pub struct RuntimeState { on: AtomicBool, manual: AtomicBool, slots: Mutex<Vec<S
 fn f(d: &Decimal) -> f64 { d.to_string().parse().unwrap_or(0.0) }
 fn dec(x: f64) -> Option<Decimal> { if x.is_finite() && x > 0.0 { Decimal::parse(&format!("{x:.10}")).ok() } else { None } }
 
+/// (runtime on, manual trading on) — tick strategies use the same Start / Stop and manual switch.
+pub fn running(app: &AppHandle) -> (bool, bool) {
+    app.try_state::<RuntimeState>().map(|st| (st.on.load(Ordering::SeqCst), st.manual.load(Ordering::SeqCst))).unwrap_or((false, false))
+}
+
 /// Pairs the running strategies need (the background watch subscribes to them).
 pub fn pairs(app: &AppHandle) -> Vec<String> {
     let Some(st) = app.try_state::<RuntimeState>() else { return vec![] };
@@ -87,7 +92,8 @@ pub fn runtime_configure(app: AppHandle, st: State<'_, RuntimeState>, items: Vec
         if next.iter().any(|s| s.id == id && s.product == product) { continue; }
         if let Some(i) = old.iter().position(|s| s.id == id && s.product == product && s.mode == mode) { next.push(old.remove(i)); continue; }
         let Ok(text) = std::fs::read_to_string(dir.join(format!("{id}.json"))) else { continue };
-        let s = Strategy::parse(&text)?;
+        // a strategy that no longer parses (e.g. it used a removed built-in indicator) is skipped, not fatal
+        let Ok(s) = Strategy::parse(&text) else { continue };
         let status = if s.needs_book() || s.needs_ticks() { "tick_only" } else if s.inds().count() == 0 { "no_indicators" }
             // signals never trade, so they already work on futures and for shorts
             else if mode == "trade" && adapter_coinbase_public::is_futures(&product) { "futures_soon" } else if mode == "trade" && s.short { "short_needs_futures" } else { "stopped" };
@@ -272,6 +278,8 @@ pub async fn run(app: AppHandle) {
                 continue;
             }
             let (bi, qi) = demo.incs_of(&t.product);
+            // the report keeps why it entered
+            if t.action == Action::Enter { crate::reports::remember(&app, &t.id, &t.product, &format!("conditions|price={}", strategy_core::json::num(t.last)), now); }
             let placed: Option<Waiting> = match (t.action, t.plan.kind) {
                 (Action::Exit, _) => {
                     let Some((_asks, bids)) = book(&app, &t.product, client.as_ref()).await else { continue };
@@ -333,10 +341,10 @@ fn size_for(quote: Decimal, price: Decimal, bi: Decimal) -> Option<Decimal> {
     quote.div(&price, 18, Rounding::Floor).ok().and_then(|q| q.quantize(&bi, Rounding::Floor).ok()).filter(|s| *s > Decimal::ZERO)
 }
 
-type Levels = Vec<(Decimal, Decimal)>;
+pub(crate) type Levels = Vec<(Decimal, Decimal)>;
 
 /// The pair's book: from the window when it is open there, otherwise the public REST book.
-async fn book(app: &AppHandle, product: &str, client: Option<&reqwest::Client>) -> Option<(Levels, Levels)> {
+pub(crate) async fn book(app: &AppHandle, product: &str, client: Option<&reqwest::Client>) -> Option<(Levels, Levels)> {
     let from_window = app.try_state::<FeedState>().and_then(|feed| {
         let cur = feed.current.lock().ok()?;
         let (p, s) = cur.as_ref()?;

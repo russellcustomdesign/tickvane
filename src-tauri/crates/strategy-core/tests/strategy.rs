@@ -118,7 +118,7 @@ fn candle_backtest_breakout_stop_first_and_reports_missing_book_data() {
 
 #[test]
 fn entry_order_plan_round_trips_and_keeps_orders_at_least_5_minutes() {
-    let base = r#"{"id":"p","entry":{"mode":"all","conds":[{"f":"rsi","tf":300,"op":"<","value":30}]}"#;
+    let base = r#"{"id":"p","entry":{"mode":"all","conds":[{"f":"price","tf":300,"out":"close","op":"<","value":30}]}"#;
     let s = Strategy::parse(&format!("{base}}}")).unwrap();
     assert_eq!(s.order, strategy_core::schema::OrderPlan::default());
     let s = Strategy::parse(&format!(r#"{base},"order":{{"type":"cloud","offset_pct":2,"trigger_pct":0.5,"ttl_min":60,"cancel_on_lost":false,"max_live":3}}}}"#)).unwrap();
@@ -166,9 +166,9 @@ fn futures_backtest_trades_shorts_with_contract_fees_and_spot_never_shorts() {
 
 #[test]
 fn side_round_trips_and_defaults_to_long() {
-    let s = Strategy::parse(r#"{"id":"x","entry":{"mode":"all","conds":[{"f":"rsi","tf":300,"op":">","value":70}]}}"#).unwrap();
+    let s = Strategy::parse(r#"{"id":"x","entry":{"mode":"all","conds":[{"f":"price","tf":300,"out":"close","op":">","value":70}]}}"#).unwrap();
     assert!(!s.short);
-    let s = Strategy::parse(r#"{"id":"x","side":"short","entry":{"mode":"all","conds":[{"f":"rsi","tf":300,"op":">","value":70}]}}"#).unwrap();
+    let s = Strategy::parse(r#"{"id":"x","side":"short","entry":{"mode":"all","conds":[{"f":"price","tf":300,"out":"close","op":">","value":70}]}}"#).unwrap();
     assert!(s.short && Strategy::parse(&s.to_json()).unwrap().short);
     assert!(Strategy::parse(r#"{"id":"x","side":"up","entry":{"mode":"all","conds":[]}}"#).is_err());
 }

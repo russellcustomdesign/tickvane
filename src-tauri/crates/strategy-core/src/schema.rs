@@ -9,7 +9,8 @@
 //! ```
 //! Windows (`w`, `base`) are seconds; indicator periods (`n`, `fast`, `slow`) are bars (1 minute on recordings,
 //! the candle interval on candles); `value` is in the feature's unit (see `Feature::unit`).
-use crate::indicators::{self, Kind};
+use crate::formula::Def;
+use crate::indicators::{Kind, MAX_P, PRICE_OUTS};
 use crate::json::{self, Json};
 use domain_types::Decimal;
 
@@ -179,31 +180,49 @@ impl Op {
 /// Timeframes an indicator can use (seconds).
 pub const TIMEFRAMES: [u32; 8] = [60, 300, 900, 1800, 3600, 14_400, 21_600, 86_400];
 
-/// An indicator on closed bars of one timeframe; `out` = index into its outputs.
+/// An indicator on closed bars of one timeframe: the candle (`price`) or one of the strategy's own indicators
+/// (`Custom(k)` = `Strategy::indicators[k]`); `p` = parameter values in the definition's order; `out` = line index.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Ind { pub kind: Kind, pub tf: u32, pub p: [f64; 4], pub out: usize }
+pub struct Ind { pub kind: Kind, pub tf: u32, pub p: [f64; MAX_P], pub out: usize }
 
 impl Ind {
-    fn parse(j: &Json, id: &str) -> Result<Ind, String> {
-        let m = indicators::meta(id).ok_or_else(|| format!("unknown feature: {id}"))?;
+    fn parse(j: &Json, id: &str, defs: &[Def]) -> Result<Ind, String> {
         let tf = j.num("tf").unwrap_or(60.0);
         if tf.fract() != 0.0 || !TIMEFRAMES.contains(&(tf as u32)) { return Err(format!("{id}: tf must be one of 60, 300, 900, 1800, 3600, 14400, 21600, 86400 s")); }
-        let mut p = [0.0; 4];
-        for (i, (name, def)) in m.params.iter().enumerate() {
+        let mut p = [0.0; MAX_P];
+        if id == "price" {
+            let out_name = j.str("out").unwrap_or("close");
+            let out = PRICE_OUTS.iter().position(|o| *o == out_name).ok_or_else(|| format!("price: unknown output {out_name} (has {})", PRICE_OUTS.join(", ")))?;
+            return Ok(Ind { kind: Kind::Price, tf: tf as u32, p, out });
+        }
+        let k = defs.iter().position(|d| d.id == id).ok_or_else(|| format!("unknown indicator: {id} (not in this strategy's \"indicators\")"))?;
+        let d = &defs[k];
+        for (i, (name, def)) in d.params.iter().enumerate() {
             let v = j.num(name).unwrap_or(*def);
-            if !v.is_finite() || !(0.0..=10_000.0).contains(&v) { return Err(format!("{id}: {name} out of range")); }
+            if !v.is_finite() || v.abs() > 1e9 { return Err(format!("{id}: {name} out of range")); }
             p[i] = v;
         }
-        let out_name = j.str("out").unwrap_or(m.outs[0]);
-        let out = m.outs.iter().position(|o| *o == out_name).ok_or_else(|| format!("{id}: unknown output {out_name} (has {})", m.outs.join(", ")))?;
-        Ok(Ind { kind: m.kind, tf: tf as u32, p, out })
+        let out_name = j.str("out").unwrap_or(&d.lines[0].name);
+        let out = d.line_index(out_name).ok_or_else(|| format!("{id}: unknown line {out_name} (has {})", d.lines.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ")))?;
+        Ok(Ind { kind: Kind::Custom(k as u16), tf: tf as u32, p, out })
     }
-    fn to_json(self) -> String {
-        let m = indicators::meta_of(self.kind);
-        let ps: String = m.params.iter().enumerate().map(|(i, (n, _))| format!(",\"{n}\":{}", json::num(self.p[i]))).collect();
-        format!("\"f\":\"{}\",\"tf\":{}{ps},\"out\":\"{}\"", m.id, self.tf, m.outs[self.out])
+    fn to_json(self, defs: &[Def]) -> String {
+        match self.kind {
+            Kind::Price => format!("\"f\":\"price\",\"tf\":{},\"out\":\"{}\"", self.tf, PRICE_OUTS[self.out]),
+            Kind::Custom(k) => {
+                let Some(d) = defs.get(k as usize) else { return "\"f\":\"?\"".into() };
+                let ps: String = d.params.iter().enumerate().map(|(i, (n, _))| format!(",\"{n}\":{}", json::num(self.p[i]))).collect();
+                format!("\"f\":{},\"tf\":{}{ps},\"out\":{}", json::esc(&d.id), self.tf, json::esc(&d.lines[self.out].name))
+            }
+        }
     }
-    pub fn out_name(&self) -> &'static str { indicators::meta_of(self.kind).outs[self.out] }
+    /// The definition of an own indicator.
+    pub fn def<'a>(&self, defs: &'a [Def]) -> Option<&'a Def> { if let Kind::Custom(k) = self.kind { defs.get(k as usize) } else { None } }
+    pub fn out_name(&self, defs: &[Def]) -> String {
+        match self.kind { Kind::Price => PRICE_OUTS[self.out].to_string(), Kind::Custom(_) => self.def(defs).map(|d| d.lines[self.out].name.clone()).unwrap_or_default() }
+    }
+    /// Short id for drawing: "price" or the indicator's id.
+    pub fn id(&self, defs: &[Def]) -> String { match self.kind { Kind::Price => "price".into(), Kind::Custom(_) => self.def(defs).map(|d| d.id.clone()).unwrap_or_default() } }
 }
 
 /// What a condition looks at: a live market measure or an indicator.
@@ -213,16 +232,12 @@ pub enum Operand { Market(Feature), Ind(Ind) }
 impl Operand {
     /// `{"f": ...}`: an indicator when it has a timeframe or is not a market measure (`rsi` without `tf` is the
     /// older live RSI measure, kept for saved strategies).
-    fn parse(j: &Json) -> Result<Operand, String> {
+    fn parse(j: &Json, defs: &[Def]) -> Result<Operand, String> {
         let f = j.str("f").ok_or("condition without feature \"f\"")?;
-        if j.get("tf").is_some() { return Ind::parse(j, f).map(Operand::Ind); }
-        match Feature::parse(j) {
-            Ok(x) => Ok(Operand::Market(x)),
-            Err(e) if e.starts_with("unknown feature") && indicators::meta(f).is_some() => Ind::parse(j, f).map(Operand::Ind),
-            Err(e) => Err(e),
-        }
+        if j.get("tf").is_some() || f == "price" || defs.iter().any(|d| d.id == f) { return Ind::parse(j, f, defs).map(Operand::Ind); }
+        Feature::parse(j).map(Operand::Market)
     }
-    fn to_json(self) -> String { match self { Operand::Market(f) => f.to_json(), Operand::Ind(i) => i.to_json() } }
+    fn to_json(self, defs: &[Def]) -> String { match self { Operand::Market(f) => f.to_json(), Operand::Ind(i) => i.to_json(defs) } }
     pub fn tf_ms(&self) -> i64 { match self { Operand::Market(_) => 60_000, Operand::Ind(i) => i.tf as i64 * 1000 } }
 }
 
@@ -242,10 +257,10 @@ pub struct Cond {
 
 impl Cond {
     pub fn operands(&self) -> impl Iterator<Item = &Operand> { std::iter::once(&self.lhs).chain(self.rhs.iter()) }
-    fn parse(c: &Json) -> Result<Cond, String> {
-        let lhs = Operand::parse(c)?;
+    fn parse(c: &Json, defs: &[Def]) -> Result<Cond, String> {
+        let lhs = Operand::parse(c, defs)?;
         let op = Op::parse(c.str("op").unwrap_or(">"))?;
-        let rhs = match c.get("rhs") { Some(r @ Json::Obj(_)) => Some(Operand::parse(r).map_err(|e| format!("right side: {e}"))?), _ => None };
+        let rhs = match c.get("rhs") { Some(r @ Json::Obj(_)) => Some(Operand::parse(r, defs).map_err(|e| format!("right side: {e}"))?), _ => None };
         let value = match c.num("value") { Some(v) if v.is_finite() => v, Some(_) => return Err("bad value".into()), None if rhs.is_some() && op != Op::Within => 0.0, None if matches!(op, Op::Rising | Op::Falling) => 0.0, None => return Err("condition without a number in \"value\"".into()) };
         if matches!(op, Op::Rising | Op::Falling) && !matches!(lhs, Operand::Ind(_)) { return Err("rising / falling work on indicators (with a timeframe)".into()); }
         if op == Op::Within && rhs.is_none() { return Err("within_pct needs a right side (\"rhs\")".into()); }
@@ -255,11 +270,11 @@ impl Cond {
         if !(0.0..=100.0).contains(&recent) || recent.fract() != 0.0 { return Err("recent must be 0–100".into()); }
         Ok(Cond { lhs, op, value, rhs, bars: bars as u32, recent: recent as u32 })
     }
-    fn to_json(self) -> String {
-        let rhs = self.rhs.map(|r| format!(",\"rhs\":{{{}}}", r.to_json())).unwrap_or_default();
+    fn to_json(self, defs: &[Def]) -> String {
+        let rhs = self.rhs.map(|r| format!(",\"rhs\":{{{}}}", r.to_json(defs))).unwrap_or_default();
         let bars = if matches!(self.op, Op::Rising | Op::Falling) { format!(",\"bars\":{}", self.bars) } else { String::new() };
         let recent = if self.recent > 0 { format!(",\"recent\":{}", self.recent) } else { String::new() };
-        format!("{{{},\"op\":\"{}\",\"value\":{}{rhs}{bars}{recent}}}", self.lhs.to_json(), self.op.as_str(), json::num(self.value))
+        format!("{{{},\"op\":\"{}\",\"value\":{}{rhs}{bars}{recent}}}", self.lhs.to_json(defs), self.op.as_str(), json::num(self.value))
     }
 }
 
@@ -286,6 +301,8 @@ pub struct Strategy {
     pub order: OrderPlan,
     /// direction: long (buy, then sell) or short (sell, then buy back — futures only)
     pub short: bool,
+    /// the owner's indicators this strategy uses (copies of the definitions, so the strategy works on its own)
+    pub indicators: Vec<Def>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,11 +350,11 @@ impl OrderPlan {
     }
 }
 
-fn rule(j: Option<&Json>, what: &str) -> Result<Rule, String> {
+fn rule(j: Option<&Json>, what: &str, defs: &[Def]) -> Result<Rule, String> {
     let Some(j) = j else { return Ok(Rule { all: true, conds: vec![] }) };
     let all = match j.str("mode").unwrap_or("all") { "all" => true, "any" => false, m => return Err(format!("{what}: mode must be all or any, not {m}")) };
     let mut conds = vec![];
-    for c in j.arr("conds") { conds.push(Cond::parse(c).map_err(|e| format!("{what}: {e}"))?); }
+    for c in j.arr("conds") { conds.push(Cond::parse(c, defs).map_err(|e| format!("{what}: {e}"))?); }
     if conds.len() > 20 { return Err(format!("{what}: at most 20 conditions")); }
     Ok(Rule { all, conds })
 }
@@ -348,7 +365,15 @@ impl Strategy {
         if j.num("v").unwrap_or(1.0) != 1.0 { return Err("unsupported strategy version".into()); }
         let id = j.str("id").unwrap_or("").trim().to_string();
         if id.is_empty() || id.len() > 60 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return Err("id: 1–60 latin letters, digits, - or _".into()); }
-        let entry = rule(j.get("entry"), "entry")?;
+        // the strategy's own indicators first: conditions refer to them by id
+        let mut indicators: Vec<Def> = vec![];
+        for d in j.arr("indicators") {
+            let def = Def::parse(d).map_err(|e| format!("indicator {}: {e}", d.str("id").unwrap_or("?")))?;
+            if indicators.iter().any(|x| x.id == def.id) { return Err(format!("indicator {} twice", def.id)); }
+            indicators.push(def);
+        }
+        if indicators.len() > 30 { return Err("at most 30 indicators in a strategy".into()); }
+        let entry = rule(j.get("entry"), "entry", &indicators)?;
         if entry.conds.is_empty() { return Err("entry: add at least one condition".into()); }
         let size = j.get("size_quote").and_then(|v| match v { Json::Str(s) => Some(s.clone()), Json::Num(n) => Some(json::num(*n)), _ => None }).unwrap_or_else(|| "50".into());
         let size_quote = Decimal::parse(size.trim()).map_err(|_| "size_quote: not a number")?;
@@ -365,23 +390,25 @@ impl Strategy {
         Ok(Strategy {
             id, name: j.str("name").unwrap_or("").chars().take(80).collect(), author: j.str("author").unwrap_or("manual").chars().take(40).collect(),
             description: j.str("description").unwrap_or("").chars().take(4000).collect(),
-            entry, exit: rule(j.get("exit"), "exit")?, size_quote, tp_pct: pct("tp_pct")?, sl_pct: pct("sl_pct")?,
+            exit: rule(j.get("exit"), "exit", &indicators)?, entry, size_quote, tp_pct: pct("tp_pct")?, sl_pct: pct("sl_pct")?,
             max_positions: j.num("max_positions").unwrap_or(1.0).clamp(1.0, 50.0) as u32, cooldown_s: j.num("cooldown_s").unwrap_or(60.0).clamp(0.0, 86_400.0) as u32, hours,
             order: OrderPlan::parse(j.get("order"))?,
             short: match j.str("side").unwrap_or("long") { "long" => false, "short" => true, x => return Err(format!("side: long or short, not {x}")) },
+            indicators,
         })
     }
 
     pub fn to_json(&self) -> String {
         let rule = |r: &Rule| {
-            let conds: Vec<String> = r.conds.iter().map(|c| c.to_json()).collect();
+            let conds: Vec<String> = r.conds.iter().map(|c| c.to_json(&self.indicators)).collect();
             format!("{{\"mode\":\"{}\",\"conds\":[{}]}}", if r.all { "all" } else { "any" }, conds.join(","))
         };
         let opt = |x: Option<f64>| x.map(json::num).unwrap_or_else(|| "null".into());
         let hours = self.hours.map(|(a, b)| format!("{{\"from\":{a},\"to\":{b}}}")).unwrap_or_else(|| "null".into());
-        format!("{{\"v\":1,\"id\":{},\"name\":{},\"author\":{},\"description\":{},\"entry\":{},\"exit\":{},\"size_quote\":\"{}\",\"tp_pct\":{},\"sl_pct\":{},\"max_positions\":{},\"cooldown_s\":{},\"hours\":{},\"order\":{},\"side\":\"{}\"}}",
+        format!("{{\"v\":1,\"id\":{},\"name\":{},\"author\":{},\"description\":{},\"entry\":{},\"exit\":{},\"size_quote\":\"{}\",\"tp_pct\":{},\"sl_pct\":{},\"max_positions\":{},\"cooldown_s\":{},\"hours\":{},\"order\":{},\"side\":\"{}\",\"indicators\":[{}]}}",
             json::esc(&self.id), json::esc(&self.name), json::esc(&self.author), json::esc(&self.description), rule(&self.entry), rule(&self.exit), self.size_quote, opt(self.tp_pct), opt(self.sl_pct),
-            self.max_positions, self.cooldown_s, hours, self.order.to_json(), if self.short { "short" } else { "long" })
+            self.max_positions, self.cooldown_s, hours, self.order.to_json(), if self.short { "short" } else { "long" },
+            self.indicators.iter().map(|d| d.to_json()).collect::<Vec<_>>().join(","))
     }
 
     pub fn conds(&self) -> impl Iterator<Item = &Cond> { self.entry.conds.iter().chain(self.exit.conds.iter()) }
@@ -389,7 +416,8 @@ impl Strategy {
     pub fn inds(&self) -> impl Iterator<Item = Ind> + '_ { self.conds().flat_map(|c| c.operands()).filter_map(|o| if let Operand::Ind(i) = o { Some(*i) } else { None }) }
     pub fn needs_book(&self) -> bool { self.markets().any(|f| f.needs_book()) }
     pub fn needs_ticks(&self) -> bool { self.markets().any(|f| f.needs_ticks()) }
-    pub fn needs_futures(&self) -> bool { self.inds().any(|i| indicators::needs_futures(i.kind)) }
+    /// Futures data (open interest, funding) is not used by any indicator now.
+    pub fn needs_futures(&self) -> bool { false }
     pub fn lookback_s(&self, bar_s: u32) -> u32 { self.markets().map(|f| f.lookback_s(bar_s)).max().unwrap_or(0) }
     /// Entries allowed at this local hour.
     pub fn hour_ok(&self, ts_ms: i64, offset_min: i32) -> bool {

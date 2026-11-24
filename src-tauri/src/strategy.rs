@@ -5,8 +5,10 @@ use domain_types::Decimal;
 use market_ingestion::replay::ReplayReader;
 use std::path::PathBuf;
 use std::time::Duration;
+use strategy_core::formula::Def;
+use strategy_core::tick::TickStrategy;
 use strategy_core::{Backtest, Candle, Strategy};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 /// Candles a backtest may fetch (≈ 35 days of 1-minute candles).
 const MAX_CANDLES: usize = 50_000;
@@ -27,6 +29,7 @@ pub fn strategy_list(app: AppHandle) -> Result<String, String> {
         if p.extension().and_then(|x| x.to_str()) != Some("json") { continue; }
         let Ok(text) = std::fs::read_to_string(&p) else { continue };
         if let Ok(s) = Strategy::parse(&text) { items.push((s.name.to_lowercase(), s.to_json())); }
+        else if let Ok(s) = TickStrategy::parse(&text) { items.push((s.name.to_lowercase(), s.to_json())); }
     }
     items.sort();
     Ok(format!("[{}]", items.into_iter().map(|(_, j)| j).collect::<Vec<_>>().join(",")))
@@ -35,13 +38,60 @@ pub fn strategy_list(app: AppHandle) -> Result<String, String> {
 /// Check and save a strategy; returns it normalized, or the reason it was refused.
 #[tauri::command]
 pub fn strategy_save(app: AppHandle, text: String) -> Result<String, String> {
-    let s = Strategy::parse(&text)?;
+    // tick strategies ({"kind":"tick"}) or candle strategies
+    let (id, out) = if text.contains("\"kind\"") && strategy_core::json::parse(&text).ok().and_then(|j| j.str("kind").map(|k| k == "tick")).unwrap_or(false) {
+        let s = TickStrategy::parse(&text)?;
+        (s.id.clone(), s.to_json())
+    } else {
+        let s = Strategy::parse(&text)?;
+        (s.id.clone(), s.to_json())
+    };
     let d = dir(&app)?;
-    let out = s.to_json();
-    let tmp = d.join(format!("{}.json.tmp", s.id));
+    let tmp = d.join(format!("{id}.json.tmp"));
     std::fs::write(&tmp, &out).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, d.join(format!("{}.json", s.id))).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, d.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+fn tickvane_dir(app: &AppHandle) -> Result<PathBuf, String> { Ok(app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane")) }
+
+/// The strategies window's tree: folders, order, numbers and checkmarks (the UI's JSON, kept as is).
+#[tauri::command]
+pub fn strategy_layout_get(app: AppHandle) -> Result<String, String> {
+    let p = tickvane_dir(&app)?.join("strategy-layout.json");
+    Ok(std::fs::read_to_string(p).ok().filter(|t| strategy_core::json::parse(t).is_ok()).unwrap_or_else(|| "{}".into()))
+}
+
+#[tauri::command]
+pub fn strategy_layout_set(app: AppHandle, text: String) -> Result<(), String> {
+    if text.len() > 1_000_000 { return Err("too big".into()); }
+    strategy_core::json::parse(&text)?;
+    let d = tickvane_dir(&app)?;
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let tmp = d.join("strategy-layout.json.tmp");
+    std::fs::write(&tmp, &text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, d.join("strategy-layout.json")).map_err(|e| e.to_string())
+}
+
+/// «Изменения»: every saved parameter change, one line each (logs\strat_edit.log).
+#[tauri::command]
+pub fn strategy_changes_add(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
+    use std::io::Write;
+    let d = tickvane_dir(&app)?.join("logs");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(d.join("strat_edit.log")).map_err(|e| e.to_string())?;
+    for l in lines.iter().take(1000) { writeln!(f, "{}", l.replace(['\n', '\r'], " ")).map_err(|e| e.to_string())?; }
+    Ok(())
+}
+
+/// The last `n` lines of the change log, newest last.
+#[tauri::command]
+pub fn strategy_changes_read(app: AppHandle, n: Option<usize>) -> Result<Vec<String>, String> {
+    let p = tickvane_dir(&app)?.join("logs").join("strat_edit.log");
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let all: Vec<String> = text.lines().map(str::to_string).collect();
+    let k = n.unwrap_or(500).min(5000);
+    Ok(all[all.len().saturating_sub(k)..].to_vec())
 }
 
 #[tauri::command]
@@ -116,57 +166,87 @@ pub async fn backtest_run(app: AppHandle, text: String, product: String, source:
     }
 }
 
-/// Complete candles of `product` for the last `days` (oldest first), fetched page by page from the public REST API.
-async fn fetch_candles(client: &reqwest::Client, product: &str, g: rest::Granularity, days: i64) -> Result<Vec<Candle>, String> {
-    let now = crate::feed::now_ms() / 1000;
-    let from = now - days * 86_400;
+/// Own indicators (block `indicators`): files in %APPDATA%\Tickvane\indicators\<id>.json. Built-in ones come from
+/// `strategy_core::formula::BUILTIN` and cannot be changed or deleted.
+pub(crate) fn ind_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let d = app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane").join("indicators");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+/// Built-in and own indicators: [{"builtin": bool, "def": {...}}], built-in first, then by name.
+#[tauri::command]
+pub fn indicator_list(app: AppHandle) -> Result<String, String> {
+    let mut out: Vec<String> = Def::builtins_json().into_iter().map(|d| format!("{{\"builtin\":true,\"def\":{d}}}")).collect();
+    let mut own: Vec<(String, String)> = vec![];
+    for e in std::fs::read_dir(ind_dir(&app)?).map_err(|e| e.to_string())?.filter_map(|e| e.ok()) {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") { continue; }
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        if let Ok(d) = Def::from_text(&text) { own.push((d.name.to_lowercase(), d.to_json())); }
+    }
+    own.sort();
+    out.extend(own.into_iter().map(|(_, j)| format!("{{\"builtin\":false,\"def\":{j}}}")));
+    Ok(format!("[{}]", out.join(",")))
+}
+
+/// Check and save an own indicator; returns it normalized, or what is wrong (with the line and position).
+#[tauri::command]
+pub fn indicator_save(app: AppHandle, text: String) -> Result<String, String> {
+    let d = Def::from_text(&text).map_err(|e| e.to_string())?;
+    if strategy_core::formula::builtins().iter().any(|b| b.id == d.id) { return Err(format!("{} is a built-in indicator", d.id)); }
+    let dir = ind_dir(&app)?;
+    let out = d.to_json();
+    let tmp = dir.join(format!("{}.json.tmp", d.id));
+    std::fs::write(&tmp, &out).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join(format!("{}.json", d.id))).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn indicator_delete(app: AppHandle, id: String) -> Result<(), String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') { return Err("bad id".into()); }
+    let p = ind_dir(&app)?.join(format!("{id}.json"));
+    if p.exists() { std::fs::remove_file(p).map_err(|e| e.to_string())?; }
+    Ok(())
+}
+
+/// Check an indicator on the last `bars` closed candles of `product` at timeframe `tf` (s), with parameter values
+/// `params` (missing = defaults). Returns {"times":[s…],"close":[…],"lines":[{"name","values":[…]}],"warmup":n} —
+/// or the definition error. Values are null where the indicator is not defined yet.
+#[tauri::command]
+pub async fn indicator_check(text: String, product: String, tf: u32, params: Option<Vec<f64>>, bars: Option<u32>) -> Result<String, String> {
+    let d = Def::from_text(&text).map_err(|e| e.to_string())?;
+    let p: Vec<f64> = d.params.iter().enumerate().map(|(i, (_, def))| params.as_ref().and_then(|v| v.get(i).copied()).filter(|x| x.is_finite()).unwrap_or(*def)).collect();
+    let want = bars.unwrap_or(300).clamp(50, 1000) as usize;
+    let warm = (0..d.lines.len()).map(|i| d.warmup(&p, i)).max().unwrap_or(0);
+    let (g, k) = rest::granularity_for(tf as i64).ok_or_else(|| "bad_interval".to_string())?;
+    let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    // venue candles (k per bar when the venue has no such interval) → closed bars of `tf`
+    let need = ((want + warm) * k as usize).min(3000);
     let mut all: Vec<domain_types::Candle> = vec![];
-    let mut end = now;
-    while end > from {
-        let n = (((end - from) / g.seconds()) as u32).clamp(1, 300);
-        let body = client.get(rest::candles_url(product, g, end, n)).send().await.map_err(|_| "network".to_string())?.text().await.map_err(|_| "network".to_string())?;
-        let page = rest::parse_candles(product, g, &body, crate::feed::now_ms() as i128 * 1_000_000).map_err(|e| e.provider_message.unwrap_or_else(|| "venue_error".into()))?;
+    let mut end = crate::feed::now_ms() / 1000;
+    while all.len() < need {
+        let n = ((need - all.len()) as u32).clamp(1, 300);
+        let body = client.get(rest::candles_url(&product, g, end, n)).send().await.map_err(|_| "network".to_string())?.text().await.map_err(|_| "network".to_string())?;
+        let page = rest::parse_candles(&product, g, &body, crate::feed::now_ms() as i128 * 1_000_000).map_err(|e| e.provider_message.unwrap_or_else(|| "venue_error".into()))?;
         if page.is_empty() { break; }
         all.extend(page);
         end -= g.seconds() * n as i64;
-        tokio::time::sleep(Duration::from_millis(120)).await; // public REST rate limit
+        tokio::time::sleep(Duration::from_millis(120)).await;
     }
     all.sort_by_key(|c| c.start);
     all.dedup_by_key(|c| c.start);
+    let f = |x: &Decimal| x.to_string().parse::<f64>().unwrap_or(f64::NAN);
+    let mut tb = strategy_core::indicators::TfBars::new(tf, 3000);
     let len_ms = g.seconds() * 1000;
-    Ok(all.iter().filter(|c| c.complete).map(|c| Candle { start_ms: (c.start / 1_000_000) as i64, len_ms, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }).collect())
-}
-
-/// Strategy search: every variant of `strategy_core::search` on 5-minute candles of each pair for `days` days.
-/// `pairs`: (pair, base increment, quote increment). Progress goes out as `strategy://search` events
-/// {phase: "fetch" | "test", done, total, pair}. Returns {days, tested, picked: [...], near: [...]}.
-#[tauri::command]
-pub async fn strategy_search(app: AppHandle, pairs: Vec<(String, String, String, String)>, days: Option<u32>, min_win: Option<f64>) -> Result<String, String> {
-    use strategy_core::backtest::FuturesSpec;
-    use strategy_core::search::{json, near, pick, run_all, PairData, Rules};
-    let days = days.unwrap_or(60).clamp(14, 150) as i64;
-    let rules = Rules { min_win: min_win.unwrap_or(70.0).clamp(50.0, 95.0), ..Rules::default() };
-    // (pair, base increment, quote increment, futures contract size or "")
-    let pairs: Vec<(String, Decimal, Decimal, Option<FuturesSpec>)> = pairs.into_iter().take(8).filter_map(|(p, b, q, c)| {
-        Some((p, Decimal::parse(b.trim()).ok()?, Decimal::parse(q.trim()).ok()?, c.trim().parse::<f64>().ok().filter(|x| *x > 0.0).map(FuturesSpec::coinbase_us)))
-    }).collect();
-    if pairs.is_empty() { return Err("bad_product".into()); }
-    let (g, _) = rest::granularity_for(300).ok_or_else(|| "bad_interval".to_string())?;
-    let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-    let mut data: Vec<PairData> = vec![];
-    for (i, (p, bi, qi, fut)) in pairs.iter().enumerate() {
-        let _ = app.emit("strategy://search", format!("{{\"phase\":\"fetch\",\"done\":{i},\"total\":{},\"pair\":\"{p}\"}}", pairs.len()));
-        let c = fetch_candles(&client, p, g, days).await?;
-        if c.len() > 288 * 7 { data.push(PairData { product: p.clone(), base_inc: *bi, quote_inc: *qi, candles: c, futures: *fut }); }
-    }
-    let app2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let progress = |n: usize, total: usize, p: &str| {
-            if n % 10 == 0 || n == total { let _ = app2.emit("strategy://search", format!("{{\"phase\":\"test\",\"done\":{n},\"total\":{total},\"pair\":\"{p}\"}}")); }
-        };
-        let all = run_all(&data, &progress);
-        let picked: Vec<String> = pick(all.clone(), &rules, 5).iter().map(json).collect();
-        let misses: Vec<String> = if picked.len() < 5 { near(&all, &rules, 5 - picked.len()).iter().map(json).collect() } else { vec![] };
-        Ok(format!("{{\"days\":{days},\"tested\":{},\"min_win\":{},\"picked\":[{}],\"near\":[{}]}}", all.len(), rules.min_win, picked.join(","), misses.join(",")))
-    }).await.map_err(|e| e.to_string())?
+    for c in all.iter().filter(|c| c.complete) { tb.candle((c.start / 1_000_000) as i64, len_ms, f(&c.open), f(&c.high), f(&c.low), f(&c.close), f(&c.volume)); }
+    let b = tb.bars();
+    let lines = d.compute_all(&p, &b);
+    let from = b.len().saturating_sub(want);
+    let num = |x: f64| if x.is_finite() { strategy_core::json::num(x) } else { "null".into() };
+    let times: Vec<String> = b[from..].iter().map(|x| (x.start / 1000).to_string()).collect();
+    let close: Vec<String> = b[from..].iter().map(|x| num(x.c)).collect();
+    let ls: Vec<String> = d.lines.iter().zip(&lines).map(|(l, v)| format!("{{\"name\":{},\"values\":[{}]}}", strategy_core::json::esc(&l.name), v[from..].iter().map(|x| num(*x)).collect::<Vec<_>>().join(","))).collect();
+    Ok(format!("{{\"times\":[{}],\"close\":[{}],\"lines\":[{}],\"warmup\":{}}}", times.join(","), close.join(","), ls.join(","), warm))
 }

@@ -47,7 +47,7 @@ E0597; end it with `;`.
 ## Where we are (2026-11-23)
 M1 accepted (installer rebuild + uninstall check still pending). M2 trading part verified on the owner PC:
 demo engine, chart trading, positions, risk limits, journal files, trade + book recording, replay, storage cleanup.
-Strategy core + runtime (2026-11-23): crate strategy-core (format v1.1, 36 indicators on closed candles, backtests,
+Strategy core + runtime (2026-11-23): crate strategy-core (format v1.2, own formula indicators on closed candles, backtests,
 LiveRun); app runtime `src-tauri/src/runtime.rs` runs enabled strategies on the demo account (source `strategy:<id>`).
 Window «Стратегии»: tabs Manual / Indicator algorithms / AI (soon), switches, enable checkboxes, Start/Stop, grid editor.
 Indicator strategies are candle-only; tick/book strategies are a later type. Manual switch off blocks new manual orders.
@@ -55,6 +55,12 @@ Book dblclick = buy, Alt+dblclick = sell; grids (≤10, can be cloud) via held G
 Roles: ⚙ trade / 🔔 signal (signals never trade, need manual on). Cloud orders (engine `cloud.rs`), venue cap 450/pair.
 Strategy entry plan (market/limit/cloud, ttl ≥ 5 min, cancel when signal lost). Simulation chart in Strategies window;
 strategy picker on the main chart shows its indicator lines and which conditions are missing (`runtime_inspect`).
-Strategy search (`strategy_core::search`, ≥ 70 % winners + profit in train and check parts). Market switch spot / US perps
-(-CDE ids, `instrument_key`); futures backtests/search with shorts; demo futures trading = next step.
+Built-in 36 indicators, templates and the strategy search were REMOVED (owner, 2026-11-23): indicators are the owner's
+own formulas (`strategy_core::formula`, tab «Индикаторы», files %APPDATA%\Tickvane\indicators); strategies carry copies
+of the definitions they use (`indicators` array). Permanent built-ins: `formula::BUILTIN` (empty now).
+Market switch spot / US perps (-CDE ids, `instrument_key`); futures backtests with shorts; demo futures trading = next.
+Tick strategies (2026-11-23): `strategy_core::tick` (market, 17 detectors, EMA formulas, session, bot → commands; parameter
+table = tick-schema.json, golden test), app `src-tauri/src/ticks.rs` (0.5 s loop, pairs via watch, REST book budget,
+listings/top/combo). Strategies window = tree of folders (strategy-layout.json) + settings tabs + management buttons + hint.
+Tick strategies have no filters / sessions (owner). Reports: reports.rs → reports\\trades.jsonl, tab «Отчёты».
 Next: owner check; per-strategy limits; M3 AI in the core, scanner → Alerts, tick strategies. News later.
