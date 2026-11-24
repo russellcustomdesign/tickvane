@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 pub mod journal;
 pub mod persist;
 pub mod cloud;
+pub mod futures;
+pub use futures::{FutPos, FutTerms};
 
 pub const CONTRACT_VERSION: u32 = 1;
 const KEEP_FILLS: usize = 500;
@@ -73,8 +75,10 @@ pub struct Order {
     /// buy: take-profit / stop-loss as a fraction of the entry price for the position it opens (0.01 = 1 %)
     pub tp_pct: Option<Decimal>,
     pub sl_pct: Option<Decimal>,
-    /// why the order exists: "" (manual), "tp", "sl", "panic", "close"
+    /// why the order exists: "" (manual), "tp", "sl", "panic", "close", "liq"
     pub reason: String,
+    /// futures: leverage and contract size (None = spot)
+    pub fut: Option<FutTerms>,
 }
 impl Order {
     pub fn remaining(&self) -> Decimal { self.size.sub(&self.filled).unwrap_or(Decimal::ZERO) }
@@ -107,10 +111,12 @@ pub struct OrderRequest {
     pub tp_pct: Option<Decimal>,
     pub sl_pct: Option<Decimal>,
     pub reason: String,
+    /// futures order (None = spot)
+    pub fut: Option<FutTerms>,
 }
 impl OrderRequest {
     pub fn new(product: &str, side: OrderSide, kind: OrderKind, size: Decimal, base_increment: Decimal, quote_increment: Decimal) -> OrderRequest {
-        OrderRequest { product: product.to_string(), side, kind, size, base_increment, quote_increment, position: None, tp_pct: None, sl_pct: None, reason: String::new() }
+        OrderRequest { product: product.to_string(), side, kind, size, base_increment, quote_increment, position: None, tp_pct: None, sl_pct: None, reason: String::new(), fut: None }
     }
 }
 
@@ -131,11 +137,17 @@ pub struct Position {
     pub realized: Decimal,
     /// who opened it: "manual" or "strategy:<id>" (a strategy manages only its own positions)
     pub source: String,
+    /// futures: side, margin, leverage, contract size (None = spot long). For futures `cost` = entry fees and
+    /// `notional` = entry value (price × contracts × contract size).
+    pub fut: Option<FutPos>,
 }
 impl Position {
     pub fn entry(&self) -> Option<Decimal> {
-        if self.qty.is_zero() { None } else { self.notional.div(&self.qty, 8, Rounding::HalfEven).ok().map(|d| d.normalize()) }
+        if self.qty.is_zero() { return None; }
+        let units = match &self.fut { Some(f) => self.qty.mul(&f.contract).ok()?, None => self.qty };
+        if units.is_zero() { None } else { self.notional.div(&units, 8, Rounding::HalfEven).ok().map(|d| d.normalize()) }
     }
+    pub fn is_short(&self) -> bool { self.fut.as_ref().is_some_and(|f| f.short) }
 }
 
 /// Owner's risk limits for manual orders (exits by TP/SL, panic and "close" are never blocked).
@@ -161,7 +173,7 @@ pub struct LogEntry { pub ts: i64, pub kind: String, pub product: String, pub de
 
 /// A position that was closed: result and why ("tp", "sl", "panic", "close", "" = by a sell order).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClosedPosition { pub id: u64, pub product: String, pub qty: Decimal, pub entry: Decimal, pub exit: Decimal, pub realized: Decimal, pub opened_ms: i64, pub closed_ms: i64, pub reason: String, pub source: String }
+pub struct ClosedPosition { pub id: u64, pub product: String, pub qty: Decimal, pub entry: Decimal, pub exit: Decimal, pub realized: Decimal, pub opened_ms: i64, pub closed_ms: i64, pub reason: String, pub source: String, pub short: bool }
 
 /// Who an order acts for: "strategy:<id>" for a strategy's own orders, otherwise "manual".
 pub fn source_of(reason: &str) -> String { if reason.starts_with("strategy:") { reason.to_string() } else { "manual".to_string() } }
@@ -289,11 +301,24 @@ impl Engine {
         match self.risk.max_daily_loss { Some(m) => sub(&Decimal::ZERO, &self.realized_today(now_ms)) >= m, None => false }
     }
     pub fn closed_positions(&self) -> &[ClosedPosition] { &self.closed_positions }
+    /// Per source ("strategy:<id>", "manual"): today's net realized result and losing positions in a row today
+    /// (counted back from the latest close).
+    pub fn day_results(&self, now_ms: i64) -> BTreeMap<String, (Decimal, u32)> {
+        let start = self.day_start(now_ms);
+        let mut out: BTreeMap<String, (Decimal, u32, bool)> = BTreeMap::new();
+        for c in self.closed_positions.iter().rev().filter(|c| c.closed_ms >= start) {
+            let e = out.entry(c.source.clone()).or_insert((Decimal::ZERO, 0, true));
+            e.0 = add(&e.0, &c.realized);
+            if e.2 { if c.realized < Decimal::ZERO { e.1 += 1; } else { e.2 = false; } }
+        }
+        out.into_iter().map(|(k, (r, n, _))| (k, (r, n))).collect()
+    }
 
     pub fn balance(&self, asset: &str) -> Decimal { self.balances.get(asset).copied().unwrap_or(Decimal::ZERO) }
     /// Held by open orders.
     pub fn hold(&self, asset: &str) -> Decimal {
         self.open.iter().fold(Decimal::ZERO, |acc, o| {
+            if o.fut.is_some() { return if asset == self.start_balance.0 { add(&acc, &self.fut_hold(o)) } else { acc }; }
             let (b, q) = split_product(&o.product).unwrap_or(("", ""));
             match (o.side, o.kind) {
                 (OrderSide::Buy, OrderKind::Limit(p)) if q == asset => add(&acc, &self.buy_hold(&o.remaining(), &p)),
@@ -340,9 +365,11 @@ impl Engine {
         }
         if let Some(max) = self.risk.max_order_quote {
             let px = match req.kind { OrderKind::Limit(p) => Some(p), OrderKind::Market => (if req.side == OrderSide::Buy { asks } else { bids }).first().map(|l| l.0) };
-            if let Some(px) = px { if mul(&req.size, &px) > max { return Err(Reject::RiskOrderSize); } }
+            let units = match &req.fut { Some(f) => mul(&req.size, &f.contract), None => req.size };
+            if let Some(px) = px { if mul(&units, &px) > max { return Err(Reject::RiskOrderSize); } }
         }
-        if req.side == OrderSide::Buy {
+        // opening orders: spot buys; futures orders of either side (a short opens too)
+        if req.side == OrderSide::Buy || req.fut.is_some() {
             if self.loss_blocked(now_ms) { return Err(Reject::RiskDailyLoss); }
             if let Some(m) = self.risk.max_positions {
                 let joins = self.merge_positions && self.positions.iter().any(|p| p.product == req.product);
@@ -354,6 +381,7 @@ impl Engine {
     }
 
     fn place_inner(&mut self, req: &OrderRequest, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<u64, Reject> {
+        if req.fut.is_some() { return self.place_fut(req, asks, bids, now_ms); }
         let (base, quote) = split_product(&req.product).ok_or(Reject::BadProduct)?;
         let (base, quote) = (base.to_string(), quote.to_string());
         let inc = if req.base_increment > Decimal::ZERO { req.base_increment } else { d("0.00000001") };
@@ -408,7 +436,7 @@ impl Engine {
             if req.side == OrderSide::Sell && !self.positions.iter().any(|p| p.id == pid && p.product == req.product) { return Err(Reject::UnknownPosition); }
         }
         let mut o = Order { id, product: req.product.clone(), side: req.side, kind, size, filled: Decimal::ZERO, notional: Decimal::ZERO, fees: Decimal::ZERO, status: Status::Open, created_ms: now_ms, queue_ahead,
-            pos: if req.side == OrderSide::Sell { req.position } else { None }, tp_pct: req.tp_pct, sl_pct: req.sl_pct, reason: req.reason.clone() };
+            pos: if req.side == OrderSide::Sell { req.position } else { None }, tp_pct: req.tp_pct, sl_pct: req.sl_pct, reason: req.reason.clone(), fut: None };
         for (p, q) in takes { self.apply_fill(&mut o, p, q, Liquidity::Taker, now_ms); }
         if o.filled == o.size { o.status = Status::Filled; }
         else if limit.is_none() { o.status = if o.filled.is_zero() { Status::Cancelled } else { Status::Filled }; o.size = o.filled; }
@@ -442,8 +470,10 @@ impl Engine {
         let i = self.open.iter().position(|o| o.id == id).ok_or(Reject::UnknownOrder)?;
         let old = self.open.remove(i);
         let mut req = OrderRequest::new(&old.product, old.side, OrderKind::Limit(new_price), old.remaining(), base_increment, quote_increment);
-        req.position = old.pos.filter(|_| old.side == OrderSide::Sell);
-        req.tp_pct = old.tp_pct; req.sl_pct = old.sl_pct; req.reason = old.reason.clone();
+        req.position = old.pos.filter(|_| old.side == OrderSide::Sell || old.fut.is_some());
+        // a futures order whose earlier fills opened a position: the moved rest is a new order of the same side
+        if old.fut.is_some() && old.pos.is_some_and(|pid| !self.positions.iter().any(|p| p.id == pid && p.is_short() == (old.side == OrderSide::Buy))) { req.position = None; }
+        req.tp_pct = old.tp_pct; req.sl_pct = old.sl_pct; req.reason = old.reason.clone(); req.fut = old.fut.clone();
         match self.place(&req, asks, bids, now_ms) {
             Ok(new_id) => {
                 self.note(now_ms, "moved", &old.product.clone(), format!("#{} → #{new_id} @ {new_price}", old.id));
@@ -462,6 +492,22 @@ impl Engine {
 
     /// Panic: cancel every order of `product` and sell all of its base asset at market. Returns the market order id, if any.
     pub fn panic(&mut self, product: &str, base_increment: Decimal, quote_increment: Decimal, bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<Option<u64>, Reject> {
+        self.panic_book(product, base_increment, quote_increment, &[], bids, now_ms)
+    }
+    /// Panic with the whole book: futures positions of the pair (long and short) are closed at market too.
+    pub fn panic_book(&mut self, product: &str, base_increment: Decimal, quote_increment: Decimal, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> Result<Option<u64>, Reject> {
+        let futs: Vec<u64> = self.positions.iter().filter(|p| p.product == product && p.fut.is_some()).map(|p| p.id).collect();
+        if !futs.is_empty() || split_product(product).is_none() {
+            self.cancel_clouds(Some(product), None);
+            self.cancel_all(Some(product));
+            let mut last = None;
+            let mut err = None;
+            for id in futs {
+                match self.close_position_book(id, base_increment, quote_increment, asks, bids, now_ms, "panic") { Ok(x) => last = Some(x), Err(e) => err = Some(e) }
+            }
+            self.version += 1;
+            return match (last, err) { (None, Some(e)) => Err(e), (x, _) => Ok(x) };
+        }
         let (base, _) = split_product(product).ok_or(Reject::BadProduct)?;
         let base = base.to_string();
         self.cancel_clouds(Some(product), None);
@@ -495,11 +541,15 @@ impl Engine {
         if idx.len() < 2 || idx.len() != ids.len() { return Err(Reject::UnknownPosition); }
         let product = self.positions[idx[0]].product.clone();
         if idx.iter().any(|i| self.positions[*i].product != product) { return Err(Reject::BadProduct); }
+        // futures: only positions of the same side and leverage merge
+        let kind = |p: &Position| p.fut.as_ref().map(|f| (f.short, f.lev));
+        if idx.iter().any(|i| kind(&self.positions[*i]) != kind(&self.positions[idx[0]])) { return Err(Reject::BadProduct); }
         let keep = idx[0];
         for i in idx[1..].iter().rev() {
             let p = self.positions.remove(*i);
             let k = &mut self.positions[keep];
             k.qty = add(&k.qty, &p.qty).normalize(); k.cost = r8(add(&k.cost, &p.cost)); k.notional = r8(add(&k.notional, &p.notional)); k.realized = r8(add(&k.realized, &p.realized));
+            if let (Some(kf), Some(pf)) = (k.fut.as_mut(), p.fut.as_ref()) { kf.margin = r8(add(&kf.margin, &pf.margin)); }
             // a strategy's position merged with another source becomes manual: no strategy closes it on its own
             if k.source != p.source { k.source = "manual".into(); }
             for o in self.open.iter_mut() { if o.pos == Some(p.id) { o.pos = Some(k.id); } }
@@ -530,7 +580,9 @@ impl Engine {
             let id = self.next_pos;
             self.next_pos += 1;
             let (c, nn) = (share(&src.cost, &piece), share(&src.notional, &piece));
-            news.push(Position { id, product: src.product.clone(), qty: piece, cost: c, notional: nn, opened_ms: src.opened_ms, tp: src.tp, sl: src.sl, realized: Decimal::ZERO, source: src.source.clone() });
+            let fut = src.fut.clone().map(|mut f| { f.margin = share(&f.margin, &piece); f });
+            if let (Some(nf), Some(ff)) = (fut.as_ref(), self.positions[i].fut.as_mut()) { ff.margin = r8(sub(&ff.margin, &nf.margin)); }
+            news.push(Position { id, product: src.product.clone(), qty: piece, cost: c, notional: nn, opened_ms: src.opened_ms, tp: src.tp, sl: src.sl, realized: Decimal::ZERO, source: src.source.clone(), fut });
             rest_qty = sub(&rest_qty, &piece).normalize(); rest_cost = r8(sub(&rest_cost, &c)); rest_notional = r8(sub(&rest_notional, &nn));
             ids.push(id);
         }
@@ -545,16 +597,27 @@ impl Engine {
 
     /// Close one position at market against `bids`.
     pub fn close_position(&mut self, id: u64, base_increment: Decimal, quote_increment: Decimal, bids: &[(Decimal, Decimal)], now_ms: i64, reason: &str) -> Result<u64, Reject> {
+        self.close_position_book(id, base_increment, quote_increment, &[], bids, now_ms, reason)
+    }
+    /// Close one position at market: a long sells into `bids`, a futures short buys from `asks`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn close_position_book(&mut self, id: u64, base_increment: Decimal, quote_increment: Decimal, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64, reason: &str) -> Result<u64, Reject> {
         let p = self.positions.iter().find(|p| p.id == id).ok_or(Reject::UnknownPosition)?;
-        let mut req = OrderRequest::new(&p.product.clone(), OrderSide::Sell, OrderKind::Market, p.qty, base_increment, quote_increment);
+        let side = if p.is_short() { OrderSide::Buy } else { OrderSide::Sell };
+        let mut req = OrderRequest::new(&p.product.clone(), side, OrderKind::Market, p.qty, base_increment, quote_increment);
         req.position = Some(id);
         req.reason = reason.to_string();
-        self.place(&req, &[], bids, now_ms)
+        req.fut = p.fut.as_ref().map(|f| FutTerms { lev: f.lev, contract: f.contract });
+        self.place(&req, asks, bids, now_ms)
     }
 
     /// Would `check_triggers` close something at `last`? (lets the app fetch a book only when needed)
     pub fn trigger_due(&self, product: &str, last: Decimal) -> bool {
-        self.positions.iter().any(|p| p.product == product && (p.sl.map(|v| last <= v).unwrap_or(false) || p.tp.map(|v| last >= v).unwrap_or(false)))
+        self.positions.iter().any(|p| p.product == product && match p.fut { Some(_) => futures::fut_hit(p, last).is_some(), None => p.sl.map(|v| last <= v).unwrap_or(false) || p.tp.map(|v| last >= v).unwrap_or(false) })
+    }
+    /// Positions of `product` that need watching on every trade (TP / SL set, or futures with a liquidation price).
+    pub fn needs_triggers(&self, product: &str) -> bool {
+        self.positions.iter().any(|p| p.product == product && (p.tp.is_some() || p.sl.is_some() || p.fut.is_some()))
     }
     /// Pairs with open orders or positions (they need live trades even when not open in the window).
     pub fn active_products(&self) -> Vec<String> {
@@ -567,13 +630,19 @@ impl Engine {
     /// TP / SL: after trades print at `last`, close positions of `product` whose take-profit or stop-loss was reached
     /// (at market against `bids`). Returns how many were triggered.
     pub fn check_triggers(&mut self, product: &str, last: Decimal, base_increment: Decimal, quote_increment: Decimal, bids: &[(Decimal, Decimal)], now_ms: i64) -> usize {
+        self.check_triggers_book(product, last, base_increment, quote_increment, &[], bids, now_ms)
+    }
+    /// TP / SL / liquidation with the whole book (futures shorts close against `asks`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_triggers_book(&mut self, product: &str, last: Decimal, base_increment: Decimal, quote_increment: Decimal, asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)], now_ms: i64) -> usize {
         let hits: Vec<(u64, &'static str)> = self.positions.iter().filter(|p| p.product == product).filter_map(|p| {
-            if p.sl.map(|sl| last <= sl).unwrap_or(false) { Some((p.id, "sl")) }
+            if p.fut.is_some() { futures::fut_hit(p, last).map(|w| (p.id, w)) }
+            else if p.sl.map(|sl| last <= sl).unwrap_or(false) { Some((p.id, "sl")) }
             else if p.tp.map(|tp| last >= tp).unwrap_or(false) { Some((p.id, "tp")) }
             else { None }
         }).collect();
         let mut n = 0;
-        for (id, why) in hits { if self.close_position(id, base_increment, quote_increment, bids, now_ms, why).is_ok() { n += 1; } }
+        for (id, why) in hits { if self.close_position_book(id, base_increment, quote_increment, asks, bids, now_ms, why).is_ok() { n += 1; } }
         n
     }
 
@@ -616,6 +685,15 @@ impl Engine {
     }
 
     fn apply_fill(&mut self, o: &mut Order, price: Decimal, q: Decimal, liq: Liquidity, ts: i64) {
+        if let Some(t) = o.fut.clone() {
+            let (notional, fee) = self.fill_fut(o, &t, price, q, ts);
+            o.filled = add(&o.filled, &q).normalize();
+            o.notional = r8(add(&o.notional, &notional));
+            o.fees = r8(add(&o.fees, &fee));
+            self.fills.push(Fill { order_id: o.id, product: o.product.clone(), side: o.side, price, size: q, fee, liquidity: liq, ts_ms: ts });
+            if self.fills.len() > KEEP_FILLS { self.fills.drain(..self.fills.len() - KEEP_FILLS); }
+            return;
+        }
         let (base, quote) = split_product(&o.product).map(|(b, q)| (b.to_string(), q.to_string())).unwrap_or_default();
         let notional = mul(&price, &q);
         let rate = if liq == Liquidity::Maker { self.fees.maker } else { self.fees.taker };
@@ -661,7 +739,7 @@ impl Engine {
                 opened = true;
                 let id = self.next_pos;
                 self.next_pos += 1;
-                self.positions.push(Position { id, product: o.product.clone(), qty: Decimal::ZERO, cost: Decimal::ZERO, notional: Decimal::ZERO, opened_ms: ts, tp: None, sl: None, realized: Decimal::ZERO, source: src.clone() });
+                self.positions.push(Position { id, product: o.product.clone(), qty: Decimal::ZERO, cost: Decimal::ZERO, notional: Decimal::ZERO, opened_ms: ts, tp: None, sl: None, realized: Decimal::ZERO, source: src.clone(), fut: None });
                 self.positions.len() - 1
             }
         };
@@ -689,7 +767,7 @@ impl Engine {
         let mut left = q;
         let mut order: Vec<usize> = vec![];
         if let Some(pid) = o.pos { if let Some(i) = self.positions.iter().position(|p| p.id == pid) { order.push(i); } }
-        for (i, p) in self.positions.iter().enumerate() { if p.product == o.product && !order.contains(&i) { order.push(i); } }
+        for (i, p) in self.positions.iter().enumerate() { if p.product == o.product && p.fut.is_none() && !order.contains(&i) { order.push(i); } }
         let mut emptied: Vec<usize> = vec![];
         let mut done: Vec<ClosedPosition> = vec![];
         for i in order {
@@ -710,7 +788,7 @@ impl Engine {
             if p.qty.is_zero() {
                 let exit = notional.div(&q, 8, Rounding::HalfEven).unwrap_or(Decimal::ZERO).normalize();
                 let qty_total = add(&take, &Decimal::ZERO);
-                done.push(ClosedPosition { id: p.id, product: p.product.clone(), qty: qty_total, entry, exit, realized: p.realized, opened_ms: p.opened_ms, closed_ms: ts, reason: o.reason.clone(), source: p.source.clone() });
+                done.push(ClosedPosition { id: p.id, product: p.product.clone(), qty: qty_total, entry, exit, realized: p.realized, opened_ms: p.opened_ms, closed_ms: ts, reason: o.reason.clone(), source: p.source.clone(), short: false });
                 emptied.push(i);
             }
         }
@@ -766,17 +844,22 @@ pub fn state_json_at(e: &Engine, now: i64) -> String {
     let fills: Vec<String> = e.fills.iter().rev().take(200).map(|f| format!("{{\"order_id\":{},\"product\":{},\"side\":\"{}\",\"price\":{},\"size\":{},\"fee\":{},\"liquidity\":\"{}\",\"ts\":{}}}",
         f.order_id, esc(&f.product), f.side.as_str(), dq(&f.price), dq(&f.size), dq(&f.fee), f.liquidity.as_str(), f.ts_ms)).collect();
     let opt = |x: &Option<Decimal>| x.map(|v| dq(&v)).unwrap_or("null".into());
-    let pos_open: Vec<String> = e.positions.iter().map(|p| format!("{{\"id\":{},\"product\":{},\"qty\":{},\"cost\":{},\"entry\":{},\"tp\":{},\"sl\":{},\"realized\":{},\"opened\":{},\"source\":{}}}",
-        p.id, esc(&p.product), dq(&p.qty), dq(&p.cost), p.entry().map(|x| dq(&x)).unwrap_or("null".into()), opt(&p.tp), opt(&p.sl), dq(&p.realized), p.opened_ms, esc(&p.source))).collect();
-    let pos_closed: Vec<String> = e.closed_positions.iter().rev().take(100).map(|p| format!("{{\"id\":{},\"product\":{},\"qty\":{},\"entry\":{},\"exit\":{},\"realized\":{},\"opened\":{},\"closed\":{},\"reason\":{},\"source\":{}}}",
-        p.id, esc(&p.product), dq(&p.qty), dq(&p.entry), dq(&p.exit), dq(&p.realized), p.opened_ms, p.closed_ms, esc(&p.reason), esc(&p.source))).collect();
+    // futures positions also carry side, leverage, margin, contract size and liquidation price
+    let fut_json = |p: &Position| match &p.fut {
+        Some(f) => format!(",\"short\":{},\"lev\":{},\"margin\":{},\"contract\":{},\"liq\":{}", f.short, f.lev, dq(&f.margin), dq(&f.contract), opt(&futures::liq_price(p))),
+        None => String::new(),
+    };
+    let pos_open: Vec<String> = e.positions.iter().map(|p| format!("{{\"id\":{},\"product\":{},\"qty\":{},\"cost\":{},\"entry\":{},\"tp\":{},\"sl\":{},\"realized\":{},\"opened\":{},\"source\":{}{}}}",
+        p.id, esc(&p.product), dq(&p.qty), dq(&p.cost), p.entry().map(|x| dq(&x)).unwrap_or("null".into()), opt(&p.tp), opt(&p.sl), dq(&p.realized), p.opened_ms, esc(&p.source), fut_json(p))).collect();
+    let pos_closed: Vec<String> = e.closed_positions.iter().rev().take(100).map(|p| format!("{{\"id\":{},\"product\":{},\"qty\":{},\"entry\":{},\"exit\":{},\"realized\":{},\"opened\":{},\"closed\":{},\"reason\":{},\"source\":{},\"short\":{}}}",
+        p.id, esc(&p.product), dq(&p.qty), dq(&p.entry), dq(&p.exit), dq(&p.realized), p.opened_ms, p.closed_ms, esc(&p.reason), esc(&p.source), p.short)).collect();
     let logs: Vec<String> = e.log.iter().rev().take(300).map(|l| format!("{{\"ts\":{},\"kind\":{},\"product\":{},\"detail\":{}}}", l.ts, esc(&l.kind), esc(&l.product), esc(&l.detail))).collect();
     let marks: Vec<String> = e.marks.iter().map(|(p, v)| format!("{}:{}", esc(p), dq(v))).collect();
     let r = &e.risk;
     let risk = format!("{{\"max_order_quote\":{},\"max_daily_loss\":{},\"max_positions\":{},\"dup_ms\":{},\"day_offset_min\":{}}}",
         opt(&r.max_order_quote), opt(&r.max_daily_loss), r.max_positions.map(|x| x.to_string()).unwrap_or("null".into()), r.dup_ms, r.day_offset_min);
-    let extra = format!(",\"open_positions\":[{}],\"closed_positions\":[{}],\"merge_positions\":{},\"log\":[{}],\"marks\":{{{}}},\"risk\":{},\"realized_today\":{},\"day_start\":{},\"loss_blocked\":{},\"clouds\":{},\"venue_max_open\":{}",
-        pos_open.join(","), pos_closed.join(","), e.merge_positions, logs.join(","), marks.join(","), risk, dq(&e.realized_today(now)), e.day_start(now), e.loss_blocked(now), cloud::json(e), e.venue_max_open);
+    let extra = format!(",\"open_positions\":[{}],\"closed_positions\":[{}],\"merge_positions\":{},\"log\":[{}],\"marks\":{{{}}},\"risk\":{},\"realized_today\":{},\"day_start\":{},\"loss_blocked\":{},\"clouds\":{},\"venue_max_open\":{},\"margin_used\":{}",
+        pos_open.join(","), pos_closed.join(","), e.merge_positions, logs.join(","), marks.join(","), risk, dq(&e.realized_today(now)), e.day_start(now), e.loss_blocked(now), cloud::json(e), e.venue_max_open, dq(&e.margin_used()));
     let body = format!("{{\"v\":1,\"start\":{{\"asset\":{},\"amount\":{}}},\"fees\":{{\"maker\":{},\"taker\":{}}},\"balances\":[{}],\"positions\":[{}],\"open\":[{}],\"closed\":[{}],\"fills\":[{}],\"version\":{}}}",
         esc(&e.start_balance.0), dq(&e.start_balance.1), dq(&e.fees.maker), dq(&e.fees.taker), bal.join(","), lots.join(","), open.join(","), closed.join(","), fills.join(","), e.version);
     format!("{}{}}}", &body[..body.len() - 1], extra)

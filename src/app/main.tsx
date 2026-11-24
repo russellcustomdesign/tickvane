@@ -46,6 +46,9 @@ async function start() {
       { name: "orderSize", default: 25, validate: (v): v is number => typeof v === "number" && v > 0 && v <= 10_000_000 },
       { name: "orderType", default: "limit", validate: (v): v is string => v === "limit" || v === "market" },
       { name: "market", default: "spot", validate: (v): v is string => v === "spot" || v === "futures" },
+      { name: "leverage", default: () => ({}), validate: (v): v is Record<string, number> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 200
+        && Object.values(v).every((x) => typeof x === "number" && x >= 1 && x <= 100) },
+      { name: "alertsSince", default: 0, validate: (v): v is number => typeof v === "number" && v >= 0 },
       { name: "chartModes", default: () => ({}), validate: (v): v is Record<string, string> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 100
           && Object.entries(v).every(([k, m]) => /^[A-Z0-9]{1,12}-[A-Z0-9]{1,12}$/.test(k) && typeof m === "string" && /^(candles|candles:\d{3,5}|ticks|n_trades:\d{1,5})$/.test(m)) },
       { name: "recordOn", default: false, validate: (v): v is boolean => typeof v === "boolean" },

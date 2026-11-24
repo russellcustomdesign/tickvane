@@ -339,3 +339,17 @@ fn price_increment_wins_when_coarser() {
     assert_eq!(inc("BIP-20DEC30-CDE").as_deref(), Some("5"));
     assert_eq!(inc("BTC-USD").as_deref(), Some("0.01"));
 }
+
+#[test]
+fn futures_max_leverage_from_margin_rates() {
+    use adapter_coinbase_public::rest::{parse_products, products_json};
+    let body = r#"{"products":[
+      {"product_id":"BIP-20DEC30-CDE","price":"60125","volume_24h":"1","base_increment":"1","quote_increment":"5","product_type":"FUTURE","future_product_details":{"contract_size":"0.01","contract_root_unit":"BTC","intraday_margin_rate":{"long_margin_rate":"0.1","short_margin_rate":"0.1"}}},
+      {"product_id":"SLP-20DEC30-CDE","price":"150","volume_24h":"1","base_increment":"1","quote_increment":"0.01","product_type":"FUTURE","future_product_details":{"contract_size":"5","contract_root_unit":"SOL","intraday_margin_rate":{"long_margin_rate":"0.19","short_margin_rate":"0.2"}}},
+      {"product_id":"ETP-20DEC30-CDE","price":"3000","volume_24h":"1","base_increment":"1","quote_increment":"0.5","product_type":"FUTURE","future_product_details":{"contract_size":"0.1","perpetual_details":{"max_leverage":"10"}}},
+      {"product_id":"XPP-20DEC30-CDE","price":"2","volume_24h":"1","base_increment":"1","quote_increment":"0.0001","product_type":"FUTURE","future_product_details":{"contract_size":"500"}}]}"#;
+    let ps = parse_products(body).unwrap();
+    let lev = |id: &str| ps.iter().find(|p| p.id == id).unwrap().max_leverage;
+    assert_eq!((lev("BIP-20DEC30-CDE"), lev("SLP-20DEC30-CDE"), lev("ETP-20DEC30-CDE"), lev("XPP-20DEC30-CDE")), (Some(10), Some(5), Some(10), None));
+    assert!(products_json(&ps).contains("\"max_lev\":10"));
+}

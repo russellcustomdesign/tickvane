@@ -1,13 +1,16 @@
 // Chart trading hotkeys (block `chart-order-entry`): actions, default bindings, matching, labels. Pure, unit-tested.
 
-export type HotkeyAction = "buyLimit" | "sellLimit" | "bookBuy" | "bookSell" | "gridBuy" | "gridSell" | "moveBuy" | "moveSell" | "moveTp" | "moveSl" | "cancelAll" | "panic" | "hints";
-export const ACTIONS: HotkeyAction[] = ["hints", "buyLimit", "sellLimit", "bookBuy", "bookSell", "gridBuy", "gridSell", "moveBuy", "moveSell", "moveTp", "moveSl", "cancelAll", "panic"];
+export type HotkeyAction = "buyLimit" | "sellLimit" | "sideLimit" | "bookBuy" | "bookSell" | "gridBuy" | "gridSell" | "moveBuy" | "moveSell" | "moveTp" | "moveSl" | "cancelAll" | "panic" | "hints";
+export const ACTIONS: HotkeyAction[] = ["hints", "buyLimit", "sellLimit", "bookBuy", "bookSell", "sideLimit", "gridBuy", "gridSell", "moveBuy", "moveSell", "moveTp", "moveSl", "cancelAll", "panic"];
 /** Chart actions act at a price: the clicked one (mouse binding) or the one under the cursor (keyboard binding).
  * Other actions work anywhere in the workspace and take keyboard bindings only. */
-export const MOUSE_ACTIONS = new Set<HotkeyAction>(["buyLimit", "sellLimit", "bookBuy", "bookSell", "moveBuy", "moveSell", "moveTp", "moveSl"]);
+export const MOUSE_ACTIONS = new Set<HotkeyAction>(["buyLimit", "sellLimit", "sideLimit", "bookBuy", "bookSell", "moveBuy", "moveSell", "moveTp", "moveSl"]);
 export const CHART_ACTIONS = MOUSE_ACTIONS;
 /** Only in the order book (a plain double-click on the chart stays free). */
 export const BOOK_ACTIONS = new Set<HotkeyAction>(["bookBuy", "bookSell"]);
+/** Only on the chart (candles and ticks): may share a binding with a book-only action. «sideLimit»: below the market
+ * price a buy (long), above it a sell (short). */
+export const CHART_ONLY = new Set<HotkeyAction>(["sideLimit"]);
 /** Grid actions: a key held down while clicking a price on the chart or in the book (the binding is that key). */
 export const GRID_ACTIONS = new Set<HotkeyAction>(["gridBuy", "gridSell"]);
 
@@ -19,6 +22,7 @@ export const DEFAULT_BINDINGS: Bindings = {
   sellLimit: "shift+dblclick",
   bookBuy: "dblclick",
   bookSell: "alt+dblclick",
+  sideLimit: "alt+dblclick",
   gridBuy: "KeyG",
   gridSell: "KeyH",
   moveBuy: "alt+click",
@@ -43,9 +47,20 @@ export function keyBinding(e: Mods & { code: string }): string | null {
 }
 export function isMouseBinding(b: string): boolean { return /(^|\+)(dblclick|click|rightclick)$/.test(b); }
 
-export function findAction(bindings: Bindings, binding: string | null): HotkeyAction | null {
+export function findAction(bindings: Bindings, binding: string | null, where: "chart" | "book" | "any" = "any"): HotkeyAction | null {
   if (!binding) return null;
-  return (ACTIONS.find((a) => !GRID_ACTIONS.has(a) && bindings[a] === binding) ?? null);
+  const ok = (a: HotkeyAction) => !GRID_ACTIONS.has(a) && (where !== "chart" || !BOOK_ACTIONS.has(a)) && (where !== "book" || !CHART_ONLY.has(a));
+  return (ACTIONS.find((a) => ok(a) && bindings[a] === binding) ?? null);
+}
+/** A click whose modifiers also have a double-click action there: the click waits a moment, so that the first click
+ * of a double click does not act on its own. */
+export function clickWaits(bindings: Bindings, mods: string, where: "chart" | "book"): boolean {
+  return mods !== "" && findAction(bindings, `${mods}+dblclick`, where) !== null;
+}
+/** Side of a «sideLimit» order: below the market price a buy, above it a sell; at the price itself nothing. */
+export function sideAt(price: number, market: number | null | undefined): "buy" | "sell" | null {
+  if (!market || !(market > 0) || !Number.isFinite(price)) return null;
+  return price < market ? "buy" : price > market ? "sell" : null;
 }
 /** The grid action whose key is among the keys held now. */
 export function heldGrid(bindings: Bindings, held: Set<string>): HotkeyAction | null {
@@ -55,7 +70,9 @@ export function heldGrid(bindings: Bindings, held: Set<string>): HotkeyAction | 
 /** Actions that share a binding with another action. */
 export function conflicts(bindings: Bindings): Set<HotkeyAction> {
   const out = new Set<HotkeyAction>();
-  for (const a of ACTIONS) for (const b of ACTIONS) if (a !== b && bindings[a] === bindings[b]) out.add(a);
+  // a book-only and a chart-only action never meet, so they may share a binding
+  const apart = (a: HotkeyAction, b: HotkeyAction) => (BOOK_ACTIONS.has(a) && CHART_ONLY.has(b)) || (CHART_ONLY.has(a) && BOOK_ACTIONS.has(b));
+  for (const a of ACTIONS) for (const b of ACTIONS) if (a !== b && bindings[a] === bindings[b] && !apart(a, b)) out.add(a);
   return out;
 }
 

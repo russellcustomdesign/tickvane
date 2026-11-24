@@ -9,7 +9,7 @@ const products = [
 for (let i = 0; i < 800; i++) products.push({ id: `T${i}-USDC`, base: `T${i}`, quote: "USD", name: `Test token ${i}`, status: "online", disabled: false, price: "1.2345", change_pct: "0.1", volume: "1", quote_inc: "0.0001", base_inc: "0.01" });
 window.__invokes = [];
 // tiny demo engine for UI tests (the real one is Rust, see execution-engine tests)
-const demo = { clouds: [], nextCloud: 1, log: [], risk: { max_order_quote: null, max_daily_loss: null, max_positions: null, dup_ms: 700, day_offset_min: -300 }, usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
+const demo = { clouds: [], nextCloud: 1, log: [{ ts: 1795376000000, kind: "signal", product: "ETH-USD", detail: "drop|pct=2.31;from=3070" }, { ts: 1795376100000, kind: "signal", product: "BTC-USD", detail: "volume" }], risk: { max_order_quote: null, max_daily_loss: null, max_positions: null, dup_ms: 700, day_offset_min: -300 }, usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
 const ord = (o, status) => ({ id: o.id, product: "BTC-USD", side: o.side, type: o.type, price: o.price === null ? null : String(o.price), size: String(o.size), filled: status === "filled" ? String(o.size) : "0", avg: status === "filled" ? String(o.price ?? 60720) : null, fees: "0", status, ts: 1795377000000 });
 const closePos = (p, reason) => { demo.pos = demo.pos.filter((x) => x !== p); demo.btc -= p.qty; demo.usd += p.qty * 60719 * 0.991; demo.posClosed.unshift({ id: p.id, product: "BTC-USD", qty: String(p.qty), entry: String(p.entry), exit: "60719", realized: (p.qty * 60719 * 0.991 - p.qty * p.entry * 1.009).toFixed(2), opened: 1795377000000, closed: 1795377060000, reason }); };
 const demoJson = () => JSON.stringify({ v: 1, start: { asset: "USD", amount: "10000" }, fees: { maker: "0.005", taker: "0.009" },
@@ -25,11 +25,13 @@ export async function invoke(cmd, args) {
     { id: "uniswap", name: "Uniswap", kind: "dex", state: "planned", markets: ["dex-swap"] }]);
   if (cmd === "products") {
     if (args?.market !== "futures") return JSON.stringify(products);
-    const f = (id, base, price, cs, vol, fr) => ({ id, base, quote: "USD", name: `${base} PERP`, status: "", disabled: false, price, change_pct: "-1.2", volume: vol, quote_inc: base === "BTC" ? "5" : "0.01", base_inc: "1", market: "futures", contract_size: cs, funding_rate: fr });
+    const f = (id, base, price, cs, vol, fr) => ({ id, base, quote: "USD", name: `${base} PERP`, status: "", disabled: false, price, change_pct: "-1.2", volume: vol, quote_inc: base === "BTC" ? "5" : "0.01", base_inc: "1", market: "futures", contract_size: cs, funding_rate: fr, max_lev: base === "SOL" ? 5 : 10 });
     return JSON.stringify([f("ETP-20DEC30-CDE", "ETH", "2310.5", "0.1", "90000", "0.000008"), f("BIP-20DEC30-CDE", "BTC", "60125", "0.01", "25000", "0.000012"), f("SLP-20DEC30-CDE", "SOL", "142.3", "5", "8000", null)]);
   }
   if (cmd === "demo_state") return demoJson();
-  if ((cmd === "demo_place" || cmd === "demo_cloud_add") && String(args.product).endsWith("-CDE")) throw "futures_demo_soon";
+  if (cmd === "demo_cloud_add" && String(args.product).endsWith("-CDE")) throw "futures_cloud";
+  // futures: the real engine margins and shorts; the mock remembers what was sent
+  if (cmd === "demo_place" && String(args.product).endsWith("-CDE")) { window.__futPlace = args; if (!(+args.size > 0)) throw "size_too_small"; return demoJson(); }
   if (cmd === "demo_place") {
     const size = +args.size, price = args.kind === "limit" ? +args.price : 60720;
     if (demo.risk.max_order_quote && size * price > +demo.risk.max_order_quote) { demo.log.push({ ts: 1795377000000, kind: "rejected", product: "BTC-USD", detail: `${args.side} ${size}: risk_order_size` }); throw "risk_order_size"; }

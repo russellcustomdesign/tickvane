@@ -64,6 +64,8 @@ pub const PARAMS: &[Param] = &[
     n("stops", "stop_pct", 0.0, 99.0, 2.0, ALL),
     n("stops", "time_stop_s", 0.0, 86_400.0, 0.0, ALL),
     n("stops", "trailing_pct", 0.0, 50.0, 0.0, ALL),
+    n("stops", "loss_limit_usd", 0.0, 1e9, 0.0, ALL),
+    n("stops", "loss_streak", 0.0, 100.0, 0.0, ALL),
     n("stops", "trailing_from", 0.0, 1000.0, 0.5, ALL),
     // strategy: Падение (drop)
     n("strategy", "drop_time_s", 4.0, 3_600.0, 100.0, &["drop"]),

@@ -28,11 +28,14 @@ interface Props {
   onSplit: (id: number, x: number, y: number) => void;
   /** switch to a pair */
   onOpenPair: (product: string) => void;
+  /** alerts before this time are hidden; «Очистить» moves it to now */
+  alertsSince?: number;
+  onClearAlerts?: () => void;
 }
 
 type Tab = "balance" | "positions" | "orders" | "closed" | "alerts" | "reports" | "log" | "trades";
 
-export function DemoTabs({ state, onState, product, mark, timeZone, trades, onError, onClosePosition, onOpenPair, onSetTpSl, onMerge, onSplit }: Props) {
+export function DemoTabs({ state, onState, product, mark, timeZone, trades, onError, onClosePosition, onOpenPair, onSetTpSl, onMerge, onSplit, alertsSince = 0, onClearAlerts }: Props) {
   const { t, locale } = useI18n();
   const [tab, setTab] = useState<Tab>("positions");
   const positions = state?.open_positions ?? [];
@@ -43,7 +46,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
   const [confirmReset, setConfirmReset] = useState(false);
   const open = state?.open ?? [];
   const clouds = state?.clouds ?? [];
-  const signals = (state?.log ?? []).filter((l) => l.kind === "signal");
+  const signals = (state?.log ?? []).filter((l) => l.kind === "signal" && l.ts > alertsSince);
   const tabs: [Tab, string][] = [
     ["balance", t("demo.tab.balance")], ["positions", t("demo.tab.positions", { count: positions.length })], ["orders", t("demo.tab.orders", { count: open.length + clouds.length })], ["closed", t("demo.tab.closed")],
     ["alerts", signals.length ? `${t("demo.tab.alerts")} (${signals.length})` : t("demo.tab.alerts")], ["reports", t("demo.tab.reports")], ["log", t("demo.tab.log")], ["trades", t("demo.tab.trades")],
@@ -87,11 +90,13 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
                 checked={positions.length > 0 && picked.length === positions.length} ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < positions.length; }}
                 onChange={(e) => setPicked(e.target.checked ? positions.map((p) => p.id) : [])} /></th><th>#</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th className="r">{t("demo.col.position")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.mark")}</th><th className="r">{t("demo.col.unrealized")}</th><th className="r">%</th><th className="r">TP</th><th className="r">SL</th><th /></tr></thead>
               <tbody>{positions.map((p) => {
-                const q = +p.qty, quote = p.product.split("-")[1] ?? "";
+                const q = +p.qty, futp = p.lev !== undefined, quote = futp ? "USD" : p.product.split("-")[1] ?? "";
                 const m = p.product === product && mark ? mark : state?.marks?.[p.product] ?? null;
                 const live = !!m;
-                const un = m ? q * +m - +p.cost : null;
-                const pct = un === null || +p.cost === 0 ? null : (un / +p.cost) * 100;
+                // futures: (mark − entry) × contracts × contract size, reversed for a short, minus the entry fees; % of the margin
+                const un = !m ? null : futp && p.entry ? ((+m - +p.entry) * (p.short ? -1 : 1) * q * +(p.contract ?? 0)) - +p.cost : q * +m - +p.cost;
+                const base = futp ? +(p.margin ?? 0) : +p.cost;
+                const pct = un === null || base === 0 ? null : (un / base) * 100;
                 const stop = (which: "tp" | "sl", v: string | null) => (
                   <input className={`stop ${which}`} inputMode="decimal" key={`${which}${p.id}-${v ?? ""}`} defaultValue={v === null ? "" : String(+v)} placeholder="—" aria-label={`${which.toUpperCase()} #${p.id}`}
                     onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
@@ -103,7 +108,7 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
                     <td className="muted">{p.id}</td>
                     <td><button type="button" className="linklike" onClick={() => onOpenPair(p.product)} title={t("demo.open_pair")}>{p.product}</button></td>
                     <td className={`small ${p.source && p.source !== "manual" ? "src-algo" : "muted"}`} title={p.source && p.source !== "manual" ? t("demo.source.algo_hint") : ""}>{sourceLabel(p.source, t("demo.source.manual"))}</td>
-                    <td className="r">{fmtSize(locale, p.qty)}</td>
+                    <td className="r">{futp ? <span title={t("futures.pos_hint", { margin: fmtMoney(locale, p.margin ?? "0", "0.01"), liq: p.liq ? fmtPrice(locale, p.liq) : "—" })}><span className={p.short ? "down" : "up"}>{p.short ? "S" : "L"} {p.lev}×</span> {fmtSize(locale, p.qty)}</span> : fmtSize(locale, p.qty)}</td>
                     <td className="r">{fmtPrice(locale, p.entry)}</td>
                     <td className="r">{live ? fmtPrice(locale, m) : <span className="muted" title={t("demo.mark_open_pair")}>—</span>}</td>
                     <td className="r">{un === null ? <span className="muted">—</span> : signed(un, quote)}</td>
@@ -165,12 +170,19 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
         ))}
 
         {tab === "alerts" && (signals.length === 0 ? <p className="muted pad">{t("demo.empty.alerts")}</p> : (
+          <>
+          <div className="tbl-actions">
+            <span className="muted small">{t("alerts.count", { count: signals.length })}</span>
+            <span className="spacer" />
+            <button type="button" className="ghost small clear-alerts" onClick={() => onClearAlerts?.()}>{t("alerts.clear")}</button>
+          </div>
           <table className="tbl alerts">
             <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.product")}</th><th>{t("alerts.col.signal")}</th><th /></tr></thead>
             <tbody>{signals.map((l, i) => (
               <tr key={`${l.ts}-${i}`}><td className="muted">{clock(locale, l.ts, timeZone, true)}</td><td>{l.product}</td><td>🔔 {humanNotes(l.detail, t)}</td>
                 <td className="r"><button type="button" className="ghost small" onClick={() => onOpenPair(l.product)}>{t("alerts.open")}</button></td></tr>))}</tbody>
           </table>
+          </>
         ))}
 
         {tab === "reports" && (report.rows.length === 0 ? <p className="muted pad">{t("demo.empty.reports")}</p> : (
@@ -204,7 +216,8 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
             <table className="tbl">
               <thead><tr><th>{t("demo.col.asset")}</th><th className="r">{t("demo.col.total")}</th><th className="r">{t("demo.col.available")}</th></tr></thead>
               <tbody>{state.balances.filter((b) => +b.total !== 0 || b.asset === state.start.asset).map((b) => (
-                <tr key={b.asset}><td>{b.asset}</td><td className="r">{FIAT.has(b.asset) ? fmtMoney(locale, b.total, "0.01") : fmtSize(locale, b.total)}</td><td className="r">{FIAT.has(b.asset) ? fmtMoney(locale, b.available, "0.01") : fmtSize(locale, b.available)}</td></tr>))}</tbody>
+                <tr key={b.asset}><td>{b.asset}</td><td className="r">{FIAT.has(b.asset) ? fmtMoney(locale, b.total, "0.01") : fmtSize(locale, b.total)}</td><td className="r">{FIAT.has(b.asset) ? fmtMoney(locale, b.available, "0.01") : fmtSize(locale, b.available)}</td></tr>))}
+                {+(state.margin_used ?? 0) > 0 && <tr className="margin-row"><td>{t("futures.margin_used", { asset: state.start.asset })}</td><td className="r">{fmtMoney(locale, state.margin_used!, "0.01")}</td><td className="r muted">—</td></tr>}</tbody>
             </table>
             {state.positions.some((p) => +p.qty > 0) && (
               <table className="tbl">

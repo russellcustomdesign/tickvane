@@ -1,7 +1,7 @@
 # Status: `execution-engine`
 - Stage: S4 Tested
 - Flags: none
-- Updated: 2026-11-23
+- Updated: 2026-11-24
 - Evidence:
   - PROMPT.md v2.0.0 written 2026-11-19
   - 2026-11-22: demo mode: crate execution-engine (std-only) — market orders walk the live book (taker, IOC beyond the shown 1000 levels), limit orders fill the crossing part as taker and rest; resting orders fill as maker on trades through the price or at the price after the queued size ahead has traded; funds held while open; average cost and realized P&L; account file %APPDATA%\Tickvane\demo-account.txt (plain text, saved after each change). App commands demo_state/place/cancel/cancel_all/reset; live trades of the open pair feed resting orders. Tests 7/7.
@@ -15,5 +15,6 @@
 - Open issues:
   - Fill model is an approximation (ASSUMPTIONS #13); compare with replays.
   - Real orders (M4) need the private adapter and S5+ checks.
-- Next step: Strategy runtime places orders through the same engine (M2 strategy blocks)
+  - 2026-11-24: demo futures — futures.rs (shorts, leverage, margin, one-way netting, liquidation at 90 % of margin, fees 0.02 % + 0.15 USD/contract), persisted, state JSON; app passes leverage / contract; UI leverage slider per pair (venue max from margin rates). Tests: tests/futures.rs (8)
+- Next step: Owner check of demo futures (BTC PERP long/short, leverage, liquidation line); then funding payments
 - Docs checked (URL + date): not yet

@@ -1999,7 +1999,8 @@
         "2026-11-23: trading journal: every log event once (new pos_opened / pos_closed), closed positions with P&L and holding time, open positions — CSV in %APPDATA%\\Tickvane\\journal; counters persisted (test journal_gets_every_event_once…)",
         "2026-11-23: log times of actions without a time argument (cancel, TP/SL, split, merge, reset) use the wall clock (was: time of the previous entry); test actions_without_a_time_argument…",
         "2026-11-23: sandbox flag: replay account never saved or journaled",
-        "2026-11-23: owner PC (dev build, npm run app) verified 2026-11-22/23: chart hotkey trading, separate positions, TP/SL incl. a stop on a pair not open in the window, split, panic, risk refusals with log + journal — \"все работает\". Tests 18/18."
+        "2026-11-23: owner PC (dev build, npm run app) verified 2026-11-22/23: chart hotkey trading, separate positions, TP/SL incl. a stop on a pair not open in the window, split, panic, risk refusals with log + journal — \"все работает\". Tests 18/18.",
+        "2026-11-24: demo futures — futures.rs (shorts, leverage, margin, one-way netting, liquidation at 90 % of margin, fees 0.02 % + 0.15 USD/contract), persisted, state JSON; app passes leverage / contract; UI leverage slider per pair (venue max from margin rates). Tests: tests/futures.rs (8)"
       ],
       "last_change": "2026-11-23",
       "history": [
@@ -2023,7 +2024,7 @@
         "Fill model is an approximation (ASSUMPTIONS #13); compare with replays.",
         "Real orders (M4) need the private adapter and S5+ checks."
       ],
-      "next_step": "Strategy runtime places orders through the same engine (M2 strategy blocks)"
+      "next_step": "Owner check of demo futures (BTC PERP long/short, leverage, liquidation line); then funding payments"
     },
     {
       "id": "orders-positions",
@@ -2623,7 +2624,8 @@
       "evidence": [
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-23: tick strategies — strategy_core::tick (TickMarket, 17 detectors, EMA formula language, session tab, bot commands), app runtime ticks.rs, strategies window as a folder tree with settings tabs; tests tick.rs (21), UI tests, smoke 3 locales.",
-        "2026-11-23/24: tick strategies cleaned (no filters / sessions, EMA strategy removed, 16 types); «Падение» grid modes (independent / cancel_rest / keep_until_tp) and pair_busy; USD / USDC pair sets; tick strategies shown in the chart dropdown and header counts; per-strategy reports with entry reason (reports.rs, tab «Отчёты»)"
+        "2026-11-23/24: tick strategies cleaned (no filters / sessions, EMA strategy removed, 16 types); «Падение» grid modes (independent / cancel_rest / keep_until_tp) and pair_busy; USD / USDC pair sets; tick strategies shown in the chart dropdown and header counts; per-strategy reports with entry reason (reports.rs, tab «Отчёты»)",
+        "2026-11-24: per-strategy loss limits for tick strategies (daily net loss USD, losing trades in a row; 0 = off) via Engine::day_results; waiting reason loss_limit. Tests: tick + demo"
       ],
       "last_change": "2026-11-23",
       "history": [
@@ -2641,7 +2643,7 @@
       "open_issues": [
         "Draft contract not yet checked against a repository (no code yet)."
       ],
-      "next_step": "Owner check of tick strategies in demo; then per-strategy loss limits"
+      "next_step": "Owner check of tick strategies with loss limits; then filters on market-analysis data"
     },
     {
       "id": "backtesting",

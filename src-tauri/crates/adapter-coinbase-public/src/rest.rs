@@ -120,6 +120,26 @@ pub struct ProductInfo {
     pub contract_size: Option<Decimal>,
     /// futures: last funding rate (fraction per funding period)
     pub funding_rate: Option<Decimal>,
+    /// futures: highest leverage the venue allows (1 / the larger intraday margin rate, else the perpetual's
+    /// `max_leverage`); None when the product says neither
+    pub max_leverage: Option<u32>,
+}
+
+/// Highest leverage of a futures product from its details (see `ProductInfo::max_leverage`).
+fn max_leverage(f: &Json) -> Option<u32> {
+    let rate = f.get("intraday_margin_rate").and_then(|m| {
+        let (l, s) = (opt_dec(m, "long_margin_rate"), opt_dec(m, "short_margin_rate"));
+        match (l, s) { (Some(a), Some(b)) => Some(if a > b { a } else { b }), (a, b) => a.or(b) }
+    }).filter(|r| *r > Decimal::ZERO);
+    if let Some(r) = rate {
+        let one = Decimal::parse("1").ok()?;
+        let lev = one.div(&r, 6, domain_types::Rounding::Floor).ok()?;
+        let n: u32 = lev.round(0, domain_types::Rounding::Floor).ok()?.to_string().parse().ok()?;
+        if n >= 1 { return Some(n.min(100)); }
+    }
+    let m = f.get("perpetual_details").and_then(|d| opt_dec(d, "max_leverage"))?;
+    let n: u32 = m.round(0, domain_types::Rounding::Floor).ok()?.to_string().parse().ok()?;
+    if n >= 1 { Some(n.min(100)) } else { None }
 }
 
 fn opt_dec(j: &Json, k: &str) -> Option<Decimal> {
@@ -154,6 +174,7 @@ pub fn parse_products(body: &str) -> Result<Vec<ProductInfo>, VenueError> {
             market: if fut.is_some() || id.ends_with("-CDE") { "futures".into() } else { "spot".into() },
             contract_size: fut.and_then(|f| opt_dec(f, "contract_size")),
             funding_rate: fut.and_then(|f| f.get("perpetual_details")).and_then(|d| opt_dec(d, "funding_rate")),
+            max_leverage: fut.and_then(max_leverage),
             base, quote,
             base_name: name,
             quote_name: s(p, "quote_name"),
@@ -193,9 +214,9 @@ fn od(d: &Option<Decimal>) -> String { d.map(|x| format!("\"{x}\"")).unwrap_or_e
 /// "market","contract_size","funding_rate"}]
 pub fn products_json(ps: &[ProductInfo]) -> String {
     let items: Vec<String> = ps.iter().map(|p| format!(
-        "{{\"id\":{},\"base\":{},\"quote\":{},\"name\":{},\"status\":{},\"disabled\":{},\"price\":{},\"change_pct\":{},\"volume\":{},\"quote_inc\":{},\"base_inc\":{},\"market\":{},\"contract_size\":{},\"funding_rate\":{}}}",
+        "{{\"id\":{},\"base\":{},\"quote\":{},\"name\":{},\"status\":{},\"disabled\":{},\"price\":{},\"change_pct\":{},\"volume\":{},\"quote_inc\":{},\"base_inc\":{},\"market\":{},\"contract_size\":{},\"funding_rate\":{},\"max_lev\":{}}}",
         esc(&p.id), esc(&p.base), esc(&p.quote), esc(&p.base_name), esc(&p.status), p.trading_disabled,
-        od(&p.price), od(&p.change_24h_pct), od(&p.volume_24h), od(&p.quote_increment), od(&p.base_increment), esc(&p.market), od(&p.contract_size), od(&p.funding_rate))).collect();
+        od(&p.price), od(&p.change_24h_pct), od(&p.volume_24h), od(&p.quote_increment), od(&p.base_increment), esc(&p.market), od(&p.contract_size), od(&p.funding_rate), p.max_leverage.map(|x| x.to_string()).unwrap_or_else(|| "null".into()))).collect();
     format!("[{}]", items.join(","))
 }
 

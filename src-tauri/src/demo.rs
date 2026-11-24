@@ -78,7 +78,8 @@ pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session:
     let Some(st) = app.try_state::<DemoState>() else { return };
     let Ok(mut e) = st.active().lock() else { return };
     let has_orders = e.open_orders().iter().any(|o| o.product == product);
-    let has_stops = e.positions().iter().any(|p| p.product == product && (p.tp.is_some() || p.sl.is_some()));
+    // TP / SL, and futures positions (liquidation price) are watched on every trade
+    let has_stops = e.needs_triggers(product);
     let has_clouds = e.clouds().iter().any(|c| c.product == product);
     if !has_orders && !has_stops && !has_clouds { return; }
     let mut changed = false;
@@ -88,8 +89,8 @@ pub fn on_trades(app: &AppHandle, product: &str, trades: &[TradeEvent], session:
     if has_stops {
         if let Some(last) = trades.last() {
             let (bi, qi) = st.incs_of(product);
-            let bids = session.book_levels(FILL_DEPTH).1;
-            changed |= e.check_triggers(product, last.price, bi, qi, &bids, st.now()) > 0;
+            let (asks, bids) = session.book_levels(FILL_DEPTH);
+            changed |= e.check_triggers_book(product, last.price, bi, qi, &asks, &bids, st.now()) > 0;
         }
     }
     // cloud orders: send to the book at the trigger, take back when the price leaves
@@ -111,9 +112,7 @@ pub fn demo_state(st: State<'_, DemoState>) -> Result<String, String> {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product: String, side: String, kind: String, price: Option<String>, size: String, base_inc: String, quote_inc: String,
-    tp_pct: Option<String>, sl_pct: Option<String>) -> Result<String, String> {
-    // demo futures trading (shorts, margin, leverage) is the next step: the spot account must not buy contracts
-    if adapter_coinbase_public::is_futures(&product) { return Err("futures_demo_soon".into()); }
+    tp_pct: Option<String>, sl_pct: Option<String>, leverage: Option<u32>, contract: Option<String>) -> Result<String, String> {
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
     let side = OrderSide::parse(&side).ok_or("bad_side")?;
     let kind = match kind.as_str() {
@@ -125,6 +124,12 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     let pct = |v: &Option<String>| -> Result<Option<Decimal>, String> { match v.as_deref().map(str::trim) { None | Some("") => Ok(None), Some(x) => Decimal::parse(x).map(Some).map_err(|_| "bad_price".to_string()) } };
     req.tp_pct = pct(&tp_pct)?;
     req.sl_pct = pct(&sl_pct)?;
+    // futures: contracts with leverage (long or short); spot never takes these terms
+    if adapter_coinbase_public::is_futures(&product) {
+        let lev = leverage.filter(|l| (1..=execution_engine::futures::MAX_LEV).contains(l)).ok_or("bad_leverage")?;
+        let c = contract.as_deref().and_then(|x| Decimal::parse(x.trim()).ok()).filter(|x| *x > Decimal::ZERO).ok_or("bad_product")?;
+        req.fut = Some(execution_engine::FutTerms { lev, contract: c });
+    }
     if let Ok(mut m) = st.incs.lock() { m.insert(product.clone(), (req.base_increment, req.quote_increment)); }
     let (asks, bids) = live_book(&feed, &product)?;
     let mut e = st.active().lock().map_err(|_| "busy")?;
@@ -168,9 +173,9 @@ pub fn demo_move(st: State<'_, DemoState>, feed: State<'_, FeedState>, id: u64, 
 pub fn demo_panic(st: State<'_, DemoState>, feed: State<'_, FeedState>, product: String, base_inc: String, quote_inc: String) -> Result<String, String> {
     let dec = |s: &str| Decimal::parse(s.trim()).map_err(|_| "bad_product".to_string());
     let (bi, qi) = (dec(&base_inc)?, dec(&quote_inc)?);
-    let bids = live_book(&feed, &product).map(|(_, b)| b).unwrap_or_default();
+    let (asks, bids) = live_book(&feed, &product).unwrap_or_default();
     let mut e = st.active().lock().map_err(|_| "busy")?;
-    let r = e.panic(&product, bi, qi, &bids, st.now());
+    let r = e.panic_book(&product, bi, qi, &asks, &bids, st.now());
     st.save(&mut e);
     // orders are cancelled even when the sale is refused (e.g. no book): the next state poll shows that
     r.map(|_| state_json_at(&e, st.now())).map_err(|x| x.code().to_string())
@@ -188,17 +193,18 @@ pub async fn demo_close_position(app: AppHandle, id: u64, base_inc: String, quot
         found.ok_or("unknown_position")?
     };
     let live = { let feed = app.state::<FeedState>(); live_book(&feed, &product) };
-    let bids = match live {
-        Ok((_, b)) => b,
+    let (asks, bids) = match live {
+        Ok(x) => x,
         Err(_) => {
             let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(std::time::Duration::from_secs(10)).build().map_err(|_| "no_liquidity")?;
             let body = client.get(adapter_coinbase_public::rest::product_book_url(&product, 500)).send().await.map_err(|_| "no_liquidity")?.text().await.map_err(|_| "no_liquidity")?;
-            adapter_coinbase_public::rest::parse_product_book(&body).map_err(|_| "no_liquidity")?.0
+            let (b, a) = adapter_coinbase_public::rest::parse_product_book(&body).map_err(|_| "no_liquidity")?;
+            (a, b)
         }
     };
     let st = app.state::<DemoState>();
     let mut e = st.active().lock().map_err(|_| "busy")?;
-    e.close_position(id, bi, qi, &bids, st.now(), "close").map_err(|r| r.code().to_string())?;
+    e.close_position_book(id, bi, qi, &asks, &bids, st.now(), "close").map_err(|r| r.code().to_string())?;
     st.save(&mut e);
     Ok(state_json_at(&e, st.now()))
 }
@@ -258,7 +264,8 @@ pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> 
 #[allow(clippy::too_many_arguments)]
 pub fn demo_cloud_add(st: State<'_, DemoState>, product: String, side: String, price: String, trigger: String, size: String, base_inc: String, quote_inc: String,
     tp_pct: Option<String>, sl_pct: Option<String>, expires_min: Option<u32>) -> Result<String, String> {
-    if adapter_coinbase_public::is_futures(&product) { return Err("futures_demo_soon".into()); }
+    // cloud (trigger) orders keep spot terms only: a futures grid goes straight into the book
+    if adapter_coinbase_public::is_futures(&product) { return Err("futures_cloud".into()); }
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
     let pct = |v: &Option<String>| -> Result<Option<Decimal>, String> { match v.as_deref().map(str::trim) { None | Some("") => Ok(None), Some(x) => Decimal::parse(x).map(Some).map_err(|_| "bad_price".to_string()) } };
     let now = st.now();

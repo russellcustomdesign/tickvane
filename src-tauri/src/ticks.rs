@@ -223,13 +223,13 @@ pub async fn run(app: AppHandle) {
         // what the engine knows: own orders and positions of every tick strategy
         let Some(demo) = app.try_state::<DemoState>() else { continue };
         #[allow(clippy::type_complexity)]
-        let (orders, positions, blocked): (Vec<(String, String, OrderView)>, Vec<(String, String, PosView)>, bool) = match demo.engine.lock() {
+        let (orders, positions, blocked, days): (Vec<(String, String, OrderView)>, Vec<(String, String, PosView)>, bool, std::collections::BTreeMap<String, (domain_types::Decimal, u32)>) = match demo.engine.lock() {
             Ok(e) => (
                 e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:") && o.side == OrderSide::Buy)
                     .filter_map(|o| match o.kind { OrderKind::Limit(p) => Some((o.reason[9..].to_string(), o.product.clone(), OrderView { id: o.id, price: f(&p), placed: o.created_ms })), _ => None }).collect(),
                 e.positions().iter().filter(|p| p.source.starts_with("strategy:"))
                     .map(|p| (p.source[9..].to_string(), p.product.clone(), PosView { id: p.id, entry: p.entry().map(|x| f(&x)).unwrap_or(0.0), opened: p.opened_ms, tp: p.tp.map(|x| f(&x)), sl: p.sl.map(|x| f(&x)) })).collect(),
-                e.loss_blocked(now)),
+                e.loss_blocked(now), e.day_results(now)),
             Err(_) => continue,
         };
 
@@ -284,7 +284,9 @@ pub async fn run(app: AppHandle) {
                 let poss: Vec<PosView> = positions.iter().filter(|p| p.0 == id && p.1 == slot.product).map(|p| p.2).collect();
                 let total = orders.iter().filter(|o| o.0 == id).count() + positions.iter().filter(|p| p.0 == id).count();
                 let ext = slot.external.take();
-                let env = Env { ctx: Ctx { btc: btc.as_ref(), now }, blocked, can_short: false, active_total: total, external: ext.as_ref() };
+                // this strategy today (its own loss limits)
+                let (day, streak) = days.get(&format!("strategy:{id}")).map(|(r, n)| (f(r), *n)).unwrap_or((0.0, 0));
+                let env = Env { ctx: Ctx { btc: btc.as_ref(), now }, blocked, can_short: false, active_total: total, external: ext.as_ref(), loss_today: (-day).max(0.0), loss_streak: streak };
                 let cmds = slot.bot.step(&slot.s, m, &env, &ords, &poss);
                 for c in cmds {
                     if let Cmd::Detected { short, note, .. } = &c {

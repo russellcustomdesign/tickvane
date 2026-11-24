@@ -24,6 +24,8 @@ export interface DemoState {
   clouds?: CloudOrder[];
   /** most resting orders per pair in the book (venue limit with a margin) */
   venue_max_open?: number;
+  /** USD held as margin by open futures positions */
+  margin_used?: string;
   risk?: DemoRisk;
   realized_today?: string;
   loss_blocked?: boolean;
@@ -32,9 +34,13 @@ export interface DemoLog { ts: number; kind: string; product: string; detail: st
 export interface DemoRisk { max_order_quote: string | null; max_daily_loss: string | null; max_positions: number | null; dup_ms: number; day_offset_min: number }
 export interface CloudOrder { id: number; product: string; side: "buy" | "sell"; price: string; trigger: string; back: string; size: string; source: string; created: number; expires: number | null; live: number | null; sent: number }
 export interface CloudArgs { product: string; side: "buy" | "sell"; price: string; trigger: string; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null; expiresMin?: number | null }
-export interface DemoPosition { id: number; product: string; qty: string; cost: string; entry: string | null; tp: string | null; sl: string | null; realized: string; opened: number; source?: string }
-export interface DemoClosedPosition { id: number; product: string; qty: string; entry: string; exit: string; realized: string; opened: number; closed: number; reason: string; source?: string }
-export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null }
+/** Futures positions also carry: short, lev, margin (USD held), contract (size of one contract), liq (liquidation price). */
+export interface DemoPosition { id: number; product: string; qty: string; cost: string; entry: string | null; tp: string | null; sl: string | null; realized: string; opened: number; source?: string;
+  short?: boolean; lev?: number; margin?: string; contract?: string; liq?: string | null }
+export interface DemoClosedPosition { id: number; product: string; qty: string; entry: string; exit: string; realized: string; opened: number; closed: number; reason: string; source?: string; short?: boolean }
+export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null;
+  /** futures: leverage and the size of one contract (size is then in contracts) */
+  leverage?: number | null; contract?: string | null }
 
 const parse = (raw: string) => JSON.parse(raw) as DemoState;
 

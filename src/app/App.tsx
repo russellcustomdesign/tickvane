@@ -65,6 +65,8 @@ export function App({ settings }: { settings: SettingsStore }) {
   useEffect(() => { recordApi.favorites(recordFav, favorites).catch(() => undefined); }, [recordFav, favorites]);
   useEffect(() => { recordApi.tickHistory(tickHistory).catch(() => undefined); }, [tickHistory]);
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
+  const [leverage, setLeverage] = useState<Record<string, number>>(() => settings.get<Record<string, number>>("ui.leverage"));
+  const [alertsSince, setAlertsSince] = useState<number>(() => settings.get<number>("ui.alertsSince"));
   const prefs: TradePrefs = {
     recordOn, onRecord: (v) => { setRecordOn(v); void settings.set("ui.recordOn", v); },
     recordKeepDays: recordKeep, onRecordKeepDays: (v) => { setRecordKeep(v); void settings.set("ui.recordKeepDays", v); },
@@ -78,6 +80,8 @@ export function App({ settings }: { settings: SettingsStore }) {
     algoItems, onAlgoItems: (v) => { setAlgoItems(v); void settings.set("ui.algoItems", v); },
     tickItems, onTickItems: (v) => { setTickItems(v); void settings.set("ui.tickItems", v); },
     chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
+    leverage, onLeverage: (pair, lev) => setLeverage((m) => { const n = { ...m, [pair]: lev }; void settings.set("ui.leverage", n); return n; }),
+    alertsSince, onClearAlerts: () => { const now = Date.now(); setAlertsSince(now); void settings.set("ui.alertsSince", now); },
     tabs, onCloseTab: closePair,
     presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },
     orderSize, onOrderSize: (v) => { setOrderSize(v); void settings.set("ui.orderSize", v); },

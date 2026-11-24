@@ -10,7 +10,7 @@ import { Trades } from "./Trades.tsx";
 import { isFutures, pairLabel, setBookStep, setChartMode, useMarketFeed, useProducts, type ConnStatus, type Market } from "./feed.ts";
 import { TickTape } from "./TickTape.tsx";
 import { DemoTabs } from "./DemoTabs.tsx";
-import { demoApi, replayApi, useDemo, type DemoState, type ReplayStatus } from "./demo.ts";
+import { balanceOf, demoApi, replayApi, useDemo, type DemoState, type ReplayStatus } from "./demo.ts";
 import { ReplayDialog } from "./ReplayDialog.tsx";
 import { ReplayBar } from "./ReplayBar.tsx";
 import { StrategiesDialog } from "./StrategiesDialog.tsx";
@@ -22,8 +22,8 @@ import { HotkeyHints } from "./HotkeyHints.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { SplitMenu } from "./SplitMenu.tsx";
 import { SessionClock } from "./SessionClock.tsx";
-import { BOOK_ACTIONS, findAction, heldGrid, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, type Bindings } from "./hotkeys.ts";
-import { baseSize, cloudTrigger, gridName, gridOrders, nearestOrder, nearestPosition, pctRatio, DEFAULT_GRIDS, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type Grid, type TpSl } from "./trading.ts";
+import { clickWaits, findAction, heldGrid, keyBinding, mouseBinding, MOUSE_ACTIONS, DEFAULT_BINDINGS, sideAt, type Bindings } from "./hotkeys.ts";
+import { baseSize, cloudTrigger, gridName, gridOrders, nearestOrder, nearestPosition, pctRatio, DEFAULT_GRIDS, DEFAULT_SIZE_PRESETS, DEFAULT_TPSL, type Grid, type TpSl, futContracts, futMinMargin, pickLeverage } from "./trading.ts";
 import { useStrategyView } from "./StrategyView.tsx";
 import { runtimeApi, runnable, ticksApi, type AlgoItem, type RuntimeStatus, type TickSlot } from "./strategies.ts";
 import type { ChartLine, ChartMouse } from "./chartTrade.ts";
@@ -55,6 +55,9 @@ export interface TradePrefs {
   bindings: Bindings; onBindings: (b: Bindings) => void;
   /** chart type per pair */
   chartModes: Record<string, string>; onChartMode: (pair: string, mode: string) => void;
+  /** futures leverage per pair; alerts older than this time are hidden («Очистить») */
+  leverage: Record<string, number>; onLeverage: (pair: string, lev: number) => void;
+  alertsSince: number; onClearAlerts: () => void;
   tpsl: TpSl; onTpsl: (v: TpSl) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
   recordKeepDays: number; onRecordKeepDays: (days: number) => void;
@@ -78,6 +81,7 @@ const NO_PREFS: TradePrefs = {
   tabs: [], onCloseTab: () => undefined, presets: DEFAULT_SIZE_PRESETS, onPresets: () => undefined, orderSize: 25, onOrderSize: () => undefined,
   orderType: "limit", onOrderType: () => undefined, bindings: DEFAULT_BINDINGS, onBindings: () => undefined,
   chartModes: {}, onChartMode: () => undefined,
+  leverage: {}, onLeverage: () => undefined, alertsSince: 0, onClearAlerts: () => undefined,
   tpsl: DEFAULT_TPSL, onTpsl: () => undefined,
   recordOn: false, onRecord: () => undefined, recordKeepDays: 30, onRecordKeepDays: () => undefined,
   recordFav: true, onRecordFav: () => undefined, tickHistory: 50_000, onTickHistory: () => undefined,
@@ -121,6 +125,10 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (prefs.market === "spot" && fut) onProduct("BTC-USD");
   }, [prefs.market, products]); // eslint-disable-line react-hooks/exhaustive-deps
   const info = products?.find((p) => p.id === product) ?? null;
+  // futures: leverage of this pair (the venue's maximum when the product gives it, else 10×)
+  const maxLev = Math.max(1, info?.max_lev ?? 10);
+  const lev = pickLeverage(prefs.leverage[product], maxLev);
+  const contract = fut && info?.contract_size ? +info.contract_size : 0;
   const steps = priceSteps(info?.quote_inc);
   const [step, setStep] = useState("");
   useEffect(() => { setStep(""); setPicked(null); }, [product]);
@@ -184,8 +192,6 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   };
   /** Manual orders are blocked while «Ручные торги» is off (closing positions, TP/SL and panic still work). */
   const manualBlocked = () => {
-    // futures demo trading (shorts, margin, leverage) comes in the next step
-    if (fut) { flash(false, t("futures.demo_soon")); return true; }
     if (prefs.manualOn) return false; flash(false, t("trade.manual_off")); return true;
   };
   const placeAt = (side: "buy" | "sell", px: number, kindOverride?: "limit" | "market") => {
@@ -193,12 +199,21 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
     const kind = kindOverride ?? prefs.orderType;
     const ref = kind === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
-    const sz = baseSize(prefs.orderSize, ref, info.base_inc);
-    if (sz === "0") { fail("size_too_small"); return; }
-    const tpPct = side === "buy" ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
-    const slPct = side === "buy" ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
-    demoApi.place({ product, side, kind, price: kind === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct })
-      .then((s) => done(s, t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${kind}`) }))).catch(fail);
+    // futures: the order size is the margin; contracts = margin × leverage / (price × contract size)
+    const sz = fut ? futContracts(prefs.orderSize, lev, ref, contract, info.base_inc) : baseSize(prefs.orderSize, ref, info.base_inc);
+    if (sz === "0") {
+      if (fut && contract > 0) { flash(false, t("futures.too_small", { min: Math.ceil(futMinMargin(lev, ref, contract)), lev })); return; }
+      fail("size_too_small"); return;
+    }
+    // TP / SL go with every opening order: spot buys, futures longs and shorts
+    const stops = side === "buy" || fut;
+    const tpPct = stops ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
+    const slPct = stops ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
+    demoApi.place({ product, side, kind, price: kind === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct,
+      leverage: fut ? lev : null, contract: fut ? info.contract_size ?? null : null })
+      .then((s) => done(s, fut
+        ? t(side === "buy" ? "futures.placed_long" : "futures.placed_short", { size: sz, lev, type: t(`demo.type.${kind}`) })
+        : t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${kind}`) }))).catch(fail);
   };
   /** The active grid at a price: limit orders one after another (buys go down from the price, sells go up). */
   const placeGrid = async (side: "buy" | "sell", px: number) => {
@@ -206,8 +221,11 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
     const g = prefs.grids[prefs.activeGrid] ?? prefs.grids[0];
     if (!g) return;
-    const tpPct = side === "buy" ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
-    const slPct = side === "buy" ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
+    // futures grids go straight into the book (cloud orders are spot only)
+    if (fut && g.cloud) { flash(false, t("futures.no_cloud")); return; }
+    const stops = side === "buy" || fut;
+    const tpPct = stops ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
+    const slPct = stops ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
     const orders = gridOrders(g, side, px, prefs.orderSize);
     // the venue keeps at most ~500 resting orders per pair: orders in the book now + this grid must fit
     const inBook = (demo.state?.open ?? []).filter((o) => o.product === product).length;
@@ -215,12 +233,13 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if (!g.cloud && inBook + orders.length > cap) { flash(false, t("grid.venue_limit", { open: inBook, add: orders.length, max: cap })); return; }
     let ok = 0, last: unknown = null;
     for (const o of orders) {
-      const sz = baseSize(o.quote, o.price, info.base_inc);
+      const sz = fut ? futContracts(o.quote, lev, o.price, contract, info.base_inc) : baseSize(o.quote, o.price, info.base_inc);
       if (sz === "0") continue;
       try {
         const st = g.cloud
           ? await demoApi.cloudAdd({ product, side, price: priceText(o.price), trigger: priceText(cloudTrigger(side, o.price, g.trigger ?? 1)), size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct, expiresMin: g.ttl || null })
-          : await demoApi.place({ product, side, kind: "limit", price: priceText(o.price), size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct });
+          : await demoApi.place({ product, side, kind: "limit", price: priceText(o.price), size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct,
+            leverage: fut ? lev : null, contract: fut ? info.contract_size ?? null : null });
         ok++; last = st;
       } catch (e) { if (ok === 0) { fail(e); return; } break; }
     }
@@ -286,20 +305,33 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     void placeGrid(g === "gridBuy" ? "buy" : "sell", px);
     return true;
   };
+  // a click bound with the same modifiers as a double-click action waits 280 ms: a double click cancels it
+  const clickTimer = useRef<number | null>(null);
+  const delayed = (where: "chart" | "book", trigger: string, e: { ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean }, run: () => void) => {
+    if (trigger === "dblclick" && clickTimer.current !== null) { clearTimeout(clickTimer.current); clickTimer.current = null; }
+    const mods = mouseBinding(e, "click").replace(/\+?click$/, "");
+    if (trigger !== "click" || !clickWaits(prefs.bindings, mods, where)) { run(); return; }
+    if (clickTimer.current !== null) clearTimeout(clickTimer.current);
+    clickTimer.current = window.setTimeout(() => { clickTimer.current = null; run(); }, 280);
+  };
   const onChartMouse: ChartMouse = (trigger, e, px) => {
     if (gridAt(trigger, px)) return true;
-    const a = findAction(prefs.bindings, mouseBinding(e, trigger));
-    if (!a || !MOUSE_ACTIONS.has(a) || BOOK_ACTIONS.has(a)) return false; // book-only actions: the chart keeps its double click
-    chartAction(a, px);
+    const a = findAction(prefs.bindings, mouseBinding(e, trigger), "chart");
+    if (trigger === "dblclick" && clickTimer.current !== null) { clearTimeout(clickTimer.current); clickTimer.current = null; }
+    if (!a || !MOUSE_ACTIONS.has(a)) return false; // book-only actions: the chart keeps its double click
+    delayed("chart", trigger, e, () => chartAction(a, px));
     return true;
   };
   const onBookMouse: ChartMouse = (trigger, e, px) => {
     if (gridAt(trigger, px)) return true;
-    const a = findAction(prefs.bindings, mouseBinding(e, trigger));
+    const a = findAction(prefs.bindings, mouseBinding(e, trigger), "book");
+    if (trigger === "dblclick" && clickTimer.current !== null) { clearTimeout(clickTimer.current); clickTimer.current = null; }
     if (!a || !MOUSE_ACTIONS.has(a)) return false;
-    if (a === "bookBuy") placeAt("buy", px, "limit");
-    else if (a === "bookSell") placeAt("sell", px, "limit");
-    else chartAction(a, px);
+    delayed("book", trigger, e, () => {
+      if (a === "bookBuy") placeAt("buy", px, "limit");
+      else if (a === "bookSell") placeAt("sell", px, "limit");
+      else chartAction(a, px);
+    });
     return true;
   };
   const hoverPrice = useRef<number | null>(null);
@@ -315,6 +347,16 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const chartAction = (a: string, px: number) => {
     if (a === "moveTp") { moveStop("tp", px); return; }
     if (a === "moveSl") { moveStop("sl", px); return; }
+    if (a === "sideLimit") {
+      // below the market price a long (buy), above it a short (sell); the market price = last trade, else the book mid
+      const last = snap?.trades[0]?.[2] ?? snap?.book.mid ?? null;
+      const side = sideAt(px, last !== null ? +last : null);
+      if (!side) { flash(false, t("trade.side_at_market")); return; }
+      // spot has no shorts: a sell above the price only sells coins that are there
+      if (side === "sell" && !fut && !(+balanceOf(demo.state ?? null, base).available > 0)) { flash(false, t("trade.short_spot")); return; }
+      placeAt(side, px, "limit");
+      return;
+    }
     if (a === "buyLimit") placeAt("buy", px);
     else if (a === "sellLimit") placeAt("sell", px);
     else if (a === "moveBuy") moveAt("buy", px);
@@ -423,7 +465,10 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     lines.push({ key: `c${c.id}`, price: +c.price, color: palette.muted ?? "#8a97a8", dashed: true, draggable: false, label: `☁ ${c.side === "buy" ? "B" : "S"} ${fmtSize(locale, c.size)}` });
   }
   for (const p of positions) {
-    if (p.entry) lines.push({ key: `pos${p.id}`, price: +p.entry, color: palette.accent, clickable: true, label: `#${p.id} ${fmtSize(locale, p.qty)}` });
+    // futures: L / S with leverage on the entry line, and the liquidation price as its own line
+    const tag = p.lev ? ` ${p.short ? "S" : "L"} ${p.lev}×` : "";
+    if (p.entry) lines.push({ key: `pos${p.id}`, price: +p.entry, color: palette.accent, clickable: true, label: `#${p.id}${tag} ${fmtSize(locale, p.qty)}` });
+    if (p.liq) lines.push({ key: `liq${p.id}`, price: +p.liq, color: palette.down, dashed: true, label: `LIQ #${p.id}` });
     if (p.tp) lines.push({ key: `tp${p.id}`, price: +p.tp, color: palette.up, draggable: true, label: `TP #${p.id}` });
     if (p.sl) lines.push({ key: `sl${p.id}`, price: +p.sl, color: palette.down, draggable: true, label: `SL #${p.id}` });
   }
@@ -503,6 +548,14 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
             </select>
             {sview.select}
             <span className="muted small">{t("chart.source_latency", { source: "Coinbase WebSocket", ms: latencyText(snap?.latency_ms) })}</span>
+            {fut && (
+              <label className="lev-slider" title={t("futures.lev_hint", { max: maxLev, min: contract > 0 && snap?.trades[0] ? Math.ceil(futMinMargin(lev, +snap.trades[0][2], contract)) : "—" })}>
+                <span className="muted small">{t("futures.leverage")}</span>
+                <input type="range" min={1} max={maxLev} step={1} value={lev} aria-label={t("futures.leverage")} onChange={(e) => prefs.onLeverage(product, +e.target.value)} />
+                <b className="mono">{lev}×</b>
+                <span className="muted small">{t("futures.lev_max", { max: maxLev })}</span>
+              </label>
+            )}
             <span className="spacer" />
             <span className="small"><span className="muted">{t("workspace.conn.book")}:</span> <span className={book.cls}>{book.text}</span></span>
             <span className="small"><span className="muted">{t("workspace.conn.trades")}:</span> <span className={trades.cls}>{trades.text}</span></span>
@@ -532,6 +585,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
           <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
             <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}
+              alertsSince={prefs.alertsSince} onClearAlerts={prefs.onClearAlerts}
               onClosePosition={closePosition} onOpenPair={onProduct}
               onSetTpSl={(id, tp, sl) => demoApi.setTpSl(id, tp, sl).then((s) => done(s, t("trade.tpsl_saved", { id }))).catch(fail)}
               onSplit={(id, x, y) => setSplitAt({ id, x, y })}

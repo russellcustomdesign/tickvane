@@ -181,10 +181,32 @@ test("hotkeys: defaults like the owner's terminal, matching, conflicts, labels",
   assert.deepEqual([...h.conflicts({ ...h.DEFAULT_BINDINGS, cancelAll: "alt+KeyP" })].sort(), ["cancelAll", "panic"]);
   assert.equal(h.bindingLabel("ctrl+shift+Slash", { click: "Click", dblclick: "Double click", rightclick: "Right click" }), "Ctrl + Shift + /");
   assert.equal(h.bindingLabel("alt+rightclick", { click: "Click", dblclick: "Double click", rightclick: "Right click" }), "Alt + Right click");
+  // Alt + double click: in the book a sell, on the chart (candles and ticks) a long below the price / short above it
+  const altDbl = h.mouseBinding(m(false, false, true), "dblclick");
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, altDbl, "book"), "bookSell");
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, altDbl, "chart"), "sideLimit");
+  assert.equal(h.findAction(h.DEFAULT_BINDINGS, h.mouseBinding(m(false, false, false), "dblclick"), "chart"), null, "plain double click stays free on the chart");
+  assert.equal(h.conflicts(h.DEFAULT_BINDINGS).size, 0, "a book-only and a chart-only action may share a binding");
+  assert.equal(h.sideAt(99, 100), "buy");
+  assert.equal(h.sideAt(101, 100), "sell");
+  assert.equal(h.sideAt(100, 100), null);
+  assert.equal(h.sideAt(99, null), null);
+  // Alt + click (move a buy) waits: the first click of Alt + double click must not move an order
+  assert.equal(h.clickWaits(h.DEFAULT_BINDINGS, "alt", "chart"), true);
+  assert.equal(h.clickWaits(h.DEFAULT_BINDINGS, "", "chart"), false);
 });
 
 test("trading helpers: size from USD, nearest order, pair tabs", async () => {
   const t = await import("../trading.ts");
+  // futures: the amount is the margin; BTC PERP 0.01 BTC at 60 000 = 600 USD a contract
+  assert.equal(t.futContracts(100, 5, 60000, 0.01, "1"), "0", "100 × 5 = 500 < 600");
+  assert.equal(t.futContracts(150, 5, 60000, 0.01, "1"), "1");
+  assert.equal(t.futContracts(1000, 10, 60000, 0.01, "1"), "16");
+  assert.equal(t.futMinMargin(5, 60000, 0.01), 120);
+  assert.equal(t.pickLeverage(undefined, 10), 5);
+  assert.equal(t.pickLeverage(undefined, 3), 3);
+  assert.equal(t.pickLeverage(20, 10), 10, "never above the venue maximum");
+  assert.equal(t.pickLeverage(undefined, null), 5);
   assert.equal(t.baseSize(25, 60000, "0.00000001"), "0.00041666");
   assert.equal(t.baseSize(25, 0, "0.01"), "0");
   const os = [{ id: 1, product: "BTC-USD", side: "buy", price: "100" }, { id: 2, product: "BTC-USD", side: "buy", price: "90" }, { id: 3, product: "ETH-USD", side: "buy", price: "92" }];

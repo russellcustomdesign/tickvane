@@ -25,3 +25,6 @@ Newest first. Upgrade Requests go here before any change.
 ## 2026-11-23 (cloud orders, signals, simulation, strategy on chart)
 - Cloud (trigger) orders: wait in the app, go to the book as a limit at the trigger, back to the cloud when the price leaves by the same distance (unfilled), optional expiry; saved in the account file; journaled (cloud_add / fire / back / done / cancel).
 - Venue cap: resting orders per pair limited to 450 (Coinbase allows 500 per product) → reject `venue_order_limit`.
+
+## 2026-11-24
+- Demo futures: shorts, leverage, margin, liquidation, per-pair leverage slider.

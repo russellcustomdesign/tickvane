@@ -430,3 +430,17 @@ fn resting_orders_stop_at_the_venue_limit_per_pair() {
     // a market order does not rest, so it is allowed
     assert!(e.place(&req(OrderSide::Buy, OrderKind::Market, "0.01"), &a, &b, 10).is_ok());
 }
+
+#[test]
+fn day_results_per_source_with_losing_streak() {
+    let mut e = demo();
+    let (a, b) = book();
+    let buy = |e: &mut Engine, src: &str, t: i64| { let mut r = req(OrderSide::Buy, OrderKind::Market, "0.1"); r.reason = src.into(); e.place(&r, &a, &b, t).unwrap(); };
+    // three strategy trades, each closed at a loss (bought at 100, sold at 99 minus fees)
+    for t in 0..3 { buy(&mut e, "strategy:s1", 1_000 + t); let id = e.positions().last().unwrap().id; e.close_position(id, d("0.00000001"), d("0.01"), &b, 2_000 + t, "strategy:s1 sl").unwrap(); }
+    let days = e.day_results(10_000);
+    let (r, n) = days["strategy:s1"];
+    assert!(r < Decimal::ZERO);
+    assert_eq!(n, 3);
+    assert!(!days.contains_key("manual"));
+}

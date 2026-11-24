@@ -502,3 +502,9 @@ button.danger { background: var(--down); color: #fff; border: 1px solid var(--do
 .topbar > * { flex-shrink: 0; }
 .topbar > .spacer { flex: 1 1 0; min-width: 0; }
 .topbar > .meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* futures leverage slider in the chart head */
+.lev-slider { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; }
+.lev-slider input[type=range] { width: 120px; accent-color: var(--accent); }
+.lev-slider b { min-width: 34px; text-align: right; }
+.margin-row td { color: var(--muted); }

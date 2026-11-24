@@ -6,7 +6,7 @@ picker opens and filters, the price-step selector calls the backend, and no visi
 has clipped text (scrollWidth > clientWidth). Needs esbuild and Playwright with Chrome (sandbox tooling).
 Usage: python tools/ui_smoke.py [--screens out_dir]
 """
-import http.server, json, os, shutil, socketserver, subprocess, sys, tempfile, threading
+import sys, http.server, json, os, shutil, socketserver, subprocess, sys, tempfile, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOCK = os.path.join(ROOT, "tools", "ui-mock")
@@ -137,7 +137,8 @@ with sync_playwright() as p:
         demo_ok = demo_ok and pg.locator(".tabbody .tbl tbody tr").count() == 1 and pg.locator(".book-row.mine").count() == 1
         demo_ok = demo_ok and pg.locator(".tradebar [role=status].ok").count() == 1
         p0 = pg.locator(".tabbody .tbl tbody tr td").nth(4).inner_text()
-        pg.locator(".bids .book-row").nth(9).click(modifiers=["Alt"]); pg.wait_for_timeout(150)
+        # (Alt + click waits ~280 ms: Alt + double click is bound too)
+        pg.locator(".bids .book-row").nth(9).click(modifiers=["Alt"]); pg.wait_for_timeout(450)
         p1 = pg.locator(".tabbody .tbl tbody tr td").nth(4).inner_text()
         demo_ok = demo_ok and p0 != p1
         if screens: pg.screenshot(path=f"{screens}/hotkey-order-{loc}.png")
@@ -191,7 +192,13 @@ with sync_playwright() as p:
         pg.keyboard.press("Alt+KeyP"); pg.wait_for_timeout(150)
         demo_ok = demo_ok and "panic" not in (pg.locator(".tradebar [role=status].bad").all_inner_texts() or [""])[0].lower()
         tab("reports"); pg.wait_for_timeout(60); demo_ok = demo_ok and pg.locator(".report-totals").count() == 1 and pg.locator(".tbl.closed-positions tbody tr").count() >= 2
+        # alerts: two signals; «Clear alerts» hides them (kept in the log)
         tab("alerts"); pg.wait_for_timeout(30)
+        alerts_ok = pg.locator(".tbl.alerts tbody tr").count() == 2
+        pg.click(".clear-alerts"); pg.wait_for_timeout(60)
+        alerts_ok = alerts_ok and pg.locator(".tbl.alerts").count() == 0
+        demo_ok = demo_ok and alerts_ok
+        if not alerts_ok: print("alerts debug", loc, file=sys.stderr)
         tab("balance"); pg.wait_for_timeout(60)
         if screens: pg.screenshot(path=f"{screens}/demo-balance-{loc}.png")
         pg.select_option(".tradebar select", "limit")
@@ -201,7 +208,7 @@ with sync_playwright() as p:
         # settings: rebind "cancel all" to Alt+X
         pg.click(".menu-btn"); pg.wait_for_timeout(60)
         pg.click(".modal-tabs button >> nth=3"); pg.wait_for_timeout(60)
-        pg.click(".hk tbody tr >> nth=11 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
+        pg.click(".hk tbody tr >> nth=12 >> button"); pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(80)
         if screens: pg.screenshot(path=f"{screens}/settings-hotkeys-{loc}.png")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
         saved = pg.evaluate("localStorage.getItem('ctt.settings') || ''")
@@ -223,6 +230,12 @@ with sync_playwright() as p:
         drag_ok = before_px != after_px
         pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(150)
         demo_ok = demo_ok and drag_ok and pg.locator(".tabbody .tbl").count() == 0
+        # Alt + double click on the chart below the price: a long (buy limit)
+        pg.locator(".chart-panel .chart-canvas").first.dblclick(modifiers=["Alt"], position={"x": 300, "y": int(cbox["height"]) - 32}); pg.wait_for_timeout(200)
+        side_ok = pg.locator(".tabbody .tbl tbody tr").count() == 1
+        if not side_ok: print("side:", cbox, pg.locator(".tradebar [role=status]").all_inner_texts(), file=sys.stderr)
+        pg.keyboard.press("Alt+KeyX"); pg.wait_for_timeout(150)
+        demo_ok = demo_ok and side_ok
         # a chart action on a plain key: rebind "buy" to B, point at the chart, press B
         pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=3")
         pg.click(".hk tbody tr >> nth=1 >> button"); pg.keyboard.press("KeyB"); pg.wait_for_timeout(60); pg.keyboard.press("Escape"); pg.wait_for_timeout(80)
@@ -269,13 +282,23 @@ with sync_playwright() as p:
         # header: market / account / trading type selectors (only spot, demo, manual available yet)
         sel_ok = pg.locator(".topbar select.mode-select").count() == 2 and pg.locator(".topbar select.mode-trading").count() == 0 \
             and pg.locator(".topbar select.mode-select option:disabled").count() == 1 and pg.locator(".topbar .strategies-open .mode-badge").count() >= 1
-        # futures: the busiest perp opens, tab and title say "ETH PERP", contract chip; orders are refused for now;
+        # futures: the busiest perp opens, tab and title say "ETH PERP", contract chip, leverage slider; orders carry leverage;
         # back to spot → BTC-USD
         pg.select_option(".topbar select.mode-market", "futures"); pg.wait_for_timeout(400)
         fut_ok = pg.locator(".chart-head h2").inner_text() == "ETH PERP" and pg.locator(".chart-head .fut-chip").count() == 1 \
             and pg.locator(".pairtab.on .pairtab-name").inner_text().replace("\n", " ").strip() == "ETH PERP"
         fut_ok = fut_ok and "USD" in pg.locator(".tradebar").inner_text() and "20DEC30" not in pg.locator(".tradebar").inner_text()
+        # leverage slider (venue maximum 10×), set 3×; a buy from the book sends contracts with that leverage
+        fut_ok = fut_ok and pg.locator(".lev-slider input").get_attribute("max") == "10"
+        pg.locator(".lev-slider input").fill("3"); pg.wait_for_timeout(60)
+        fut_ok = fut_ok and "3×" in pg.locator(".lev-slider").inner_text()
+        pg.fill(".tradebar .size-input", "3000"); pg.keyboard.press("Enter"); pg.wait_for_timeout(60)
+        pg.locator(".chart-panel .chart-canvas").first.dblclick(modifiers=["Control"], position={"x": 300, "y": 60}); pg.wait_for_timeout(200)
+        fp = pg.evaluate("window.__futPlace || null")
+        fut_ok = fut_ok and fp is not None and fp.get("leverage") == 3 and fp.get("contract") == "0.1"
+        if not fut_ok: print("futures place debug", loc, fp, pg.locator(".tradebar [role=status]").all_inner_texts(), file=sys.stderr)
         if screens: pg.screenshot(path=f"{screens}/futures-{loc}.png")
+        pg.click(".tradebar .presets button >> nth=0"); pg.wait_for_timeout(40)
         pg.select_option(".topbar select.mode-market", "spot"); pg.wait_for_timeout(400)
         fut_ok = fut_ok and pg.locator(".chart-head h2").inner_text() == "BTC-USD"
         if not fut_ok: print("futures debug", loc, pg.locator(".chart-head h2").inner_text(), pg.locator(".pairtab.on").inner_text(), flush=True)

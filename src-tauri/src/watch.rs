@@ -89,7 +89,7 @@ async fn on_trades(app: &AppHandle, product: &str, trades: &[domain_types::Trade
     let (bi, qi) = st.incs_of(product);
     // the `;` ends the statement so the lock's temporary is dropped before `st` (Rust 2021 tail-expression rule)
     if let Ok(mut e) = st.engine.lock() {
-        let n = e.check_triggers(product, last, bi, qi, &bids, now_ms());
+        let n = e.check_triggers_book(product, last, bi, qi, &asks, &bids, now_ms());
         let c = e.check_clouds(product, last, &asks, &bids, now_ms());
         if n > 0 || c { st.save(&mut e); }
     };

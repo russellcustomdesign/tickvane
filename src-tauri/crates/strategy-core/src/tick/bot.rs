@@ -41,6 +41,16 @@ pub struct Env<'a> {
     pub active_total: usize,
     /// a detection made outside (combo, top of the market, new listing)
     pub external: Option<&'a Detect>,
+    /// this strategy today: net loss (USD, 0 when in profit) and losing trades in a row (for its own loss limits)
+    pub loss_today: f64,
+    pub loss_streak: u32,
+}
+
+/// The strategy's own loss limits (tab «Стопы»): no new entries for the rest of the day after losing
+/// `loss_limit_usd` (net) or after `loss_streak` losing trades in a row. 0 = off.
+pub fn loss_stop(s: &TickStrategy, env: &Env) -> bool {
+    let (lim, streak) = (s.num("loss_limit_usd"), s.num("loss_streak"));
+    (lim > 0.0 && env.loss_today >= lim) || (streak >= 1.0 && env.loss_streak as f64 >= streak)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -161,8 +171,9 @@ impl Bot {
         let mine = kept.len() + positions.len();
         let cap_pair = if s.flag("one_per_pair") { 1 } else { s.num("max_active") as usize };
         let trading = role == "trade";
-        if trading && (env.blocked || mine >= cap_pair || env.active_total >= s.num("max_active") as usize) {
-            self.waiting_for = if env.blocked { "blocked" } else { "max_active" };
+        let stopped = loss_stop(s, env);
+        if trading && (env.blocked || stopped || mine >= cap_pair || env.active_total >= s.num("max_active") as usize) {
+            self.waiting_for = if env.blocked { "blocked" } else if stopped { "loss_limit" } else { "max_active" };
             // the corridor's detector still runs to keep its order in place (it moves, it does not add)
             if s.ty != "corridor" { return out; }
         }
@@ -201,7 +212,7 @@ impl Bot {
             "signal" => out.push(Cmd::Signal { short: d.short, price: d.px, note: d.note.clone() }),
             _ if d.short && !env.can_short => out.push(Cmd::Signal { short: true, price: d.px, note: d.note.clone() }),
             _ => {
-                if env.blocked || mine >= cap_pair || env.active_total >= s.num("max_active") as usize { return out; }
+                if env.blocked || stopped || mine >= cap_pair || env.active_total >= s.num("max_active") as usize { return out; }
                 let n = s.num("orders_count").max(1.0) as usize;
                 let mut usd = s.num("order_size");
                 if let Some(cap) = d.size_cap { usd = usd.min(cap); }

@@ -393,3 +393,23 @@ fn grid_modes_and_busy_pair() {
     assert_eq!(b.waiting_for, "pair_busy");
     assert!(Bot::new().step(&s, &m, &env, &[], &[]).iter().any(|c| matches!(c, Cmd::Buy { .. })));
 }
+
+#[test]
+fn strategy_loss_limits_stop_new_entries_for_the_day() {
+    let s = strat("top", r#""order_size": 10, "loss_limit_usd": 5, "loss_streak": 3"#);
+    let mut m = TickMarket::new("X-USD");
+    feed(&mut m, T0, 20, 1.0, |_| 100.0);
+    let det = detect::Detect::at(false, 100.0, "top|pair=X-USD".into());
+    let env = Env { ctx: Ctx { btc: None, now: m.now }, external: Some(&det), ..Default::default() };
+    let buys = |e: &Env| Bot::new().step(&s, &m, e, &[], &[]).iter().any(|c| matches!(c, Cmd::Buy { .. }));
+    assert!(buys(&env));
+    assert!(buys(&Env { loss_today: 4.9, loss_streak: 2, ..env }));
+    // 5 USD lost today, or three losing trades in a row: no new entries
+    let mut b = Bot::new();
+    assert!(!b.step(&s, &m, &Env { loss_today: 5.0, ..env }, &[], &[]).iter().any(|c| matches!(c, Cmd::Buy { .. })));
+    assert_eq!(b.waiting_for, "loss_limit");
+    assert!(!buys(&Env { loss_streak: 3, ..env }));
+    // 0 = off
+    let off = strat("top", r#""order_size": 10"#);
+    assert!(Bot::new().step(&off, &m, &Env { loss_today: 1e6, loss_streak: 99, ..env }, &[], &[]).iter().any(|c| matches!(c, Cmd::Buy { .. })));
+}

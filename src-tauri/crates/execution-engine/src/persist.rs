@@ -25,13 +25,23 @@ pub fn save(e: &Engine) -> String {
         format!("{tag}\t{}\t{}\t{}\t{k}\t{p}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", o.id, o.product, o.side.as_str(), o.size, o.filled, o.notional, o.fees, o.status.as_str(), o.created_ms, o.queue_ahead,
             o.pos.map(|p| p.to_string()).unwrap_or_else(|| "-".into()), opt(&o.tp_pct), opt(&o.sl_pct), txt(&o.reason))
     };
-    for o in e.open_orders() { out.push(order("open", o)); }
+    for o in e.open_orders() {
+        out.push(order("open", o));
+        // futures terms of a resting order (an extra line: older readers skip it)
+        if let Some(f) = &o.fut { out.push(format!("ofut\t{}\t{}\t{}", o.id, f.lev, f.contract)); }
+    }
     for o in e.closed_orders() { out.push(order("closed", o)); }
     for f in e.fills() { out.push(format!("fill\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", f.order_id, f.product, f.side.as_str(), f.price, f.size, f.fee, f.liquidity.as_str(), f.ts_ms)); }
-    for p in e.positions() { out.push(format!("pos\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.cost, p.notional, p.opened_ms, opt(&p.tp), opt(&p.sl), p.realized, txt(&p.source))); }
+    for p in e.positions() {
+        out.push(format!("pos\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.cost, p.notional, p.opened_ms, opt(&p.tp), opt(&p.sl), p.realized, txt(&p.source)));
+        if let Some(f) = &p.fut { out.push(format!("pfut\t{}\t{}\t{}\t{}\t{}", p.id, if f.short { "short" } else { "long" }, f.margin, f.lev, f.contract)); }
+    }
     for c in e.clouds() { out.push(crate::cloud::save_line(c)); }
     for l in e.log().iter().rev().take(300).collect::<Vec<_>>().into_iter().rev() { out.push(format!("log\t{}\t{}\t{}\t{}", l.ts, txt(&l.kind), txt(&l.product), txt(&l.detail))); }
-    for p in e.closed_positions() { out.push(format!("posclosed\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.entry, p.exit, p.realized, p.opened_ms, p.closed_ms, txt(&p.reason), txt(&p.source))); }
+    for p in e.closed_positions() {
+        out.push(format!("posclosed\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.id, p.product, p.qty, p.entry, p.exit, p.realized, p.opened_ms, p.closed_ms, txt(&p.reason), txt(&p.source)));
+        if p.short { out.push(format!("cshort\t{}\t{}", p.id, p.closed_ms)); }
+    }
     out.join("\n") + "\n"
 }
 
@@ -52,6 +62,10 @@ pub fn load(text: &str) -> Result<Engine, String> {
     let mut log = vec![];
     let mut journal: Option<(u64, u64)> = None;
     let (mut clouds, mut next_cloud, mut max_open) = (vec![], 1u64, crate::cloud::VENUE_MAX_OPEN);
+    // futures lines refer to orders / positions by id: applied after everything is read
+    let mut ofut: std::collections::HashMap<u64, FutTerms> = Default::default();
+    let mut pfut: std::collections::HashMap<u64, FutPos> = Default::default();
+    let mut cshort: std::collections::HashSet<(u64, i64)> = Default::default();
     for line in lines {
         let f: Vec<&str> = line.split('\t').collect();
         match f.as_slice() {
@@ -76,19 +90,22 @@ pub fn load(text: &str) -> Result<Engine, String> {
                     _ => (None, None, None, String::new()), // written before positions existed
                 };
                 let o = Order { id: int(id)? as u64, product: product.to_string(), side: OrderSide::parse(side).ok_or("bad side")?, kind, size: dec(size)?, filled: dec(filled)?,
-                    notional: dec(notional)?, fees: dec(fee)?, status, created_ms: int(created)?, queue_ahead: dec(queue)?, pos, tp_pct, sl_pct, reason };
+                    notional: dec(notional)?, fees: dec(fee)?, status, created_ms: int(created)?, queue_ahead: dec(queue)?, pos, tp_pct, sl_pct, reason, fut: None };
                 if *tag == "open" { open.push(o) } else { closed.push(o) }
             }
+            ["ofut", id, lev, contract] => { ofut.insert(int(id)? as u64, FutTerms { lev: int(lev)? as u32, contract: dec(contract)? }); }
+            ["pfut", id, side, margin, lev, contract] => { pfut.insert(int(id)? as u64, FutPos { short: *side == "short", margin: dec(margin)?, lev: int(lev)? as u32, contract: dec(contract)? }); }
+            ["cshort", id, closed_ms] => { cshort.insert((int(id)? as u64, int(closed_ms)?)); }
             ["fill", id, product, side, price, size, fee, liq, ts] => fills.push(Fill {
                 order_id: int(id)? as u64, product: product.to_string(), side: OrderSide::parse(side).ok_or("bad side")?, price: dec(price)?, size: dec(size)?, fee: dec(fee)?,
                 liquidity: if *liq == "maker" { Liquidity::Maker } else { Liquidity::Taker }, ts_ms: int(ts)? }),
             // older files have no source column: those positions are manual
             ["pos", id, product, qty, cost, notional, opened, tp, sl, realized, rest @ ..] if rest.len() <= 1 => positions.push(Position {
                 id: int(id)? as u64, product: product.to_string(), qty: dec(qty)?, cost: dec(cost)?, notional: dec(notional)?, opened_ms: int(opened)?, tp: odec(tp)?, sl: odec(sl)?, realized: dec(realized)?,
-                source: rest.first().map(|x| text_of(x)).filter(|x| !x.is_empty()).unwrap_or_else(|| "manual".into()) }),
+                source: rest.first().map(|x| text_of(x)).filter(|x| !x.is_empty()).unwrap_or_else(|| "manual".into()), fut: None }),
             ["posclosed", id, product, qty, entry, exit, realized, opened, closed_ms, reason, rest @ ..] if rest.len() <= 1 => closed_pos.push(ClosedPosition {
                 id: int(id)? as u64, product: product.to_string(), qty: dec(qty)?, entry: dec(entry)?, exit: dec(exit)?, realized: dec(realized)?, opened_ms: int(opened)?, closed_ms: int(closed_ms)?, reason: text_of(reason),
-                source: rest.first().map(|x| text_of(x)).filter(|x| !x.is_empty()).unwrap_or_else(|| "manual".into()) }),
+                source: rest.first().map(|x| text_of(x)).filter(|x| !x.is_empty()).unwrap_or_else(|| "manual".into()), short: false }),
             _ => {}
         }
     }
@@ -97,11 +114,14 @@ pub fn load(text: &str) -> Result<Engine, String> {
         next_pos = 1;
         for (p, l) in &lots {
             if l.qty > Decimal::ZERO {
-                positions.push(Position { id: next_pos, product: p.clone(), qty: l.qty, cost: l.cost, notional: l.cost, opened_ms: 0, tp: None, sl: None, realized: Decimal::ZERO, source: "manual".into() });
+                positions.push(Position { id: next_pos, product: p.clone(), qty: l.qty, cost: l.cost, notional: l.cost, opened_ms: 0, tp: None, sl: None, realized: Decimal::ZERO, source: "manual".into(), fut: None });
                 next_pos += 1;
             }
         }
     }
+    for o in open.iter_mut() { o.fut = ofut.remove(&o.id); }
+    for p in positions.iter_mut() { p.fut = pfut.remove(&p.id); }
+    for c in closed_pos.iter_mut() { c.short = cshort.contains(&(c.id, c.closed_ms)); }
     let n = log.len() as u64;
     let mut e = Engine::restore(fees, start, bal, lots, open, closed, fills, next, (positions, closed_pos, next_pos, merge), risk, log);
     // accounts saved before the journal existed: the kept history goes into the journal once

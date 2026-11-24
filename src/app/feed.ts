@@ -137,6 +137,8 @@ export interface ProductRow {
   price: string | null; change_pct: string | null; volume: string | null; quote_inc: string | null; base_inc: string | null;
   /** "spot" or "futures" (US perpetual-style futures); futures: base units per contract, last funding rate */
   market?: Market; contract_size?: string | null; funding_rate?: string | null;
+  /** futures: highest leverage the venue allows (null when the product does not say) */
+  max_lev?: number | null;
 }
 export type Market = "spot" | "futures";
 /** Coinbase US futures ids end with -CDE (Coinbase Derivatives Exchange), e.g. BIP-20DEC30-CDE. */

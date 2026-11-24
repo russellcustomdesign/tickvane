@@ -13,6 +13,22 @@ export function baseSize(quoteAmount: number, price: number, baseInc: string): s
   return floorTo(quoteAmount / price, baseInc);
 }
 
+/** Futures: contracts for `margin` (the order size, money of the account) at `leverage`: value = margin × leverage,
+ * one contract is worth price × contract size. Floored to whole contracts (or the size step). "0" when too small. */
+export function futContracts(margin: number, leverage: number, price: number, contract: number, sizeInc: string): string {
+  if (!(margin > 0) || !(leverage >= 1) || !(price > 0) || !(contract > 0)) return "0";
+  return floorTo((margin * leverage) / (price * contract), sizeInc || "1");
+}
+/** Futures: smallest order size (margin) that buys one contract at `leverage`. */
+export function futMinMargin(leverage: number, price: number, contract: number): number {
+  return leverage >= 1 && price > 0 && contract > 0 ? (price * contract) / leverage : 0;
+}
+/** Leverage to use: the saved one for the pair, else 5×, never above the venue's maximum. */
+export function pickLeverage(saved: number | undefined, max: number | null | undefined): number {
+  const top = Math.max(1, Math.floor(max ?? 10));
+  return Math.max(1, Math.min(top, Math.round(saved ?? Math.min(5, top))));
+}
+
 /** Open order of `side` on `product` nearest to `price` (the one a "move" hotkey moves). */
 export function nearestOrder<T extends { product: string; side: string; price: string | null }>(orders: T[], product: string, side: "buy" | "sell", price: number): T | null {
   let best: T | null = null, dist = Infinity;
