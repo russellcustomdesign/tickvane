@@ -2,8 +2,9 @@
 export interface AiConfig { kind: "anthropic" | "openai"; base_url: string; model: string; max_tokens: number; price_in: number; price_out: number; daily_limit_usd: number; max_rounds: number }
 export interface AiUsage { day: number; usd: number; calls: number; tokens_in: number; tokens_out: number }
 /** role: user | assistant | tool | error; tool calls carry the tool name, its arguments and a short result */
-export interface AiItem { role: "user" | "assistant" | "tool" | "error"; text: string; tool: string; args: string; ok: boolean; at: number }
-export interface AiStateJson { busy: boolean; config: AiConfig; has_key: boolean; usage: AiUsage; items: AiItem[] }
+/** role "ask": a change the AI waits to be allowed (ask = its number; buttons while it equals AiStateJson.ask). */
+export interface AiItem { role: "user" | "assistant" | "tool" | "error" | "ask"; text: string; tool: string; args: string; ok: boolean; at: number; ask?: number }
+export interface AiStateJson { busy: boolean; config: AiConfig; has_key: boolean; usage: AiUsage; ask?: number | null; items: AiItem[] }
 
 /** Quick choices: the address and a model to start from (the model can be changed). */
 export const PRESETS: { label: string; kind: AiConfig["kind"]; base_url: string; model: string }[] = [

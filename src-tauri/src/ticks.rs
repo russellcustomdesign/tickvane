@@ -136,7 +136,11 @@ pub fn ai_run(app: &AppHandle, id: &str, on: bool) -> Result<String, String> {
     let s = TickStrategy::parse(&text)?;
     let st = app.try_state::<TickState>().ok_or("no state")?;
     let mut g = st.inner.lock().map_err(|_| "busy")?;
-    if on { g.ai_ids.insert(id.to_string()); } else { g.ai_ids.remove(id); g.owner_ids.retain(|x| x != id); }
+    // the AI stops only what it started; the owner's running strategies are the owner's to stop
+    if !on && !g.ai_ids.contains(id) && g.owner_ids.iter().any(|x| x == id) {
+        return Err(format!("{id} was started by the owner: only the owner stops it (tell the owner why it should stop)"));
+    }
+    if on { g.ai_ids.insert(id.to_string()); } else { g.ai_ids.remove(id); }
     configure(app, &mut g)?;
     let runs = g.enabled.iter().any(|x| x.id == id);
     let (rt, _) = crate::runtime::running(app);

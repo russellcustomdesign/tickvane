@@ -70,6 +70,19 @@ export function AiPane({ timeZone }: { timeZone: string }) {
         <pre className="mono small">{x.text}</pre>
       </details>
     );
+    if (x.role === "ask") {
+      const open = st?.ask != null && st.ask === x.ask;
+      return (
+        <div key={i} className={`ai-ask ${open ? "open" : ""}`}>
+          <div><span className="muted small">{tm(x.at)}</span> ✋ <b>{t("ai.ask.title")}</b> <b className="mono">{x.tool}</b></div>
+          <pre className="mono small">{x.args}</pre>
+          {open ? <div className="row">
+            <button type="button" className="primary small ai-ask-yes" onClick={() => void invoke("ai_approve", { n: x.ask, yes: true }).then(read)}>✓ {t("ai.ask.yes")}</button>
+            <button type="button" className="ghost small ai-ask-no" onClick={() => void invoke("ai_approve", { n: x.ask, yes: false }).then(read)}>✕ {t("ai.ask.no")}</button>
+          </div> : <span className="muted small">{t("ai.ask.answered")}</span>}
+        </div>
+      );
+    }
     if (x.role === "error") { const [code, ...rest] = x.text.split(": "); return <p key={i} className="ai-msg ai-error down">{t(aiErrorKey(code))}{rest.length ? <span className="muted small"> — {rest.join(": ")}</span> : null}</p>; }
     return <div key={i} className={`ai-msg ai-${x.role}`}><span className="muted small">{tm(x.at)}</span><div className="ai-text">{x.text}</div></div>;
   };

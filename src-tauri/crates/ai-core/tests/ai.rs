@@ -26,7 +26,7 @@ fn anthropic_request_and_reply() {
     let body = request_body(&cfg(Kind::Anthropic), "sys", &convo(), &TOOLS[..1]);
     let j = strategy_core::json::parse(&body).unwrap();
     assert_eq!(j.str("system"), Some("sys"));
-    assert_eq!(j.arr("tools")[0].str("name"), Some("market_overview"));
+    assert_eq!(j.arr("tools")[0].str("name"), Some("app_guide"));
     assert!(j.arr("tools")[0].get("input_schema").is_some());
     let m = j.arr("messages");
     assert_eq!(m[1].arr("content")[1].str("type"), Some("tool_use"));
@@ -80,4 +80,18 @@ fn tools_have_valid_schemas_and_clip() {
     for t in TOOLS { assert!(strategy_core::json::parse(t.schema).is_ok(), "{}", t.name); }
     assert_eq!(clip("абвгд", 3), "абв… [cut: 2 more characters]");
     assert_eq!(clip("ok", 3), "ok");
+}
+
+#[test]
+fn guide_has_every_section_of_the_tool() {
+    let ids: Vec<&str> = ai_core::guide_sections().iter().map(|x| x.0).collect();
+    for id in ["rules", "about", "screens", "trading", "strategies", "candle", "filters", "ai", "stubs", "files", "workflow", "local"] {
+        assert!(ids.contains(&id), "{id}");
+        assert!(ai_core::guide(id).starts_with(&format!("## {id} ")), "{id}");
+    }
+    let spec = ai_core::TOOLS.iter().find(|t| t.name == "app_guide").unwrap();
+    for id in &ids { assert!(spec.schema.contains(&format!("\"{id}\"")), "schema lacks {id}"); }
+    let idx = ai_core::guide("");
+    assert!(idx.contains("Sections:") && idx.contains("## rules") && idx.contains("- workflow:"));
+    assert!(ai_core::guide("nope").starts_with("No section"));
 }

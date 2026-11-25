@@ -42,7 +42,7 @@ fn main() {
             tauri::async_runtime::spawn(scanner::run(app.handle().clone()));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![ai::ai_models, strata::strata_run, ai::ai_state, ai::ai_config_set, ai::ai_send, ai::ai_stop, ai::ai_clear, tickhist::tick_history_set, record::record_favorites, feed::start_feed, feed::stop_feed, feed::venues, feed::set_book_step, feed::set_chart_mode, feed::products,
+        .invoke_handler(tauri::generate_handler![ai::ai_models, ai::ai_approve, strata::strata_run, ai::ai_state, ai::ai_config_set, ai::ai_send, ai::ai_stop, ai::ai_clear, tickhist::tick_history_set, record::record_favorites, feed::start_feed, feed::stop_feed, feed::venues, feed::set_book_step, feed::set_chart_mode, feed::products,
             settings::settings_read, settings::settings_write, settings::settings_backup, settings::settings_dir,
             demo::demo_state, demo::demo_place, demo::demo_cancel, demo::demo_cancel_all, demo::demo_cloud_add, demo::demo_cloud_cancel, demo::demo_reset, demo::demo_move, demo::demo_panic,
             demo::demo_close_position, demo::demo_set_tpsl, demo::demo_merge, demo::demo_set_merge, demo::demo_split, demo::demo_set_risk,

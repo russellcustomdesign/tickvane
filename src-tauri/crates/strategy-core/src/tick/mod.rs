@@ -4,7 +4,6 @@
 //! reads it through `schema_json()`.
 pub mod bot;
 pub mod detect;
-pub mod emaf;
 pub mod market;
 
 use crate::json::{self, Json};
@@ -60,7 +59,6 @@ pub const PARAMS: &[Param] = &[
     n("sell", "price_down_s", 0.0, 86_400.0, 0.0, ALL),
     n("sell", "price_down_pct", 0.0, 50.0, 0.2, ALL),
     n("sell", "price_down_min", -50.0, 1000.0, 0.0, ALL),
-    t("sell", "sell_ema", "", ALL),
     // stops
     n("stops", "stop_pct", 0.0, 99.0, 2.0, ALL),
     n("stops", "time_stop_s", 0.0, 86_400.0, 0.0, ALL),
@@ -273,8 +271,6 @@ impl TickStrategy {
     }
     /// Cross-parameter checks.
     fn check(&self) -> Result<(), String> {
-        let f = self.text("sell_ema");
-        if !f.trim().is_empty() { emaf::parse(f).map_err(|e| format!("sell_ema: {e}"))?; }
         if self.ty == "corridor" && self.num("cor_price_min") >= self.num("cor_price") { return Err("cor_price_min must be below cor_price".into()); }
         if self.ty == "combo" && (self.text("combo_start").is_empty() || self.text("combo_end").is_empty()) { return Err("combo: choose the start and end strategies".into()); }
         if self.ty == "combo" && self.num("combo_delay_max") < self.num("combo_delay_min") { return Err("combo: max delay below min delay".into()); }

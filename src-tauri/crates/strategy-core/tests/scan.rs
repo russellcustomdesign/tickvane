@@ -106,3 +106,69 @@ fn filters_parse_and_pass() {
     assert!(passes(&big[0], &st, Some(&m), 61_000));
     assert!(!passes(&big[0], &st, None, 61_000));
 }
+
+#[test]
+fn filter_market_spot_or_futures() {
+    use strategy_core::scan::{filters_json, parse_filters};
+    let fs = parse_filters(r#"[{"id":"a","name":"A","conds":[]},{"id":"b","name":"B","market":"futures","conds":[{"f":"vol24","op":">","v":1}]}]"#).unwrap();
+    assert!(!fs[0].futures && fs[1].futures, "no market = spot");
+    let out = filters_json(&fs);
+    assert!(out.contains("\"market\":\"spot\"") && out.contains("\"market\":\"futures\""));
+    assert_eq!(parse_filters(&out).unwrap(), fs);
+}
+
+#[test]
+fn order_flow_delta_share_absorption_whales() {
+    use strategy_core::scan::{ext, Around, Flow, LiveSeries, C};
+    let mut f = Flow::default();
+    // 6 minutes: the price stands at 100; each 10 s a buy of 30 000 (up-tick) and a sell of 10 000 (down-tick)
+    let t0 = 1_000_000_000_000i64;
+    for k in 0..36 {
+        let t = t0 + k * 10_000;
+        f.on_trade(t, 100.01, 300.0);
+        f.on_trade(t + 1, 100.0, 100.0);
+    }
+    let now = t0 + 360_000;
+    let (b, s, n, big) = f.window(now, 300_000).unwrap();
+    assert!((b - s - 600_000.0).abs() < 1_000.0, "delta 5m ≈ +600k: {b} {s}");
+    assert_eq!(n, 60);
+    assert!(big > 0.0 && f.window(now, 3_600_000).is_none(), "1 hour not seen yet");
+    let mut ls = LiveSeries::default();
+    let one: Vec<C> = (0..10).map(|i| C { t: t0 - 60_000 * 4 + i * 60_000, o: 100.0, h: 100.01, l: 100.0, c: 100.0, v: 400.0 }).collect();
+    ls.seed(0, &one);
+    ls.last_px = 100.0;
+    let e = ext(&ls, Some(&f), &Around { btc: None, breadth: Some(60.0), spread: None, fut: None, spot_px: None }, now);
+    assert!((e.get("bsh5m").unwrap() - 75.0).abs() < 0.5);
+    assert!((e.get("abs5m").unwrap() - 50.0).abs() < 1.0, "price still, 75 % buys → absorption +50");
+    assert_eq!(e.get("whl5m").map(|x| x.round()), Some(100.0), "every trade here is 10 000 or more");
+    assert_eq!(e.get("brd1h"), Some(60.0));
+}
+
+#[test]
+fn volatility_levels_and_market_link() {
+    use strategy_core::scan::{atr_pct, corr_beta, poc, realized_vol, vwap, C};
+    let bars: Vec<C> = (0..300).map(|i| { let c = 100.0 + (i as f64 * 0.3).sin(); C { t: i * 60_000, o: c, h: c + 0.2, l: c - 0.2, c, v: 10.0 } }).collect();
+    assert!(realized_vol(&bars, 60).unwrap() > 0.1);
+    assert!(atr_pct(&bars, 14).unwrap() > 0.3);
+    assert!((vwap(&bars, 0).unwrap() - 100.0).abs() < 0.2);
+    assert!((poc(&bars, 0, 100.0).unwrap() - 100.0).abs() < 1.2);
+    let twice: Vec<C> = bars.iter().map(|b| C { c: 100.0 + (b.c - 100.0) * 2.0, ..*b }).collect();
+    let (c, beta) = corr_beta(&twice, &bars, 300 * 60_000, 60).unwrap();
+    assert!(c > 0.99 && (beta - 2.0).abs() < 0.1, "{c} {beta}");
+}
+
+#[test]
+fn extra_fields_in_filters_and_futures_oi() {
+    use strategy_core::scan::{parse_filters, passes_x, Ext, FutInfo, Stats};
+    let fs = parse_filters(r#"[{"id":"a","name":"A","conds":[{"f":"abs5m","op":">","v":30},{"f":"oi1h","op":">","v":5}]}]"#).unwrap();
+    assert_eq!(fs[0].conds.len(), 2, "extra fields are filter fields");
+    let mut e = Ext::default();
+    e.set("abs5m", Some(40.0));
+    assert!(!passes_x(&fs[0], &Stats::default(), None, &e, 0), "oi1h unknown");
+    let mut fi = FutInfo::default();
+    fi.on_list(0, Some(0.0001), Some(1000.0), 0.01, 60_000.0);
+    fi.on_list(3_600_000, Some(0.0001), Some(1100.0), 0.01, 60_000.0);
+    assert!((fi.oi_1h(3_600_000).unwrap() - 10.0).abs() < 1e-9);
+    e.set("oi1h", fi.oi_1h(3_600_000));
+    assert!(passes_x(&fs[0], &Stats::default(), None, &e, 0));
+}

@@ -550,3 +550,10 @@ button.manual-off:hover { color: var(--text); }
 .ai-strata summary { cursor: pointer; }
 .ai-strata .row { margin-top: 6px; }
 .strata-log { max-height: 160px; overflow: auto; white-space: pre-wrap; background: var(--bg); padding: 6px; border-radius: 4px; }
+.ai-ask { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.ai-ask.open { border-color: var(--accent, #4c8dff); }
+.ai-ask pre { max-height: 160px; overflow: auto; white-space: pre-wrap; margin: 4px 0; }
+.book-stats { padding: 3px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.5; }
+.book-ev.pulled { color: var(--warn, #e0a030); }
+.book-ev.eaten { color: var(--ink); }
+.book-ev.iceberg { color: var(--accent, #4c8dff); }

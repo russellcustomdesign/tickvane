@@ -38,7 +38,15 @@ struct Inner {
     /// what the window shows: {"role","text","tool","args","ok","at"}
     view: Vec<String>,
     lang: String,
+    /// a change waiting for the owner: (number, decision); every change goes through the owner (owner 2026-11-24)
+    ask: Option<(u64, Option<bool>)>,
+    ask_seq: u64,
 }
+
+/// How long a change waits for the owner's answer.
+const ASK_WAIT_MS: i64 = 30 * 60_000;
+/// Files the AI never writes: its own audit trail and spend counter.
+const NO_WRITE: &[&str] = &["ai-audit.jsonl", "ai-usage.json"];
 
 fn now_ms() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 
@@ -86,7 +94,50 @@ fn view_item(role: &str, text: &str, tool: &str, args: &str, ok: bool) -> String
 
 fn state_json(g: &Inner, busy: bool) -> String {
     let cfg = g.cfg.clone().unwrap_or_default();
-    format!("{{\"busy\":{},\"config\":{},\"has_key\":{},\"usage\":{},\"items\":[{}]}}", busy, cfg.to_json(), key_get().is_some(), g.usage.today(now_ms()).to_json(), g.view.join(","))
+    let ask = match g.ask { Some((n, None)) => n.to_string(), _ => "null".into() };
+    format!("{{\"busy\":{},\"config\":{},\"has_key\":{},\"usage\":{},\"ask\":{},\"items\":[{}]}}", busy, cfg.to_json(), key_get().is_some(), g.usage.today(now_ms()).to_json(), ask, g.view.join(","))
+}
+
+/// The owner's answer to a change the AI asked for.
+#[tauri::command]
+pub fn ai_approve(st: State<'_, AiState>, n: u64, yes: bool) -> Result<(), String> {
+    let mut g = st.inner.lock().map_err(|_| "busy")?;
+    match g.ask { Some((m, None)) if m == n => { g.ask = Some((n, Some(yes))); Ok(()) } _ => Err("no such request".into()) }
+}
+
+/// Tools that change something: they run only after the owner allows them in the chat.
+fn is_change(name: &str, args: &str) -> bool {
+    match name {
+        "strategy_save" | "strategy_run" | "file_write" => true,
+        "filters" => json::parse(args).ok().is_some_and(|j| j.get("save").is_some()),
+        _ => false,
+    }
+}
+
+/// Ask the owner and wait for the answer. Ok(()) = allowed.
+async fn ask_owner(app: &AppHandle, name: &str, args: &str) -> Result<(), String> {
+    let st = app.try_state::<AiState>().ok_or("no state")?;
+    let n = {
+        let mut g = st.inner.lock().map_err(|_| "busy")?;
+        g.ask_seq += 1;
+        let n = g.ask_seq;
+        g.ask = Some((n, None));
+        g.view.push(format!("{{\"role\":\"ask\",\"text\":\"\",\"tool\":{},\"args\":{},\"ok\":true,\"at\":{},\"ask\":{}}}", esc(name), esc(&clip(args, 4_000)), now_ms(), n));
+        n
+    };
+    let start = now_ms();
+    let answer = loop {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if st.stop.load(Ordering::SeqCst) { break None; }
+        if now_ms() - start > ASK_WAIT_MS { break None; }
+        if let Ok(g) = st.inner.lock() { if let Some((m, Some(y))) = g.ask { if m == n { break Some(y); } } }
+    };
+    if let Ok(mut g) = st.inner.lock() { g.ask = None; }
+    match answer {
+        Some(true) => Ok(()),
+        Some(false) => Err("the owner declined this change: do not repeat it; ask what to change instead".into()),
+        None => Err("no answer from the owner (stopped or 30 minutes passed): the change was not made".into()),
+    }
 }
 
 #[tauri::command]
@@ -185,7 +236,9 @@ async fn run(app: &AppHandle) -> Result<(), AiError> {
         if calls.is_empty() { return Ok(()); }
         let mut results = vec![];
         for (id, name, args) in calls {
-            let r = exec(app, &data, &name, &args).await;
+            let r = if is_change(&name, &args) {
+                match ask_owner(app, &name, &args).await { Ok(()) => exec(app, &data, &name, &args).await, Err(e) => Err(e) }
+            } else { exec(app, &data, &name, &args).await };
             let (ok, out) = match r { Ok(s) => (true, s), Err(e) => (false, e) };
             audit(app, &name, &args, ok, &out);
             if let Ok(mut g) = st.inner.lock() { g.view.push(view_item("tool", &clip(&out, 400), &name, &args, ok)); }
@@ -253,10 +306,27 @@ async fn exec(app: &AppHandle, client: &reqwest::Client, name: &str, args: &str)
             let n = num("depth", 1.0, 50.0, 20.0) as usize;
             let (asks, bids) = crate::runtime::book(app, &p, Some(client)).await.ok_or("no book")?;
             let lv = |v: &[(domain_types::Decimal, domain_types::Decimal)]| v.iter().take(n).map(|(a, b)| format!("[{},{}]", f(a), f(b))).collect::<Vec<_>>().join(",");
-            Ok(format!("{{\"product\":{},\"asks\":[{}],\"bids\":[{}]}}", esc(&p), lv(&asks), lv(&bids)))
+            // depth within ±0.5 % / ±1 % of the mid and the slippage of market orders of 100 / 1 000 / 10 000 (quote)
+            let fl = |v: &[(domain_types::Decimal, domain_types::Decimal)]| v.iter().map(|(a, b)| (f(a), f(b))).collect::<Vec<(f64, f64)>>();
+            let (a, b) = (fl(&asks), fl(&bids));
+            let mult = if adapter_coinbase_public::is_futures(&p) { j.num("contract_size").unwrap_or(1.0) } else { 1.0 };
+            let mid = match (a.first(), b.first()) { (Some(x), Some(y)) => (x.0 + y.0) / 2.0, _ => 0.0 };
+            let within = |v: &[(f64, f64)], pct: f64| v.iter().filter(|(px, _)| (px / mid - 1.0).abs() * 100.0 <= pct).map(|(px, q)| px * q * mult).sum::<f64>();
+            let slip = |v: &[(f64, f64)], quote: f64| -> String {
+                let (mut left, mut base) = (quote, 0.0);
+                for (px, q) in v { let take = left.min(px * q * mult); base += take / px; left -= take; if left <= 1e-9 { break; } }
+                if left > 1e-9 || base <= 0.0 || v.is_empty() { "null".into() } else { format!("{:.4}", (quote / base / v[0].0 - 1.0).abs() * 100.0) }
+            };
+            let stats = if mid > 0.0 { format!(",\"mid\":{mid},\"spread_pct\":{:.4},\"depth_quote\":{{\"bid_0_5pct\":{:.0},\"ask_0_5pct\":{:.0},\"bid_1pct\":{:.0},\"ask_1pct\":{:.0}}},\"slippage_pct\":{{\"buy_100\":{},\"buy_1000\":{},\"buy_10000\":{},\"sell_100\":{},\"sell_1000\":{},\"sell_10000\":{}}},\"note\":\"depth and slippage from the levels returned by the venue (deeper books may hold more)\"",
+                (a[0].0 - b[0].0) / mid * 100.0, within(&b, 0.5), within(&a, 0.5), within(&b, 1.0), within(&a, 1.0), slip(&a, 100.0), slip(&a, 1000.0), slip(&a, 10000.0), slip(&b, 100.0), slip(&b, 1000.0), slip(&b, 10000.0)) } else { String::new() };
+            Ok(format!("{{\"product\":{},\"asks\":[{}],\"bids\":[{}]{}}}", esc(&p), lv(&asks), lv(&bids), stats))
         }
         "account" => account(app),
-        "strategy_types" => Ok(strategy_core::tick::schema_json()),
+        "app_guide" => Ok(ai_core::guide(arg(&j, "section").unwrap_or(""))),
+        "file_list" => file_list(app, arg(&j, "path").unwrap_or("")),
+        "file_read" => file_read(app, arg(&j, "path").unwrap_or(""), num("offset", 0.0, 1e9, 0.0) as usize, num("limit", 1.0, 1000.0, 200.0) as usize),
+        "file_write" => file_write(app, arg(&j, "path").unwrap_or(""), j.str("content").unwrap_or("")),
+        "strategy_types" => Ok(types_with_help()),
         "strategies_list" => strategies_list(app),
         "strategy_get" => {
             let id = arg(&j, "id").ok_or("id")?;
@@ -267,15 +337,20 @@ async fn exec(app: &AppHandle, client: &reqwest::Client, name: &str, args: &str)
             let s = j.get("strategy").ok_or("strategy")?;
             let mut obj = match s { Json::Obj(m) => m.clone(), _ => return Err("strategy must be an object".into()) };
             obj.insert("kind".into(), Json::Str("tick".into()));
-            if obj.get("id").and_then(|v| if let Json::Str(s) = v { Some(s.trim().to_string()) } else { None }).filter(|s| !s.is_empty()).is_none() {
-                obj.insert("id".into(), Json::Str(format!("ai-{}", now_ms())));
-            }
+            // the owner's strategies are never overwritten: an id that is not the AI's becomes an "ai-" copy
+            let given = obj.get("id").and_then(|v| if let Json::Str(s) = v { Some(s.trim().to_string()) } else { None }).filter(|s| !s.is_empty());
+            let id = ai_id(given.as_deref());
+            let dir = crate::strategy::dir(app)?;
+            let copied = given.as_deref().is_some_and(|g| g != id && dir.join(format!("{g}.json")).exists());
+            obj.insert("id".into(), Json::Str(id));
+            let name = obj.get("name").and_then(|v| if let Json::Str(s) = v { Some(s.trim().to_string()) } else { None }).unwrap_or_default();
+            if !name.starts_with("AI:") { obj.insert("name".into(), Json::Str(format!("AI: {}", if name.is_empty() { "strategy" } else { &name }))); }
             let text = ai_core::to_json(&Json::Obj(obj));
             TickStrategy::parse(&text)?;
             let out = crate::strategy::strategy_save(app.clone(), text)?;
             let line = format!("{} AI saved {}", iso(now_ms()), TickStrategy::parse(&out).map(|s| format!("{} «{}»", s.id, s.name)).unwrap_or_default());
             let _ = crate::strategy::strategy_changes_add(app.clone(), vec![line]);
-            Ok(out)
+            Ok(if copied { format!("{{\"note\":\"{} is the owner's strategy and was not changed; your version is saved as a copy with the id below\",\"saved\":{out}}}", given.unwrap_or_default()) } else { out })
         }
         "strategy_run" => {
             let id = arg(&j, "id").ok_or("id")?.to_string();
@@ -283,7 +358,13 @@ async fn exec(app: &AppHandle, client: &reqwest::Client, name: &str, args: &str)
         }
         "reports" => reports(app, arg(&j, "strategy"), num("limit", 1.0, 300.0, 50.0) as usize),
         "filters" => match j.get("save") {
-            Some(f @ Json::Obj(_)) => crate::scanner::ai_filter_save(app, &ai_core::to_json(f)),
+            Some(Json::Obj(f)) => {
+                // the owner's filters are never overwritten: the AI's filters have ids "ai-…"
+                let mut f = f.clone();
+                let id = ai_id(f.get("id").and_then(|v| if let Json::Str(s) = v { Some(s.as_str()) } else { None }));
+                f.insert("id".into(), Json::Str(id));
+                crate::scanner::ai_filter_save(app, &ai_core::to_json(&Json::Obj(f)))
+            }
             _ => Ok(crate::scanner::ai_filters(app)),
         },
         "journal" => {
@@ -295,6 +376,85 @@ async fn exec(app: &AppHandle, client: &reqwest::Client, name: &str, args: &str)
         }
         _ => Err(format!("unknown tool {name}")),
     }
+}
+
+/// A path inside the Tickvane data folder (relative, no "..", no drive or root).
+fn data_path(app: &AppHandle, rel: &str) -> Result<std::path::PathBuf, String> {
+    let rel = rel.trim().replace('\\', "/");
+    let rel = rel.trim_start_matches("./");
+    if rel.starts_with('/') || rel.contains(':') || rel.split('/').any(|p| p == "..") { return Err("path must be inside the Tickvane data folder (relative, no ..)".into()); }
+    let base = tv_dir(app).ok_or("no data folder")?;
+    Ok(if rel.is_empty() { base } else { base.join(rel) })
+}
+
+fn file_list(app: &AppHandle, rel: &str) -> Result<String, String> {
+    let dir = data_path(app, rel)?;
+    let mut rows = vec![];
+    for e in std::fs::read_dir(&dir).map_err(|e| format!("{rel}: {e}"))?.flatten().take(500) {
+        let m = e.metadata().ok();
+        let dirq = m.as_ref().is_some_and(|m| m.is_dir());
+        let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
+        let at = m.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+        rows.push(format!("{{\"name\":{},\"dir\":{},\"bytes\":{},\"modified\":{}}}", esc(&e.file_name().to_string_lossy()), dirq, size, esc(&iso(at))));
+    }
+    rows.sort();
+    Ok(format!("{{\"folder\":{},\"entries\":[{}]}}", esc(if rel.is_empty() { "." } else { rel }), rows.join(",")))
+}
+
+fn file_read(app: &AppHandle, rel: &str, offset: usize, limit: usize) -> Result<String, String> {
+    if rel.is_empty() { return Err("path".into()); }
+    let p = data_path(app, rel)?;
+    let bytes = std::fs::read(&p).map_err(|e| format!("{rel}: {e}"))?;
+    let Ok(text) = String::from_utf8(bytes.clone()) else { return Ok(format!("{{\"path\":{},\"binary\":true,\"bytes\":{}}}", esc(rel), bytes.len())) };
+    let lines: Vec<&str> = text.lines().collect();
+    let part = lines.iter().skip(offset).take(limit).copied().collect::<Vec<_>>().join("\n");
+    Ok(format!("{{\"path\":{},\"lines_total\":{},\"from_line\":{},\"lines\":{},\"text\":{}}}", esc(rel), lines.len(), offset, lines.len().saturating_sub(offset).min(limit), esc(&part)))
+}
+
+/// Write a text file of the data folder (only after the owner allowed it); the old file is kept as name.bak-<ms>.
+fn file_write(app: &AppHandle, rel: &str, content: &str) -> Result<String, String> {
+    if rel.is_empty() { return Err("path".into()); }
+    let p = data_path(app, rel)?;
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if NO_WRITE.contains(&name.as_str()) { return Err(format!("{name} is the AI's own record and cannot be written")); }
+    if content.len() > 1_000_000 { return Err("content above 1 MB".into()); }
+    if let Some(d) = p.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+    let mut backup = String::new();
+    if p.exists() {
+        let b = p.with_file_name(format!("{name}.bak-{}", now_ms()));
+        std::fs::copy(&p, &b).map_err(|e| format!("backup: {e}"))?;
+        backup = b.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    }
+    std::fs::write(&p, content).map_err(|e| e.to_string())?;
+    Ok(format!("{{\"written\":{},\"bytes\":{},\"backup\":{},\"note\":\"files the program keeps in memory (demo account, settings) may be rewritten by it; restart Tickvane to load a changed file\"}}", esc(rel), content.len(), esc(&backup)))
+}
+
+/// An id the AI may write: "ai-…" as given, another id gets the prefix (so it never replaces the owner's), none: a new one.
+fn ai_id(given: Option<&str>) -> String {
+    let clean: String = given.unwrap_or("").trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+    if clean.is_empty() { format!("ai-{}", now_ms()) } else if clean.starts_with("ai-") { clean } else { format!("ai-{clean}") }
+}
+
+/// The parameter table with each parameter's label and hint and each type's description from the English catalog,
+/// so any model knows what a setting does.
+fn types_with_help() -> String {
+    static EN: &str = include_str!("../../src/blocks/localization/locales/en-US.json");
+    let cat = json::parse(EN).unwrap_or(Json::Null);
+    let mut help = vec![];
+    let mut types = vec![];
+    if let Json::Obj(m) = &cat {
+        for (k, v) in m {
+            let Json::Str(v) = v else { continue };
+            if let Some(key) = k.strip_prefix("tick.h.") {
+                let label = m.get(&format!("tick.p.{key}")).and_then(|x| if let Json::Str(x) = x { Some(x.as_str()) } else { None }).unwrap_or("");
+                help.push(format!("{}:{}", esc(key), esc(&format!("{label} — {v}"))));
+            } else if let Some(ty) = k.strip_prefix("tick.type.").and_then(|r| r.strip_suffix(".desc")) {
+                let name = m.get(&format!("tick.type.{ty}")).and_then(|x| if let Json::Str(x) = x { Some(x.as_str()) } else { None }).unwrap_or("");
+                types.push(format!("{}:{}", esc(ty), esc(&format!("{name} — {v}"))));
+            }
+        }
+    }
+    format!("{{\"params\":{},\"help\":{{{}}},\"types\":{{{}}}}}", strategy_core::tick::schema_json(), help.join(","), types.join(","))
 }
 
 async fn get(client: &reqwest::Client, url: String) -> Result<String, String> {

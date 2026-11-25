@@ -126,6 +126,8 @@ with sync_playwright() as p:
         book_rows = pg.locator(".bids .book-row").count()
         asks_box = pg.locator(".asks").bounding_box(); best_ask = pg.locator(".asks .book-row").first.bounding_box()
         book_ok = book_rows == 100 and abs((asks_box["y"] + asks_box["height"]) - (best_ask["y"] + best_ask["height"])) < 2 and pg.locator(".book-row.big").count() >= 1
+        book_ok = book_ok and pg.locator(".book-stats").count() == 1 and "±0" in pg.locator(".book-stats").inner_text()
+        if not book_ok: print("book stats debug", loc, pg.locator(".book-stats").count(), file=sys.stderr)
         pg.locator(".bids").hover(); pg.mouse.wheel(0, 600); pg.wait_for_timeout(60)
         book_ok = book_ok and pg.evaluate("document.querySelector('.bids').scrollTop") > 0
         # chart / book trading with hotkeys
@@ -358,7 +360,38 @@ with sync_playwright() as p:
         mk_ok = mk_ok and pg.locator(".scan-table tbody tr").count() == 1 and "BTC-USD" in pg.locator(".scan-table tbody").inner_text()
         if screens: pg.screenshot(path=f"{screens}/market-filter-{loc}.png")
         if not mk_ok: print("market filter debug", loc, pg.locator(".scan-table tbody tr").count(), file=sys.stderr)
+        # futures: the table of US futures, and a futures filter (market «Фьючерсы») shows the futures table
+        pg.click(".market-analysis .q-FUT"); pg.wait_for_timeout(300)
+        fut_ok = "BIP-20DEC30-CDE" in pg.locator(".scan-table").inner_text()
+        pg.click(".market-analysis .q-USD"); pg.wait_for_timeout(300)
+        pg.select_option(".market-analysis select[name=scan-filter]", "+"); pg.wait_for_timeout(100)
+        pg.select_option(".scan-filter-editor select[name=scan-filter-market]", "futures")
+        pg.fill(".scan-filter-editor .scan-cond-v", "500m")
+        pg.click(".scan-filter-save"); pg.wait_for_timeout(500)
+        fut_ok = fut_ok and pg.locator(".scan-table tbody tr").count() == 1 and "BIP-20DEC30-CDE" in pg.locator(".scan-table tbody").inner_text()
+        fut_ok = fut_ok and any(f.get("market") == "futures" for f in pg.evaluate("window.__scanFilters || []"))
+        if screens: pg.screenshot(path=f"{screens}/market-futures-filter-{loc}.png")
+        if not fut_ok: print("market futures debug", loc, pg.locator(".scan-table tbody tr").count(), pg.evaluate("JSON.stringify(window.__scanFilters)"), file=sys.stderr)
+        mk_ok = mk_ok and fut_ok
         pg.select_option(".market-analysis select[name=scan-filter]", ""); pg.wait_for_timeout(200)
+        pg.click(".market-analysis .q-USD"); pg.wait_for_timeout(300)
+        # new metrics: the «order flow» columns, an absorption filter (abs5m > 30 → only BTC), market breadth
+        pg.select_option(".market-analysis select[name=scan-cols]", "flow"); pg.wait_for_timeout(200)
+        x_ok = pg.locator(".scan-table td.ext-abs5m").first.inner_text().startswith("+48") and pg.locator(".scan-status").inner_text().count("35") >= 1
+        if screens: pg.screenshot(path=f"{screens}/market-flow-{loc}.png")
+        pg.select_option(".market-analysis select[name=scan-filter]", "+"); pg.wait_for_timeout(100)
+        pg.select_option(".scan-filter-editor .scan-cond select >> nth=0", "abs5m")
+        pg.fill(".scan-filter-editor .scan-cond-v", "30")
+        pg.click(".scan-filter-save"); pg.wait_for_timeout(500)
+        x_ok = x_ok and pg.locator(".scan-table tbody tr").count() == 1 and "BTC-USD" in pg.locator(".scan-table tbody").inner_text()
+        pg.select_option(".market-analysis select[name=scan-cols]", "fut"); pg.click(".market-analysis .q-FUT"); pg.wait_for_timeout(300)
+        x_ok = x_ok and "0.0012%" in pg.locator(".scan-table").inner_text()
+        if screens: pg.screenshot(path=f"{screens}/market-fut-cols-{loc}.png")
+        if not x_ok: print("market extra debug", loc, pg.locator(".scan-table").inner_text()[:300], file=sys.stderr)
+        mk_ok = mk_ok and x_ok
+        pg.select_option(".market-analysis select[name=scan-cols]", "base")
+        pg.select_option(".market-analysis select[name=scan-filter]", ""); pg.wait_for_timeout(200)
+        pg.click(".market-analysis .q-USD"); pg.wait_for_timeout(300)
         pg.locator(".scan-table .pair-link").filter(has_text="ETH-USD").click(); pg.wait_for_timeout(300)
         mk_ok = mk_ok and pg.locator(".market-analysis").count() == 0 and pg.locator(".chart-head h2").inner_text() == "ETH-USD"
         if not mk_ok: print("market debug", loc, flush=True)
@@ -479,6 +512,14 @@ with sync_playwright() as p:
         pg.click(".ai-example >> nth=0"); pg.wait_for_timeout(2600)
         ai_ok = ai_ok and pg.locator(".ai-tool").count() == 1 and pg.locator(".ai-assistant").count() == 1 and pg.locator(".ai-user").count() == 1
         if screens: pg.screenshot(path=f"{screens}/strategies-ai-{loc}.png")
+        # a change waits for the owner: the request with buttons, «Allow» → the tool runs, the buttons go
+        pg.fill(".ai-input textarea[name=ai-text]", "make a drop strategy"); pg.click(".ai-send"); pg.wait_for_timeout(1500)
+        ask_ok = pg.locator(".ai-ask.open .ai-ask-yes").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/strategies-ai-ask-{loc}.png")
+        pg.click(".ai-ask-yes"); pg.wait_for_timeout(1500)
+        ask_ok = ask_ok and pg.locator(".ai-ask.open").count() == 0 and pg.locator(".ai-tool").count() == 2 and pg.locator(".ai-assistant").count() == 2
+        if not ask_ok: print("ai ask debug", loc, pg.locator(".ai-ask.open").count(), pg.locator(".ai-tool").count(), pg.locator(".ai-assistant").count(), pg.locator(".ai-list").inner_text()[-300:], file=sys.stderr)
+        ai_ok = ai_ok and ask_ok
         if not ai_ok: print("ai debug", loc, pg.locator(".ai-pane").inner_text()[:400], file=sys.stderr)
         tick_ok = tick_ok and ai_ok and strata_ok
         pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_timeout(50)

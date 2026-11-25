@@ -2,7 +2,7 @@
 use strategy_core::tick::bot::{Bot, Cmd, Env, OrderView, PosView};
 use strategy_core::tick::detect::{self, Ctx, DetState};
 use strategy_core::tick::market::{Book, TickMarket};
-use strategy_core::tick::{emaf, schema_json, TickStrategy, PARAMS, TYPES};
+use strategy_core::tick::{schema_json, TickStrategy, PARAMS, TYPES};
 
 const T0: i64 = 1_790_000_000_000;
 
@@ -31,7 +31,8 @@ fn format_defaults_limits_and_schema() {
     assert!(TickStrategy::parse(r#"{"kind":"tick","type":"liquidations","id":"x"}"#).is_err());
     assert!(TickStrategy::parse(r#"{"kind":"tick","type":"corridor","id":"x","p":{"cor_price":2,"cor_price_min":3}}"#).is_err());
     assert!(TickStrategy::parse(r#"{"kind":"tick","type":"ema","id":"x"}"#).is_err(), "old EMA strategy files no longer load");
-    assert!(TickStrategy::parse(r#"{"kind":"tick","type":"drop","id":"x","p":{"sell_ema":"EMA(5s,1s) >"}}"#).unwrap_err().contains("sell_ema"));
+    // «sell by formula» was removed (owner 2026-11-24): an old file with it still loads, the key is dropped
+    assert!(!TickStrategy::parse(r#"{"kind":"tick","type":"drop","id":"x","p":{"sell_ema":"EMA(5s,1s) > 1"}}"#).unwrap().to_json().contains("sell_ema"));
     assert!(TickStrategy::parse(r#"{"kind":"tick","type":"combo","id":"x"}"#).is_err());
     let sch = schema_json();
     assert!(sch.contains("\"drop_pct\"") && sch.contains("\"tabs\":[\"main\""));
@@ -249,24 +250,6 @@ fn alerts_cross_the_level_once_per_crossing() {
     assert!(detect::detect(&s, &m, &mut st, &ctx(&m)).is_none());
     m.on_trade(T0 + 300, 99.5, 1.0);
     assert!(detect::detect(&s, &m, &mut st, &ctx(&m)).is_none(), "down crossing ignored");
-}
-
-#[test]
-fn ema_formulas_parse_and_evaluate() {
-    assert!(emaf::parse("EMA(15m,3s) < -1 AND EMA(5s,1s) > 0.1").is_ok());
-    assert!(emaf::parse("(MAX(1h,1s) > 0.1 OR VOL(1h,1m) > 2) AND BTC(5m,1s) > -1").is_ok());
-    assert!(emaf::parse("EMA(500s,1s) > 1").unwrap_err().contains("times"));
-    assert!(emaf::parse("FOO(1s,1s) > 1").unwrap_err().contains("unknown function"));
-    assert!(emaf::parse("EMA(1m,1s)").unwrap_err().contains("expected"));
-    let mut m = TickMarket::new("X-USD");
-    feed(&mut m, T0, 600, 1.0, |t| if t < 300_000 { 100.0 } else { 100.0 + (t - 300_000) as f64 / 300_000.0 * 3.0 });
-    let up = emaf::parse("EMA(5m,10s) > 0.5").unwrap();
-    assert!(emaf::eval(&up, &m, None));
-    assert!(!emaf::eval(&emaf::parse("EMA(5m,10s) < 0").unwrap(), &m, None));
-    assert!(!emaf::eval(&emaf::parse("BTC(5m,10s) > 0").unwrap(), &m, None), "no BTC data → false");
-    assert!(emaf::eval(&emaf::parse("BTC(5m,10s) > 0.5").unwrap(), &m, Some(&m)));
-    let v = emaf::value(&m, None, emaf::Func::Vol, emaf::Dur { n: 0.0, unit: emaf::Unit::S }, emaf::Dur { n: 1.0, unit: emaf::Unit::M }).unwrap();
-    assert!(v > 0.0);
 }
 
 #[test]

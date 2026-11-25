@@ -19,16 +19,24 @@ const demoJson = () => JSON.stringify({ v: 1, start: { asset: "USD", amount: "10
   closed_positions: demo.posClosed, merge_positions: demo.merge, log: [...demo.log].reverse(), marks: { "ETH-USD": "3012.5" }, risk: demo.risk, realized_today: "-1.25", loss_blocked: false,
   open: demo.open.map((o) => ord(o, "open")), closed: demo.closed, fills: demo.fills, version: demo.version, clouds: demo.clouds, venue_max_open: 450 });
 // filters on the mock table (the real ones are evaluated in strategy_core::scan)
-function scanPass(rows) {
+const EXT = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h", "fund", "basis", "oi", "oi1h"];
+// extra metrics of a mock row: BTC absorbs buys (+48), ETH sells off, SOL quiet; futures carry funding / basis / OI
+const extRow = (id, i) => EXT.map((f) => ({ chg1m: 0.05, chg5m: [0.1, -0.8, 0.02][i], chg1h: [0.4, -1.2, 0.1][i], dlt1m: [52000, -31000, 900][i], dlt5m: [410000, -260000, 3000][i], dlt1h: [1.2e6, -9e5, 2e4][i], dlt4h: [3.1e6, -1.4e6, 5e4][i],
+  bsh1m: [72, 31, 51][i], bsh5m: [74, 30, 52][i], abs5m: [48, 0, 0][i], whl5m: [61, 40, 3][i], tps1m: [14.2, 6.1, 0.4][i], spr: [0.002, 0.004, 0.06][i], sprx: [1, 1.1, 2.4][i], atr5m: [0.18, 0.35, 0.6][i], rv1h: [0.05, 0.09, 0.2][i],
+  sqz: [0.4, 1.3, 0.9][i], vwap: [0.3, -1.1, 0.2][i], poc: [0.1, -0.6, 0.05][i], corr1h: id.startsWith("BTC") || id.startsWith("BIP") ? null : [null, 0.82, 0.41][i], beta1h: [null, 1.6, 0.7][i], rs1h: [null, -1.6, -0.3][i], brd1h: 35,
+  fund: id.endsWith("-CDE") ? [0.0012, -0.003, 0.001][i] : null, basis: id.endsWith("-CDE") ? [0.05, -0.08, 0.02][i] : null, oi: id.endsWith("-CDE") ? [2.1e8, 4e7, 3e6][i] : null, oi1h: id.endsWith("-CDE") ? [3.5, -2, 0.4][i] : null }[f] ?? null));
+function scanPass(rows, q) {
   const val = (r, f) => {
     const tf = ["tr1m", "tr5m", "tr15m", "tr1h", "tr4h", "tr1d"].indexOf(f);
     if (tf >= 0) return r.trends[tf] ? r.trends[tf].a : null;
     const mx = { buy1m: [0, 0], sell1m: [0, 1], buy15m: [1, 0], sell15m: [1, 1], buy1h: [2, 0], sell1h: [2, 1], buy4h: [3, 0], sell4h: [3, 1] }[f];
     if (mx) return r.max[mx[0]][mx[1]];
+    const xi = EXT.indexOf(f);
+    if (xi >= 0) return r.x?.[xi] ?? null;
     return { vol24: r.vol24, vol4h: r.vol4h, vol5m: r.vol5m, vol1m: r.vol1m, chg24: r.chg, price: r.price }[f] ?? null;
   };
   const out = {};
-  for (const f of window.__scanFilters ?? []) out[f.id] = rows.filter((r) => f.conds.length && f.conds.every((c) => { const v = val(r, c.f); return v !== null && (c.op === ">" ? v > c.v : v < c.v); })).map((r) => r.id);
+  for (const f of window.__scanFilters ?? []) out[f.id] = ((f.market === "futures") !== (q === "FUT")) ? [] : rows.filter((r) => f.conds.length && f.conds.every((c) => { const v = val(r, c.f); return v !== null && (c.op === ">" ? v > c.v : v < c.v); })).map((r) => r.id);
   return out;
 }
 export async function invoke(cmd, args) {
@@ -125,10 +133,12 @@ export async function invoke(cmd, args) {
     if (cmd === "scan_open") window.__scanQuote = args.quote;
     const q = window.__scanQuote ?? "USD";
     const tr = (a, d) => ({ a, d, c: a / 10, w: 1.2 });
-    const row = (id, v, p) => ({ id, price: p, chg: -1.2, vol24: v, vol4h: v / 6, vol5m: v / 300, vol1m: v / 1500, max: [[5000, 12000], [50000, 100000], [80000, 120000], [150000, 400000]], span: 37,
+    let ri = 0;
+    const row = (id, v, p) => ({ x: extRow(id, ri++), id, price: p, chg: -1.2, vol24: v, vol4h: v / 6, vol5m: v / 300, vol1m: v / 1500, max: [[5000, 12000], [50000, 100000], [80000, 120000], [150000, 400000]], span: 37,
       trends: [tr(-49.4, -1), tr(-12, -1), tr(4, 0), tr(22, 1), tr(31, 1), null], at: Date.now() });
-    const rows = [row(`BTC-${q}`, 1.2e9, 60000), row(`ETH-${q}`, 4.4e8, 1700), row(`SOL-${q}`, 1.3e8, 71)];
-    return JSON.stringify({ quote: q, total: 3, done: 3, live: true, now: Date.now(), error: "", rows, filters: window.__scanFilters ?? [], pass: scanPass(rows) });
+    const rows = q === "FUT" ? [row("BIP-20DEC30-CDE", 9e8, 60010), row("ETP-20DEC30-CDE", 2.1e8, 1702), row("SLP-20DEC30-CDE", 4e7, 71.1)]
+      : [row(`BTC-${q}`, 1.2e9, 60000), row(`ETH-${q}`, 4.4e8, 1700), row(`SOL-${q}`, 1.3e8, 71)];
+    return JSON.stringify({ breadth: 35, quote: q, total: 3, done: 3, live: true, now: Date.now(), error: "", rows, filters: window.__scanFilters ?? [], pass: scanPass(rows, q) });
   }
   if (cmd === "scan_filters_save") { window.__scanFilters = JSON.parse(args.json); return invoke("scan_table", {}); }
   if (cmd === "ai_models") return ["qwen3.8-flash-next"];
@@ -140,7 +150,7 @@ export async function invoke(cmd, args) {
     return "ok";
   }
   // AI pane: a canned conversation (one tool call, one answer)
-  if (cmd === "ai_state" || cmd === "ai_config_set" || cmd === "ai_send" || cmd === "ai_clear" || cmd === "ai_stop") {
+  if (cmd === "ai_state" || cmd === "ai_config_set" || cmd === "ai_send" || cmd === "ai_clear" || cmd === "ai_stop" || cmd === "ai_approve") {
     const ai = (window.__ai ??= { cfg: { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-5-5", max_tokens: 4096, price_in: 3, price_out: 15, daily_limit_usd: 5, max_rounds: 16 }, key: false, items: [], busy: false, usd: 0, calls: 0 });
     const now = Date.now();
     if (cmd === "ai_config_set") { ai.cfg = JSON.parse(args.config); if (args.key !== null && args.key !== undefined) ai.key = args.key !== ""; }
@@ -149,6 +159,12 @@ export async function invoke(cmd, args) {
       if (ai.busy) throw "ai_busy";
       ai.items.push({ role: "user", text: args.text, tool: "", args: "", ok: true, at: now });
       ai.busy = true;
+      ai.sent = (ai.sent ?? 0) + 1;
+      if (ai.sent === 2) {
+        // a change: the AI waits for the owner (ai_approve)
+        setTimeout(() => { ai.ask = 1; ai.items.push({ role: "ask", text: "", tool: "strategy_save", args: "{\"strategy\":{\"type\":\"drop\",\"name\":\"AI: drop 3%\"}}", ok: true, at: Date.now(), ask: 1 }); }, 200);
+        return null;
+      }
       setTimeout(() => {
         ai.items.push({ role: "tool", text: "{\"rows\":[[\"BTC-USD\",1200000000]]}", tool: "market_overview", args: "{\"limit\":5}", ok: true, at: Date.now() });
         ai.items.push({ role: "assistant", text: "BTC-USD: объём 1.2b, тренд 1ч +22°.", tool: "", args: "", ok: true, at: Date.now() });
@@ -157,8 +173,16 @@ export async function invoke(cmd, args) {
       return null;
     }
     if (cmd === "ai_stop") return null;
+    if (cmd === "ai_approve") {
+      if (ai.ask !== args.n) throw "no such request";
+      ai.ask = null;
+      ai.items.push({ role: "tool", text: args.yes ? "{\"id\":\"ai-1\"}" : "the owner declined this change", tool: "strategy_save", args: "{}", ok: !!args.yes, at: Date.now() });
+      ai.items.push({ role: "assistant", text: args.yes ? "Сохранил AI: drop 3%." : "Хорошо, не меняю.", tool: "", args: "", ok: true, at: Date.now() });
+      ai.busy = false;
+      return null;
+    }
     if (cmd === "ai_clear") return null;
-    return JSON.stringify({ busy: ai.busy, config: ai.cfg, has_key: ai.key, usage: { day: 1, usd: ai.usd, calls: ai.calls, tokens_in: 0, tokens_out: 0 }, items: ai.items });
+    return JSON.stringify({ busy: ai.busy, config: ai.cfg, has_key: ai.key, ask: ai.ask ?? null, usage: { day: 1, usd: ai.usd, calls: ai.calls, tokens_in: 0, tokens_out: 0 }, items: ai.items });
   }
   if (cmd === "strategy_layout_get") return window.__layout ?? "{}";
   if (cmd === "strategy_layout_set") { window.__layout = args.text; return null; }

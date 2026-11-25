@@ -3,7 +3,6 @@
 //! own logic only (filters come later as a separate layer).
 //! It never touches the engine: it returns commands, the app carries them out on the demo account.
 use super::detect::{self, Ctx, DetState, Detect, PriceRef, Track};
-use super::emaf;
 use super::market::TickMarket;
 use super::TickStrategy;
 use std::collections::BTreeMap;
@@ -83,8 +82,7 @@ impl Bot {
         let mut out = vec![];
         let last = m.last();
 
-        // ── positions: trailing, time stop, lowering the target, sell by formula, pump target move ──
-        let sell_f = emaf::parse(s.text("sell_ema")).ok().filter(|_| !s.text("sell_ema").trim().is_empty());
+        // ── positions: trailing, time stop, lowering the target, pump target move ──
         for p in positions {
             if !self.seen_pos.contains(&p.id) { self.seen_pos.push(p.id); self.last_fill = now; }
             let Some(px) = last else { continue };
@@ -92,7 +90,6 @@ impl Bot {
             *peak = peak.max(px);
             let peak = *peak;
             if s.num("time_stop_s") > 0.0 && now - p.opened >= (s.num("time_stop_s") * 1000.0) as i64 { out.push(Cmd::Close { pos: p.id, why: "time_stop" }); continue; }
-            if let Some(f) = &sell_f { if emaf::eval(f, m, env.ctx.btc) { out.push(Cmd::Close { pos: p.id, why: "sell_ema" }); continue; } }
             let mut tp = p.tp;
             let mut sl = p.sl;
             let tr = s.num("trailing_pct");

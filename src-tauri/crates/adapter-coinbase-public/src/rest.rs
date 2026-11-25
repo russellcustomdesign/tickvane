@@ -120,6 +120,8 @@ pub struct ProductInfo {
     pub contract_size: Option<Decimal>,
     /// futures: last funding rate (fraction per funding period)
     pub funding_rate: Option<Decimal>,
+    /// futures: open interest in contracts (future_product_details.open_interest or perpetual_details.open_interest)
+    pub open_interest: Option<Decimal>,
     /// futures: highest leverage the venue allows (1 / the larger intraday margin rate, else the perpetual's
     /// `max_leverage`); None when the product says neither
     pub max_leverage: Option<u32>,
@@ -173,7 +175,8 @@ pub fn parse_products(body: &str) -> Result<Vec<ProductInfo>, VenueError> {
         out.push(ProductInfo {
             market: if fut.is_some() || id.ends_with("-CDE") { "futures".into() } else { "spot".into() },
             contract_size: fut.and_then(|f| opt_dec(f, "contract_size")),
-            funding_rate: fut.and_then(|f| f.get("perpetual_details")).and_then(|d| opt_dec(d, "funding_rate")),
+            funding_rate: fut.and_then(|f| f.get("perpetual_details")).and_then(|d| opt_dec(d, "funding_rate")).or_else(|| fut.and_then(|f| opt_dec(f, "funding_rate"))),
+            open_interest: fut.and_then(|f| f.get("perpetual_details")).and_then(|d| opt_dec(d, "open_interest")).or_else(|| fut.and_then(|f| opt_dec(f, "open_interest"))),
             max_leverage: fut.and_then(max_leverage),
             base, quote,
             base_name: name,

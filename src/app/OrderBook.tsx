@@ -5,6 +5,8 @@ import { price, size, percent, spreadPercent, priceScale } from "./format.ts";
 import { useI18n } from "./i18n.tsx";
 import type { ChartHover, ChartMouse } from "./chartTrade.ts";
 import { useEffect, useRef } from "react";
+import { BookWatch, depth as bookDepth, slippage, type Lvl } from "./book-logic.ts";
+import { compact } from "./market-logic.ts";
 
 function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine, onHover }: { levels: WireLevel[]; side: "bid" | "ask"; maxSize: number; bigFrom: number; scale: number; onPick: (p: string) => void; onTrade?: ChartMouse; mine?: Map<string, number>; onHover?: ChartHover }) {
   const { locale } = useI18n();
@@ -31,8 +33,39 @@ function Rows({ levels, side, maxSize, bigFrom, scale, onPick, onTrade, mine, on
   );
 }
 
-export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine, onHover }: { snap: WireSnapshot | null; onPick: (p: string) => void; steps: string[]; step: string; onStep: (s: string) => void; onTrade?: ChartMouse; mine?: Map<string, number>; onHover?: ChartHover }) {
+/** Depth (±0.5 % / ±1 %), slippage of our order size, and walls pulled / eaten / icebergs, under the spread. */
+function BookStats({ snap, mult, orderQuote, watch }: { snap: WireSnapshot; mult: number; orderQuote: number; watch: BookWatch }) {
   const { t, locale } = useI18n();
+  const mid = snap.book.mid ? +snap.book.mid : 0;
+  if (!(mid > 0)) return null;
+  // the ±1.5 % grid of the tick chart when it comes, else the visible levels
+  const src = snap.depth ?? { step: "", bids: snap.book.bids.map((l) => [l[0], l[1]] as [string, string]), asks: snap.book.asks.map((l) => [l[0], l[1]] as [string, string]) };
+  const bids: Lvl[] = src.bids.map(([p, s]) => [+p, +s] as Lvl).filter(([p, s]) => p > 0 && s > 0).sort((a, b) => b[0] - a[0]);
+  const asks: Lvl[] = src.asks.map(([p, s]) => [+p, +s] as Lvl).filter(([p, s]) => p > 0 && s > 0).sort((a, b) => a[0] - b[0]);
+  watch.update(bids, asks, mid, snap.ticks ?? [], Date.now(), mult, src.step ? +src.step : 0);
+  const d = bookDepth(bids, asks, mid, mult);
+  const n = (x: number) => compact(x, locale);
+  const pct = (x: number | null) => (x === null ? t("book.slip_thin") : `${x.toFixed(3)}%`);
+  const side = (s: "bid" | "ask") => t(s === "bid" ? "book.wall_bid" : "book.wall_ask");
+  return (
+    <div className="book-stats small">
+      <div title={t("book.depth_hint")}>{t("book.depth", { b05: n(d.bid05), a05: n(d.ask05), b1: n(d.bid1), a1: n(d.ask1) })}</div>
+      {orderQuote > 0 && <div title={t("book.slip_hint")}>{t("book.slip", { size: n(orderQuote), buy: pct(slippage(asks, orderQuote, mult)), sell: pct(slippage(bids, orderQuote, mult)) })}</div>}
+      {watch.events.slice(0, 3).map((e) => (
+        <div key={`${e.kind}${e.price}${e.at}`} className={`book-ev ${e.kind}`} title={t(`book.ev_hint.${e.kind}`)}>
+          {t(`book.ev.${e.kind}`, { side: side(e.side), price: String(e.price), value: n(e.value), ratio: (e.ratio ?? 0).toFixed(1) })}
+          <span className="muted"> · {new Date(e.at).toLocaleTimeString(locale)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine, onHover, mult = 1, orderQuote = 0 }: { snap: WireSnapshot | null; onPick: (p: string) => void; steps: string[]; step: string; onStep: (s: string) => void; onTrade?: ChartMouse; mine?: Map<string, number>; onHover?: ChartHover; mult?: number; orderQuote?: number }) {
+  const { t, locale } = useI18n();
+  const watch = useRef(new BookWatch());
+  const pair = useRef("");
+  if (snap && snap.instrument !== pair.current) { pair.current = snap.instrument; watch.current = new BookWatch(); }
   // both halves stay at the spread (best ask at the bottom of the asks, best bid at the top of the bids) unless the
   // mouse is over that half: a half scrolled away earlier hid the best levels and made the spread look wider
   const asksRef = useRef<HTMLDivElement>(null), bidsRef = useRef<HTMLDivElement>(null);
@@ -73,6 +106,7 @@ export function OrderBook({ snap, onPick, steps, step, onStep, onTrade, mine, on
           <span>{t("book.spread_short")}: <b>{price(locale, spread, scale)}</b> ({spreadPercent(locale, spread, mid)})</span>
           <span>{t("book.imbalance_short")}: <b className={imbalance && imbalance.startsWith("-") ? "neg" : "pos"}>{percent(locale, imbalance)}</b></span>
         </div>
+        <BookStats snap={snap} mult={mult} orderQuote={orderQuote} watch={watch.current} />
         <div className="bids" ref={bidsRef} onMouseEnter={() => { hold.current = "bids"; }} onMouseLeave={() => { hold.current = null; }} tabIndex={0} aria-label={t("book.bids")}><Rows levels={bids} side="bid" maxSize={maxSize} bigFrom={bigFrom} scale={scale} onPick={onPick} onTrade={onTrade} mine={mine} onHover={onHover} /></div>
       </div>
     </section>

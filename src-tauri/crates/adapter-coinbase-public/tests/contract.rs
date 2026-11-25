@@ -293,7 +293,7 @@ fn perpetual_futures_products_and_keys() {
     let body = r#"{"products":[
       {"product_id":"BIP-20DEC30-CDE","price":"60125","volume_24h":"25000","base_increment":"1","quote_increment":"5","product_type":"FUTURE","status":"","trading_disabled":false,
        "base_display_symbol":"","quote_display_symbol":"","display_name":"BTC PERP",
-       "future_product_details":{"venue":"cde","contract_code":"BIP","contract_size":"0.01","contract_root_unit":"BTC","contract_expiry_type":"PERPETUAL","perpetual_details":{"funding_rate":"0.000012"}}},
+       "future_product_details":{"venue":"cde","contract_code":"BIP","contract_size":"0.01","contract_root_unit":"BTC","contract_expiry_type":"PERPETUAL","perpetual_details":{"funding_rate":"0.000012","open_interest":"1234.5"}}},
       {"product_id":"ETP-20DEC30-CDE","price":"2310.5","volume_24h":"90000","base_increment":"1","quote_increment":"0.5","product_type":"FUTURE",
        "future_product_details":{"contract_size":"0.1","contract_root_unit":"ETH","group_description":"nano Ether Perp"}}
     ],"num_products":2}"#;
@@ -305,6 +305,7 @@ fn perpetual_futures_products_and_keys() {
     assert_eq!((b.base.as_str(), b.quote.as_str(), b.market.as_str(), b.base_name.as_str()), ("BTC", "USD", "futures", "BTC PERP"));
     assert_eq!(b.contract_size.unwrap().to_string(), "0.01");
     assert_eq!(b.funding_rate.unwrap().to_string(), "0.000012");
+    assert_eq!(b.open_interest.unwrap().to_string(), "1234.5");
     assert_eq!(ps[0].base_name, "nano Ether Perp");
     let j = rest::products_json(&ps);
     assert!(j.contains(r#""market":"futures","contract_size":"0.01","funding_rate":"0.000012""#), "{j}");

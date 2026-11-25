@@ -248,16 +248,53 @@ pub fn clip(s: &str, max: usize) -> String {
     o
 }
 
+/// The program's description for any model (docs/AI_GUIDE.md, built in): sections start with "## id — title".
+pub const GUIDE: &str = include_str!("../../../../docs/AI_GUIDE.md");
+
+/// Sections of the guide: (id, title, text with its heading).
+pub fn guide_sections() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut out = vec![];
+    let starts: Vec<usize> = GUIDE.match_indices("\n## ").map(|(i, _)| i + 1).collect();
+    for (k, &st) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).map(|e| e - 1).unwrap_or(GUIDE.len());
+        let text = &GUIDE[st..end];
+        let head = text.lines().next().unwrap_or("").trim_start_matches("## ");
+        let (id, title) = head.split_once(" — ").unwrap_or((head, ""));
+        out.push((id.trim(), title.trim(), text.trim_end()));
+    }
+    out
+}
+
+/// One section of the guide; empty or unknown: the introduction, the list of sections and the rules.
+pub fn guide(section: &str) -> String {
+    let secs = guide_sections();
+    let want = section.trim().to_lowercase();
+    if let Some((_, _, text)) = secs.iter().find(|(id, _, _)| *id == want) { return text.to_string(); }
+    let intro = GUIDE.split("\n## ").next().unwrap_or("").trim();
+    let list: Vec<String> = secs.iter().map(|(id, t, _)| format!("- {id}: {t}")).collect();
+    let rules = secs.iter().find(|(id, _, _)| *id == "rules").map(|x| x.2).unwrap_or("");
+    let miss = if want.is_empty() { String::new() } else { format!("No section «{want}».\n") };
+    format!("{miss}{intro}\n\nSections:\n{}\n\n{rules}", list.join("\n"))
+}
+
 /// The tools of the terminal (ai-tools). Demo only: there is no real-money tool, no keys, no code execution.
 pub const TOOLS: &[ToolSpec] = &[
-    ToolSpec { name: "market_overview", description: "Market-analysis table of all spot pairs of a quote currency: price, 24h change %, volumes 24h/4h/5m/1m (quote currency), largest buy/sell trade over 1m/15m/1h/4h, trend angle (degrees, >10 up, <-10 down) on 1m/5m/15m/1h/4h/1d over 20 candles. Optional saved filter id. Sorted, limited.",
-        schema: r#"{"type":"object","properties":{"quote":{"type":"string","enum":["USD","USDC"]},"filter":{"type":"string","description":"saved filter id"},"sort":{"type":"string","description":"vol24, vol4h, vol5m, vol1m, chg24, tr1m … tr1d"},"limit":{"type":"integer","minimum":1,"maximum":100}}}"# },
+    ToolSpec { name: "app_guide", description: "The program's guide: what Tickvane is, every window and button, demo account, strategy format and types, filters, files, what is not built yet, safety rules. No section: contents + rules. Read it at the start of a conversation.",
+        schema: r#"{"type":"object","properties":{"section":{"type":"string","enum":["rules","about","screens","trading","strategies","candle","filters","ai","stubs","files","workflow","local"]}}}"# },
+    ToolSpec { name: "file_list", description: "List a folder of the Tickvane data folder (%APPDATA%\\Tickvane): names, folder or file, size, modified. path: relative, empty = the data folder itself.",
+        schema: r#"{"type":"object","properties":{"path":{"type":"string"}}}"# },
+    ToolSpec { name: "file_read", description: "Read a text file of the Tickvane data folder by lines (strategies, filters, journal CSV, reports, recordings index, logs, settings). path relative to the data folder; offset = first line (0), limit = lines (default 200, max 1000).",
+        schema: r#"{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}},"required":["path"]}"# },
+    ToolSpec { name: "file_write", description: "Write a whole text file of the Tickvane data folder. Runs only after the owner allows it in the chat; the old file is kept as a backup. Prefer strategy_save / filters for strategies and filters.",
+        schema: r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}"# },
+    ToolSpec { name: "market_overview", description: "Market-analysis table of one market — spot USD, spot USDC or US futures (FUT, ids …-CDE; volumes turned into USD). Columns: the table's fields and the extra metrics (order flow dlt*/bsh*/abs5m/whl5m/tps1m, spread spr/sprx, volatility atr5m/rv1h/sqz, levels vwap/poc, BTC link corr1h/beta1h/rs1h, breadth brd1h, futures fund/basis/oi/oi1h — see app_guide section filters). Base fields: price, 24h change %, volumes 24h/4h/5m/1m (quote currency), largest buy/sell trade over 1m/15m/1h/4h, trend angle (degrees, >10 up, <-10 down) on 1m/5m/15m/1h/4h/1d over 20 candles. Optional saved filter id. Sorted, limited.",
+        schema: r#"{"type":"object","properties":{"quote":{"type":"string","enum":["USD","USDC","FUT"],"description":"market; default: the filter's market or the table's"},"filter":{"type":"string","description":"saved filter id"},"sort":{"type":"string","description":"vol24, vol4h, vol5m, vol1m, chg24, tr1m … tr1d"},"limit":{"type":"integer","minimum":1,"maximum":100}}}"# },
     ToolSpec { name: "candles", description: "OHLCV candles of a pair from Coinbase (newest last).",
         schema: r#"{"type":"object","properties":{"product":{"type":"string"},"granularity":{"type":"string","enum":["1m","5m","15m","1h","6h","1d"]},"count":{"type":"integer","minimum":1,"maximum":300}},"required":["product","granularity"]}"# },
     ToolSpec { name: "trades", description: "Recent public trades (ticks) of a pair, newest first: time ms, price, size, side of the taker as Coinbase reports it.",
         schema: r#"{"type":"object","properties":{"product":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":1000}},"required":["product"]}"# },
-    ToolSpec { name: "order_book", description: "Current order book of a pair: best asks and bids (price, size).",
-        schema: r#"{"type":"object","properties":{"product":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":50}},"required":["product"]}"# },
+    ToolSpec { name: "order_book", description: "Current order book of a pair: best asks and bids (price, size), spread %, money within ±0.5 % / ±1 % of the mid, and slippage % of market orders of 100 / 1 000 / 10 000 (quote). Futures: pass contract_size to get money values.",
+        schema: r#"{"type":"object","properties":{"product":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":50},"contract_size":{"type":"number"}},"required":["product"]}"# },
     ToolSpec { name: "account", description: "Demo account: balances, open positions (with source = strategy), open orders count, today's result per strategy and losing streaks, whether the strategy runtime (Start) is on.",
         schema: r#"{"type":"object","properties":{}}"# },
     ToolSpec { name: "strategy_types", description: "Tick strategy types and every parameter (tab, key, default, limits, choices). Read it before writing a strategy.",
@@ -282,10 +319,18 @@ pub fn system_prompt(lang: &str, now_iso: &str) -> String {
     format!("You are the trading brain of Tickvane, a crypto trading terminal for Coinbase (spot USD / USDC pairs and US futures). \
 Now: {now_iso}. Answer in the owner's language ({lang}), briefly and concretely.\n\
 Your job: find patterns in the market data, form hypotheses, turn them into tick strategies, run them on the DEMO account, \
-read the results (reports, account) and improve the strategies until they earn after fees. You may read all market and account data, \
-create and change strategies and start / stop them on the demo account without asking. There is no real-money trading: never claim otherwise.\n\
+read the results (reports, account) and improve the strategies until they earn after fees. You may read all market and account data and the program's files; \
+you create and change strategies and start / stop them on the demo account only after the owner approves each change. There is no real-money trading: never claim otherwise.\n\
 Rules: read strategy_types before writing a strategy; spot round-trip taker fees are about 1.4–1.8 %, so a take-profit below 2 % loses money \
 unless orders rest as maker; give each strategy you create a name starting with \"AI: \" and a description of the idea; set its loss limits \
 (loss_limit_usd, loss_streak); prefer small order sizes; say what you changed and why; when data is not enough, say so. \
-Numbers you quote must come from tool results, not memory.")
+Numbers you quote must come from tool results, not memory.\n\
+Every change (strategy_save, strategy_run, filters with save, file_write) waits for the owner's approval in the chat: \
+before calling it, say in one or two sentences what you will change and why; if the owner declines, do not repeat it. \
+Real money: you have no tool for it; you may propose moving a strategy to real money and ask the owner, never act on it yourself. \
+You may read the program's data folder with file_list / file_read. \
+Do not break the owner's work: the owner's strategies and filters are never overwritten (saving under their id makes an \"ai-\" copy); \
+stop only strategies you started; the switches «Ручная» / «Алгоритмы», Start / Stop, risk limits, settings and the demo account are the owner's — \
+tell the owner what to turn on instead. At the start of a conversation call app_guide (no section) and read the sections you need: \
+it describes every window, button, file, strategy type and what is not built yet. Ask for small amounts of data (limit / count) — the context may be small.")
 }

@@ -589,7 +589,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
             {hintsOpen && <HotkeyHints bindings={prefs.bindings} onClose={() => setHintsOpen(false)} />}
           </ErrorBoundary>
         </section>
-        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onBookMouse} mine={mine} onHover={onHover} /></ErrorBoundary>
+        <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onBookMouse} mine={mine} onHover={onHover} mult={contract > 0 ? contract : 1} orderQuote={prefs.orderSize} /></ErrorBoundary>
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
           <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
             <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}

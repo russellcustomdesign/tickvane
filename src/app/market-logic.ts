@@ -9,20 +9,54 @@ export interface ScanRow {
   /** trends on 1m, 5m, 15m, 1h, 4h, 1d (null = not enough candles yet) */
   trends: (ScanTrend | null)[];
   at: number;
+  /** extra metrics in EXT_FIELDS order (null = not known yet) */
+  x?: (number | null)[];
 }
 /** done = pairs whose history is loaded; live = the trade stream is connected */
-export interface ScanTable { quote: string; total: number; done: number; live: boolean; now: number; error: string; rows: ScanRow[];
+export interface ScanTable { breadth?: number | null; quote: string; total: number; done: number; live: boolean; now: number; error: string; rows: ScanRow[];
   /** saved filters and the pairs passing each now (by filter id) */
   filters?: ScanFilter[]; pass?: Record<string, string[]> }
 /** A filter: every condition must hold; f = field (FILTER_FIELDS), op ">" | "<", v = number. */
 export interface ScanCond { f: string; op: ">" | "<"; v: number }
-export interface ScanFilter { id: string; name: string; alerts: boolean; conds: ScanCond[] }
+/** market: "spot" (pairs of the spot quote the table loads, USD by default) or "futures" (US futures, …-CDE). */
+export interface ScanFilter { id: string; name: string; alerts: boolean; market?: "spot" | "futures"; conds: ScanCond[] }
+/** What the table shows: spot pairs to USD or USDC, or US futures. */
+export type ScanMarket = "USD" | "USDC" | "FUT";
+/** The table to show for a filter: futures → FUT; spot → the current spot quote (USD if the table shows futures). */
+export function marketFor(f: ScanFilter, view: ScanMarket): ScanMarket { return f.market === "futures" ? "FUT" : view === "FUT" ? "USD" : view; }
 
 /** Fields a condition can test (same as strategy_core::scan::FIELDS), grouped for the picker. Volumes and largest
  * trades are in the quote currency; tr* are trend angles in degrees (above 10 long, below −10 short). */
 export const FILTER_FIELDS = ["vol24", "vol4h", "vol5m", "vol1m", "chg24", "price",
   "buy1m", "sell1m", "buy15m", "sell15m", "buy1h", "sell1h", "buy4h", "sell4h",
   "tr1m", "tr5m", "tr15m", "tr1h", "tr4h", "tr1d"] as const;
+
+/** Extra metrics (same order as strategy_core::scan::EXT_FIELDS): order flow, volatility and levels, link to the
+ * market, futures. Units: chg*, bsh*, abs5m, whl5m, spr, atr5m, rv1h, vwap, poc, rs1h, brd1h, fund, basis, oi1h — %;
+ * dlt*, oi — quote currency; tps1m — trades per second; sprx, sqz, beta1h — ratios; corr1h — −1…1. */
+export const EXT_FIELDS = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m",
+  "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h",
+  "fund", "basis", "oi", "oi1h"] as const;
+export type ExtField = typeof EXT_FIELDS[number];
+/** Column groups of the table (beyond pair, price, 24 h change and 24 h volume). */
+export const COL_GROUPS: Record<string, readonly ExtField[]> = {
+  flow: ["dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m"],
+  vol: ["chg1m", "chg5m", "chg1h", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc"],
+  link: ["corr1h", "beta1h", "rs1h", "chg1h"],
+  fut: ["fund", "basis", "oi", "oi1h", "dlt5m", "bsh5m"],
+};
+/** Every field a filter can test. */
+export const ALL_FILTER_FIELDS: readonly string[] = [...FILTER_FIELDS, ...EXT_FIELDS];
+/** How an extra value is shown: money compact, % with 2 digits, ratios with 2. */
+export function extText(f: string, v: number | null | undefined, locale = "en-US"): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  if (f.startsWith("dlt") || f === "oi") return (v > 0 ? "+" : "") + compact(v, locale);
+  if (f === "tps1m") return v.toFixed(1);
+  if (f === "corr1h" || f === "beta1h" || f === "sprx" || f === "sqz") return v.toFixed(2);
+  if (f === "fund") return `${v.toFixed(4)}%`;
+  if (f === "spr") return `${v.toFixed(3)}%`;
+  return `${v > 0 && !["bsh1m", "bsh5m", "whl5m", "brd1h", "atr5m", "rv1h"].includes(f) ? "+" : ""}${v.toFixed(2)}%`;
+}
 
 /** "5m" / "5M" → 5 000 000, "50k" → 50 000, "1.5b" → 1.5e9, "-30" → −30; NaN when it is not a number. */
 export function parseAmount(s: string): number {
@@ -69,6 +103,8 @@ function sortValue(r: ScanRow, key: string): number | string {
   if (m) { const v = r.max[+m[1]]; return v ? Math.max(v[0], v[1]) : 0; }
   const tr = /^trend(\d)$/.exec(key);
   if (tr) return r.trends[+tr[1]]?.a ?? -1000;
+  const xi = (EXT_FIELDS as readonly string[]).indexOf(key);
+  if (xi >= 0) return r.x?.[xi] ?? -1e18;
   return (r as unknown as Record<string, number>)[key] ?? 0;
 }
 

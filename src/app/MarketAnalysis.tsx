@@ -4,13 +4,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n.tsx";
-import { compact, FILTER_FIELDS, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
+import { ALL_FILTER_FIELDS, COL_GROUPS, compact, EXT_FIELDS, extText, marketFor, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanMarket, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
 
 interface Props { onClose: () => void; onOpenPair: (p: string) => void; timeZone: string }
 
-let lastQuote: "USD" | "USDC" = "USD";
+let lastQuote: ScanMarket = "USD";
 let lastSort: ScanSort = { key: "vol24", dir: "desc" };
 let lastFilter = "";
+let lastCols = "base";
 
 const TF = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const MAXW = ["1m", "15m", "1h", "4h"] as const;
@@ -26,20 +27,29 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
   const setSort = (s: ScanSort) => { lastSort = s; setSortState(s); };
   // filters: the chosen one narrows the table; the editor changes a copy until «Сохранить»
   const [fid, setFidState] = useState(lastFilter);
-  const setFid = (x: string) => { lastFilter = x; setFidState(x); };
+  const setFid = (x: string) => {
+    lastFilter = x; setFidState(x);
+    // a filter shows the table of its market
+    const f = (data?.filters ?? []).find((y) => y.id === x);
+    if (f) setQuoteState(marketFor(f, quote));
+  };
   const [draft, setDraft] = useState<ScanFilter | null>(null);
+  // which column group is shown after price / change / 24 h volume: the original columns or a group of new metrics
+  const [cols, setColsState] = useState(lastCols);
+  const setCols = (c: string) => { lastCols = c; setColsState(c); };
+  const extCols = cols === "base" ? [] : [...(COL_GROUPS[cols] ?? [])];
   const [vals, setVals] = useState<string[]>([]);
   const filters = data?.filters ?? [];
   const chosen = filters.find((f) => f.id === fid) ?? null;
   const saveAll = (list: ScanFilter[]) => invoke<string>("scan_filters_save", { json: JSON.stringify(list) }).then((r) => setData(parse(r))).catch((e) => setErr(String(e)));
   const edit = (f: ScanFilter) => { setDraft(JSON.parse(JSON.stringify(f)) as ScanFilter); setVals(f.conds.map((c) => String(c.v))); };
-  const startNew = () => edit({ id: newFilterId(filters.map((f) => f.id)), name: t("scan.f.new_name", { n: filters.length + 1 }), alerts: false, conds: [{ f: "vol24", op: ">", v: 1_000_000 }] });
+  const startNew = () => edit({ id: newFilterId(filters.map((f) => f.id)), name: t("scan.f.new_name", { n: filters.length + 1 }), alerts: false, market: quote === "FUT" ? "futures" : "spot", conds: [{ f: "vol24", op: ">", v: 1_000_000 }] });
   const saveDraft = () => {
     if (!draft) return;
     const conds = draft.conds.map((c, i) => ({ ...c, v: parseAmount(vals[i] ?? "") })).filter((c) => Number.isFinite(c.v));
     const f = { ...draft, name: draft.name.trim() || draft.id, conds };
     const list = filters.some((x) => x.id === f.id) ? filters.map((x) => (x.id === f.id ? f : x)) : [...filters, f];
-    void saveAll(list).then(() => { setFid(f.id); setDraft(null); });
+    void saveAll(list).then(() => { setFid(f.id); setQuoteState(marketFor(f, quote)); setDraft(null); });
   };
   const removeDraft = () => { if (!draft) return; void saveAll(filters.filter((x) => x.id !== draft.id)).then(() => { if (fid === draft.id) setFid(""); setDraft(null); }); };
   const parse = (r: string) => JSON.parse(r) as ScanTable;
@@ -83,18 +93,23 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
         <div className="modal-head">
           <h2>{t("scan.title")}</h2>
           <span className="quote-filter" role="group">
-            {(["USD", "USDC"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} onClick={() => setQuoteState(q)}>{q}</button>)}
+            {(["USD", "USDC", "FUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "FUT" ? t("scan.fut_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "FUT" ? t("scan.m.futures") : `${t("scan.m.spot")} ${q}`}</button>)}
           </span>
           <input className="scan-name" name="scan-name" placeholder={t("scan.filter")} value={name} onChange={(e) => setName(e.target.value)} />
           <label className="small muted">{t("scan.min_vol")}<input className="scan-vol" name="scan-vol" inputMode="decimal" value={minVol} placeholder="0" onChange={(e) => setMinVol(e.target.value)} /></label>
           <label className="small muted scan-filter-pick">{t("scan.f.label")}
             <select name="scan-filter" value={chosen ? fid : ""} onChange={(e) => { if (e.target.value === "+") startNew(); else setFid(e.target.value); }}>
               <option value="">{t("scan.f.all")}</option>
-              {filters.map((f) => <option key={f.id} value={f.id}>{f.alerts ? "🔔 " : ""}{f.name} ({data?.pass?.[f.id]?.length ?? 0})</option>)}
+              {filters.map((f) => <option key={f.id} value={f.id}>{f.alerts ? "🔔 " : ""}{f.market === "futures" ? "[F] " : ""}{f.name} ({data?.pass?.[f.id]?.length ?? 0})</option>)}
               <option value="+">＋ {t("scan.f.new")}</option>
             </select>
           </label>
           {chosen && <button type="button" className="ghost small scan-filter-edit" onClick={() => edit(chosen)}>✎ {t("scan.f.edit")}</button>}
+          <label className="small muted">{t("scan.cols")}
+            <select name="scan-cols" value={cols} onChange={(e) => setCols(e.target.value)}>
+              {["base", "flow", "vol", "link", "fut"].map((g) => <option key={g} value={g}>{t(`scan.cols.${g}`)}</option>)}
+            </select>
+          </label>
           <button type="button" className="primary small scan-refresh" onClick={refresh}>↻ {t("scan.refresh")}</button>
           <span className="spacer" />
           <button type="button" className="ghost" onClick={onClose} aria-label={t("settings.close")}>×</button>
@@ -104,18 +119,24 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
             <span className={data.live ? "up" : "down"}>● {t(data.live ? "scan.live_on" : "scan.live_off")}</span> · {t("scan.status", { done: data.done, total: data.total, at: tm(data.now) })}
           </> : t("search.loading")}
           {data && data.rows.length > 0 && <> · {t("scan.max_since", { min: Math.max(0, ...data.rows.map((r) => r.span)) })}</>}
+          {data?.breadth != null && <> · <span className={data.breadth >= 50 ? "up" : "down"} title={t("scan.breadth_hint")}>{t("scan.breadth", { pct: Math.round(data.breadth) })}</span></>}
           {data?.error && <span className="down"> · {data.error}</span>}
         </p>
         {draft && (
           <div className="scan-filter-editor">
             <div className="row">
               <label className="small">{t("scan.f.name")} <input name="scan-filter-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+              <label className="small">{t("scan.market")}
+                <select name="scan-filter-market" value={draft.market ?? "spot"} onChange={(e) => setDraft({ ...draft, market: e.target.value as "spot" | "futures" })}>
+                  <option value="spot">{t("scan.m.spot")}</option><option value="futures">{t("scan.m.futures")}</option>
+                </select>
+              </label>
               <label className="check small"><input type="checkbox" checked={draft.alerts} onChange={(e) => setDraft({ ...draft, alerts: e.target.checked })} /> {t("scan.f.alerts")}</label>
             </div>
             {draft.conds.map((c, i) => (
               <div className="row scan-cond" key={i}>
                 <select aria-label={t("scan.f.field")} value={c.f} onChange={(e) => setDraft({ ...draft, conds: draft.conds.map((x, k) => (k === i ? { ...x, f: e.target.value } : x)) })}>
-                  {FILTER_FIELDS.map((f) => <option key={f} value={f}>{t(`scan.f.field.${f}`)}</option>)}
+                  {ALL_FILTER_FIELDS.map((f) => <option key={f} value={f}>{t(`scan.f.field.${f}`)}</option>)}
                 </select>
                 <select aria-label={t("scan.f.op")} value={c.op} onChange={(e) => setDraft({ ...draft, conds: draft.conds.map((x, k) => (k === i ? { ...x, op: e.target.value as ">" | "<" } : x)) })}>
                   <option value=">">{t("scan.f.gt")}</option><option value="<">{t("scan.f.lt")}</option>
@@ -141,9 +162,11 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
               <tr>
                 <th className="sortable" onClick={() => setSort({ key: "id", dir: sort.key === "id" && sort.dir === "asc" ? "desc" : "asc" })}>{t("scan.col.pair")}</th>
                 {head("price", t("scan.col.price"))}{head("chg", "24h %")}
-                {head("vol24", "24H vol")}{head("vol4h", "4H vol")}{head("vol5m", "5m vol")}{head("vol1m", "1m vol")}
+                {head("vol24", "24H vol")}
+                {cols === "base" && <>{head("vol4h", "4H vol")}{head("vol5m", "5m vol")}{head("vol1m", "1m vol")}
                 {MAXW.map((w, i) => head(`max${i}`, `${w} max`, t("scan.max_hint")))}
-                {TF.map((w, i) => head(`trend${i}`, `trend ${w === "1d" ? "24h" : w}`, t("scan.trend_col_hint")))}
+                {TF.map((w, i) => head(`trend${i}`, `trend ${w === "1d" ? "24h" : w}`, t("scan.trend_col_hint")))}</>}
+                {extCols.map((f) => head(f, t(`scan.c.${f}`), t(`scan.h.${f}`)))}
               </tr>
             </thead>
             <tbody>
@@ -152,9 +175,11 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
                   <td><button type="button" className="linklike pair-link" onClick={() => { onOpenPair(r.id); onClose(); }}>{r.id}</button></td>
                   <td className="r mono">{r.price.toLocaleString(locale, { maximumSignificantDigits: 6 })}</td>
                   <td className={`r mono ${r.chg > 0 ? "up" : r.chg < 0 ? "down" : ""}`}>{r.chg.toFixed(2)}%</td>
-                  <td className="r mono">{n(r.vol24)}</td><td className="r mono">{n(r.vol4h)}</td><td className="r mono">{n(r.vol5m)}</td><td className="r mono">{n(r.vol1m)}</td>
+                  <td className="r mono">{n(r.vol24)}</td>
+                  {cols === "base" && <><td className="r mono">{n(r.vol4h)}</td><td className="r mono">{n(r.vol5m)}</td><td className="r mono">{n(r.vol1m)}</td>
                   {MAXW.map((_, i) => maxCell(r, i))}
-                  {TF.map((_, i) => trendCell(r, i))}
+                  {TF.map((_, i) => trendCell(r, i))}</>}
+                  {extCols.map((f) => { const v = r.x?.[(EXT_FIELDS as readonly string[]).indexOf(f)]; return <td key={f} className={`r mono small ext-${f} ${v == null ? "muted" : (f.startsWith("dlt") || f === "abs5m" || f.startsWith("chg") || f === "rs1h" || f === "oi1h") ? (v > 0 ? "up" : v < 0 ? "down" : "") : ""}`}>{extText(f, v, locale)}</td>; })}
                 </tr>
               ))}
             </tbody>

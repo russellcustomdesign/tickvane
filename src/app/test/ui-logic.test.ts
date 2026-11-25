@@ -551,6 +551,10 @@ test("market analysis: compact numbers, trend label, sorting", async () => {
 
 test("market filters: amounts, ids, rows", async () => {
   const m = await import("../market-logic.ts");
+  const sp = { id: "a", name: "A", alerts: false, conds: [] };
+  assert.equal(m.marketFor({ ...sp, market: "futures" }, "USDC"), "FUT");
+  assert.equal(m.marketFor({ ...sp, market: "spot" }, "FUT"), "USD");
+  assert.equal(m.marketFor(sp, "USDC"), "USDC");
   assert.equal(m.parseAmount("5m"), 5_000_000);
   assert.equal(m.parseAmount("50k"), 50_000);
   assert.equal(m.parseAmount("1,5М"), 1_500_000);
@@ -573,4 +577,28 @@ test("ai pane: error keys and presets", async () => {
   assert.equal(a.strataDone("…\nServing\n✓"), "ok");
   assert.equal(a.strataDone("error\n✕ "), "fail");
   assert.equal(a.strataDone("downloading 40%"), null);
+});
+
+test("book metrics: depth, slippage, pulled wall, iceberg", async () => {
+  const b = await import("../book-logic.ts");
+  const bids: [number, number][] = [[99.9, 10], [99.6, 10], [99.0, 10]];
+  const asks: [number, number][] = [[100.1, 10], [100.4, 10], [101.0, 10]];
+  const d = b.depth(bids, asks, 100);
+  assert.equal(Math.round(d.bid05), Math.round(99.9 * 10 + 99.6 * 10));
+  assert.equal(Math.round(d.ask1), Math.round(100.1 * 10 + 100.4 * 10 + 101 * 10));
+  assert.equal(b.slippage(asks, 500), 0, "fits the best level");
+  assert.ok((b.slippage(asks, 1500) ?? 0) > 0.05);
+  assert.equal(b.slippage(asks, 1e9), null, "more than the book shown");
+  // a wall of 100 at 99.9 next to the price vanishes without trades → pulled
+  const w = new b.BookWatch();
+  const small: [number, number][] = [[99.5, 1], [99.4, 1], [99.3, 1], [99.2, 1], [99.1, 1]];
+  w.update([[99.9, 100], ...small], [[100.1, 1], [100.2, 1]], 100, [], 0);
+  w.update([...small], [[100.1, 1], [100.2, 1]], 100, [], 5_000);
+  assert.equal(w.events[0]?.kind, "pulled");
+  // an ask that shows 30 but trades 70 and stays → iceberg
+  const v = new b.BookWatch();
+  const lv: [number, number][] = [[100.5, 30], [100.6, 1], [100.7, 1], [100.8, 1], [100.9, 1], [101, 1]];
+  v.update(small, lv, 100, [], 0);
+  v.update(small, lv, 100, [[1, 1, "100.5", "35", "b"], [2, 2, "100.5", "35", "b"]], 3_000);
+  assert.equal(v.events[0]?.kind, "iceberg");
 });

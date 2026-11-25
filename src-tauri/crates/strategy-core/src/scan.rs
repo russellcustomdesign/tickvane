@@ -181,8 +181,9 @@ pub const FIELDS: [&str; 20] = ["vol24", "vol4h", "vol5m", "vol1m", "chg24", "pr
 pub struct Cond { pub field: String, pub gt: bool, pub value: f64 }
 
 /// A saved filter: every condition must hold. `alerts`: a pair that starts passing goes to «Алерты».
+/// `futures`: the filter looks at US futures (…-CDE) instead of spot pairs.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Filter { pub id: String, pub name: String, pub conds: Vec<Cond>, pub alerts: bool }
+pub struct Filter { pub id: String, pub name: String, pub conds: Vec<Cond>, pub alerts: bool, pub futures: bool }
 
 /// Value of a field for one pair (None: not known yet, e.g. a trend without 20 closed candles).
 pub fn field_value(field: &str, st: &Stats, max: Option<&MaxTrades>, now: i64) -> Option<f64> {
@@ -199,8 +200,11 @@ pub fn field_value(field: &str, st: &Stats, max: Option<&MaxTrades>, now: i64) -
 }
 
 /// Does a pair pass the filter? A filter without conditions passes nothing; an unknown value fails its condition.
-pub fn passes(f: &Filter, st: &Stats, max: Option<&MaxTrades>, now: i64) -> bool {
-    !f.conds.is_empty() && f.conds.iter().all(|c| match field_value(&c.field, st, max, now) {
+pub fn passes(f: &Filter, st: &Stats, max: Option<&MaxTrades>, now: i64) -> bool { passes_x(f, st, max, &Ext::default(), now) }
+
+/// The same with the extra metrics (order flow, volatility, levels, market link, futures).
+pub fn passes_x(f: &Filter, st: &Stats, max: Option<&MaxTrades>, ext: &Ext, now: i64) -> bool {
+    !f.conds.is_empty() && f.conds.iter().all(|c| match field_value(&c.field, st, max, now).or_else(|| ext.get(&c.field)) {
         Some(v) if v.is_finite() => if c.gt { v > c.value } else { v < c.value },
         _ => false,
     })
@@ -217,19 +221,235 @@ pub fn parse_filters(text: &str) -> Result<Vec<Filter>, String> {
         if id.is_empty() || id.len() > 40 || name.trim().is_empty() || name.len() > 80 { continue; }
         let conds: Vec<Cond> = it.arr("conds").iter().take(20).filter_map(|c| {
             let field = c.str("f")?;
-            if !FIELDS.contains(&field) { return None; }
+            if !is_field(field) { return None; }
             let gt = match c.str("op")? { ">" => true, "<" => false, _ => return None };
             let value = c.num("v").filter(|v| v.is_finite())?;
             Some(Cond { field: field.to_string(), gt, value })
         }).collect();
-        out.push(Filter { id: id.to_string(), name: name.trim().to_string(), conds, alerts: it.bool("alerts").unwrap_or(false) });
+        out.push(Filter { id: id.to_string(), name: name.trim().to_string(), conds, alerts: it.bool("alerts").unwrap_or(false),
+            futures: it.str("market") == Some("futures") });
     }
     Ok(out)
 }
 
 pub fn filters_json(fs: &[Filter]) -> String {
     use crate::json::{esc, num};
-    let one = |f: &Filter| format!("{{\"id\":{},\"name\":{},\"alerts\":{},\"conds\":[{}]}}", esc(&f.id), esc(&f.name), f.alerts,
+    let one = |f: &Filter| format!("{{\"id\":{},\"name\":{},\"market\":\"{}\",\"alerts\":{},\"conds\":[{}]}}", esc(&f.id), esc(&f.name), if f.futures { "futures" } else { "spot" }, f.alerts,
         f.conds.iter().map(|c| format!("{{\"f\":{},\"op\":\"{}\",\"v\":{}}}", esc(&c.field), if c.gt { ">" } else { "<" }, num(c.value))).collect::<Vec<_>>().join(","));
     format!("[{}]", fs.iter().map(one).collect::<Vec<_>>().join(","))
+}
+
+
+// ── extra metrics (owner 2026-11-24): order flow, volatility, levels, link to the market, futures ──
+//
+// Side of a trade: the tick rule (price above the last trade = a buy, below = a sell, equal = as before), the same
+// as the largest-trade columns: the scanner has no live book for every pair, and the venue's side is not confirmed
+// to be the aggressor. Windows of the flow are kept in 10-second buckets for 4 hours.
+
+/// Extra fields, in this order in `Ext::vals` and in the table's `x` list.
+/// chg1m chg5m chg1h — price change, %; dlt1m dlt5m dlt1h dlt4h — delta (market buys − market sells, quote currency;
+/// dlt4h = the CVD of 4 hours); bsh1m bsh5m — buyers' share of the volume, %; abs5m — absorption: the 5-minute
+/// imbalance (bsh5m − 50, ×2, %) while the price stands still (|chg5m| < 0.3 %, |imbalance| ≥ 20 %), else 0;
+/// whl5m — share of the 5-minute volume in trades of 10 000+ (quote), %; tps1m — trades per second over 1 minute;
+/// spr — spread, % of the price; sprx — spread ÷ its 10-minute average; atr5m — ATR(14) of 5-minute candles, %;
+/// rv1h — realized volatility: st. deviation of 1-minute returns over 60 minutes, %; sqz — volatility of the last
+/// 15 minutes ÷ of the last 4 hours (below 0.5 = squeeze); vwap — price vs the 24-hour VWAP, %; poc — price vs the
+/// level with the most volume over 4 hours, %; corr1h beta1h — correlation and beta of 1-minute returns with BTC
+/// over 60 minutes; rs1h — 1-hour change minus BTC's, %; brd1h — share of the market's pairs up over 1 hour, %;
+/// fund — futures funding rate, %; basis — futures price vs the spot price of the same coin, %; oi — open interest
+/// (quote currency); oi1h — open interest change over 1 hour, %.
+pub const EXT_FIELDS: [&str; 27] = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m",
+    "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h",
+    "fund", "basis", "oi", "oi1h"];
+
+/// A field a filter may test (the table's fields and the extra ones).
+pub fn is_field(f: &str) -> bool { FIELDS.contains(&f) || EXT_FIELDS.contains(&f) }
+
+/// Trades of 10 000 or more (quote currency) count as large ("whales").
+pub const WHALE_QUOTE: f64 = 10_000.0;
+const BUCKET_MS: i64 = 10_000;
+const FLOW_KEEP: i64 = 4 * 3_600_000;
+
+/// Extra values of one pair (None: not known yet).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Ext { pub vals: [Option<f64>; 27] }
+impl Ext {
+    pub fn get(&self, field: &str) -> Option<f64> { EXT_FIELDS.iter().position(|f| *f == field).and_then(|i| self.vals[i]) }
+    pub fn set(&mut self, field: &str, v: Option<f64>) { if let Some(i) = EXT_FIELDS.iter().position(|f| *f == field) { self.vals[i] = v.filter(|x| x.is_finite()); } }
+}
+
+/// Order flow of one pair: market buys / sells (quote currency), trades and large-trade volume per 10 seconds.
+#[derive(Debug, Clone, Default)]
+pub struct Flow { b: VecDeque<(i64, f64, f64, u32, f64)>, last_px: f64, last_buy: bool, pub since: i64 }
+impl Flow {
+    pub fn on_trade(&mut self, ts: i64, px: f64, qty: f64) {
+        if !(px > 0.0 && qty > 0.0) { return; }
+        let buy = if px > self.last_px { true } else if px < self.last_px { false } else { self.last_buy };
+        self.last_px = px; self.last_buy = buy;
+        if self.since == 0 { self.since = ts; }
+        let k = ts.div_euclid(BUCKET_MS);
+        let q = px * qty;
+        let big = if q >= WHALE_QUOTE { q } else { 0.0 };
+        match self.b.back_mut() {
+            Some(x) if x.0 == k => { if buy { x.1 += q } else { x.2 += q }; x.3 += 1; x.4 += big; }
+            Some(x) if x.0 > k => {}
+            _ => self.b.push_back((k, if buy { q } else { 0.0 }, if buy { 0.0 } else { q }, 1, big)),
+        }
+        while self.b.front().map(|x| x.0 < k - FLOW_KEEP / BUCKET_MS).unwrap_or(false) { self.b.pop_front(); }
+    }
+    /// (buys, sells, trades, large-trade volume) over the last `ms`; None while the flow has been seen for less.
+    pub fn window(&self, now: i64, ms: i64) -> Option<(f64, f64, u32, f64)> {
+        if self.since == 0 || now - self.since < ms { return None; }
+        let from = (now - ms).div_euclid(BUCKET_MS);
+        Some(self.b.iter().filter(|x| x.0 >= from).fold((0.0, 0.0, 0, 0.0), |a, x| (a.0 + x.1, a.1 + x.2, a.2 + x.3, a.3 + x.4)))
+    }
+}
+
+/// Spread of one pair: the last value and 10 minutes of history (% of the price).
+#[derive(Debug, Clone, Default)]
+pub struct SpreadTrack { pub cur: Option<f64>, hist: VecDeque<(i64, f64)> }
+impl SpreadTrack {
+    pub fn on_quote(&mut self, ts: i64, bid: f64, ask: f64) {
+        if !(bid > 0.0 && ask >= bid) { return; }
+        let s = (ask - bid) / ((ask + bid) / 2.0) * 100.0;
+        self.cur = Some(s);
+        self.hist.push_back((ts, s));
+        while self.hist.front().map(|x| x.0 < ts - 600_000).unwrap_or(false) { self.hist.pop_front(); }
+    }
+    pub fn ratio(&self) -> Option<f64> {
+        let c = self.cur?;
+        if self.hist.len() < 5 { return None; }
+        let avg = self.hist.iter().map(|x| x.1).sum::<f64>() / self.hist.len() as f64;
+        if avg > 0.0 { Some(c / avg) } else { None }
+    }
+}
+
+/// Futures numbers from the product list: funding rate (fraction per period), open interest (contracts) and its
+/// readings over the last hours (ms, open interest in quote currency).
+#[derive(Debug, Clone, Default)]
+pub struct FutInfo { pub funding: Option<f64>, pub contract: f64, pub oi_hist: VecDeque<(i64, f64)> }
+impl FutInfo {
+    pub fn on_list(&mut self, now: i64, funding: Option<f64>, oi_contracts: Option<f64>, contract: f64, px: f64) {
+        self.funding = funding; self.contract = contract;
+        if let Some(oi) = oi_contracts.filter(|x| *x >= 0.0) {
+            if px > 0.0 { self.oi_hist.push_back((now, oi * contract * px)); }
+        }
+        while self.oi_hist.front().map(|x| x.0 < now - 3 * 3_600_000).unwrap_or(false) { self.oi_hist.pop_front(); }
+    }
+    pub fn oi(&self) -> Option<f64> { self.oi_hist.back().map(|x| x.1) }
+    /// Change over 1 hour, % (None until an hour of readings).
+    pub fn oi_1h(&self, now: i64) -> Option<f64> {
+        let last = self.oi_hist.back()?;
+        let then = self.oi_hist.iter().rev().find(|x| x.0 <= now - 3_600_000)?;
+        if then.1 > 0.0 { Some((last.1 / then.1 - 1.0) * 100.0) } else { None }
+    }
+}
+
+fn closes_since(bars: &[C], since: i64) -> Vec<(i64, f64)> { bars.iter().filter(|b| b.t >= since).map(|b| (b.t, b.c)).collect() }
+
+/// Price change over the last `minutes` from 1-minute candles, %.
+pub fn change_pct(one: &[C], price: f64, now: i64, minutes: i64) -> Option<f64> {
+    let at = now - minutes * 60_000;
+    let then = one.iter().rev().find(|b| b.t + 60_000 <= at + 60_000 && b.t <= at)?;
+    if then.c > 0.0 && price > 0.0 { Some((price / then.c - 1.0) * 100.0) } else { None }
+}
+
+fn returns(cl: &[(i64, f64)]) -> Vec<(i64, f64)> { cl.windows(2).filter(|w| w[0].1 > 0.0 && w[1].1 > 0.0).map(|w| (w[1].0, (w[1].1 / w[0].1).ln())).collect() }
+fn stdev(v: &[f64]) -> Option<f64> {
+    if v.len() < 5 { return None; }
+    let m = v.iter().sum::<f64>() / v.len() as f64;
+    Some((v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt())
+}
+
+/// Realized volatility: st. deviation of 1-minute log returns of the last `n` closed minutes, %.
+pub fn realized_vol(one: &[C], n: usize) -> Option<f64> {
+    if one.len() < n + 1 { return None; }
+    let cl: Vec<(i64, f64)> = one[one.len() - n - 1..].iter().map(|b| (b.t, b.c)).collect();
+    stdev(&returns(&cl).iter().map(|x| x.1).collect::<Vec<_>>()).map(|x| x * 100.0)
+}
+
+/// ATR(n) of candles as % of the last close.
+pub fn atr_pct(bars: &[C], n: usize) -> Option<f64> {
+    if bars.len() < n + 1 { return None; }
+    let b = &bars[bars.len() - n - 1..];
+    let tr: f64 = b.windows(2).map(|w| (w[1].h - w[1].l).max((w[1].h - w[0].c).abs()).max((w[1].l - w[0].c).abs())).sum();
+    let last = b[b.len() - 1].c;
+    if last > 0.0 { Some(tr / n as f64 / last * 100.0) } else { None }
+}
+
+/// VWAP of the candles since `since` (typical price × volume).
+pub fn vwap(bars: &[C], since: i64) -> Option<f64> {
+    let (pv, v) = bars.iter().filter(|b| b.t >= since).fold((0.0, 0.0), |a, b| (a.0 + (b.h + b.l + b.c) / 3.0 * b.v, a.1 + b.v));
+    if v > 0.0 { Some(pv / v) } else { None }
+}
+
+/// The price level with the most volume (bins of 0.1 % of the price) over candles since `since`.
+pub fn poc(bars: &[C], since: i64, price: f64) -> Option<f64> {
+    if price <= 0.0 { return None; }
+    let step = price * 0.001;
+    let mut bins: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
+    for b in bars.iter().filter(|b| b.t >= since && b.v > 0.0) {
+        *bins.entry(((b.h + b.l + b.c) / 3.0 / step).round() as i64).or_insert(0.0) += b.quote_vol();
+    }
+    bins.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k as f64 * step)
+}
+
+/// Correlation and beta of 1-minute returns of `a` against `m` (BTC) over the last `minutes`.
+pub fn corr_beta(a: &[C], m: &[C], now: i64, minutes: i64) -> Option<(f64, f64)> {
+    let since = now - (minutes + 1) * 60_000;
+    let ra = returns(&closes_since(a, since));
+    let rm: std::collections::BTreeMap<i64, f64> = returns(&closes_since(m, since)).into_iter().collect();
+    let pairs: Vec<(f64, f64)> = ra.iter().filter_map(|(t, x)| rm.get(t).map(|y| (*x, *y))).collect();
+    if pairs.len() < 20 { return None; }
+    let n = pairs.len() as f64;
+    let (mx, my) = (pairs.iter().map(|p| p.0).sum::<f64>() / n, pairs.iter().map(|p| p.1).sum::<f64>() / n);
+    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
+    for (x, y) in &pairs { sxy += (x - mx) * (y - my); sxx += (x - mx).powi(2); syy += (y - my).powi(2); }
+    if sxx <= 0.0 || syy <= 0.0 { return None; }
+    Some((sxy / (sxx * syy).sqrt(), sxy / syy))
+}
+
+/// Everything known about the market around one pair, for `ext`.
+pub struct Around<'a> { pub btc: Option<&'a LiveSeries>, pub breadth: Option<f64>, pub spread: Option<&'a SpreadTrack>, pub fut: Option<&'a FutInfo>, pub spot_px: Option<f64> }
+
+/// The extra values of one pair.
+pub fn ext(s: &LiveSeries, flow: Option<&Flow>, around: &Around, now: i64) -> Ext {
+    let mut e = Ext::default();
+    let px = s.last_px;
+    let one = s.closed(0, now);
+    let c1h = change_pct(&one, px, now, 60);
+    e.set("chg1m", change_pct(&one, px, now, 1));
+    let c5 = change_pct(&one, px, now, 5);
+    e.set("chg5m", c5);
+    e.set("chg1h", c1h);
+    if let Some(f) = flow {
+        let w = |ms| f.window(now, ms);
+        for (k, ms) in [("dlt1m", 60_000), ("dlt5m", 300_000), ("dlt1h", 3_600_000), ("dlt4h", FLOW_KEEP)] { e.set(k, w(ms).map(|x| x.0 - x.1)); }
+        let share = |x: Option<(f64, f64, u32, f64)>| x.and_then(|x| if x.0 + x.1 > 0.0 { Some(x.0 / (x.0 + x.1) * 100.0) } else { None });
+        e.set("bsh1m", share(w(60_000)));
+        let s5 = share(w(300_000));
+        e.set("bsh5m", s5);
+        e.set("abs5m", match (s5, c5) { (Some(sh), Some(c)) => { let imb = (sh - 50.0) * 2.0; Some(if c.abs() < 0.3 && imb.abs() >= 20.0 { imb } else { 0.0 }) } _ => None });
+        e.set("whl5m", w(300_000).and_then(|x| if x.0 + x.1 > 0.0 { Some(x.3 / (x.0 + x.1) * 100.0) } else { None }));
+        e.set("tps1m", w(60_000).map(|x| x.2 as f64 / 60.0));
+    }
+    if let Some(sp) = around.spread { e.set("spr", sp.cur); e.set("sprx", sp.ratio()); }
+    e.set("atr5m", atr_pct(&s.closed(1, now), 14));
+    e.set("rv1h", realized_vol(&one, 60));
+    e.set("sqz", match (realized_vol(&one, 15), realized_vol(&one, 240)) { (Some(a), Some(b)) if b > 0.0 => Some(a / b), _ => None });
+    e.set("vwap", vwap(&s.closed(3, now), now - 86_400_000).filter(|v| *v > 0.0).map(|v| (px / v - 1.0) * 100.0));
+    e.set("poc", poc(&one, now - 4 * 3_600_000, px).map(|v| (px / v - 1.0) * 100.0));
+    if let Some(b) = around.btc {
+        if let Some((c, beta)) = corr_beta(&one, &b.closed(0, now), now, 60) { e.set("corr1h", Some(c)); e.set("beta1h", Some(beta)); }
+        let bo = b.closed(0, now);
+        e.set("rs1h", match (c1h, change_pct(&bo, b.last_px, now, 60)) { (Some(a), Some(m)) => Some(a - m), _ => None });
+    }
+    e.set("brd1h", around.breadth);
+    if let Some(f) = around.fut {
+        e.set("fund", f.funding.map(|x| x * 100.0));
+        e.set("oi", f.oi());
+        e.set("oi1h", f.oi_1h(now));
+        e.set("basis", around.spot_px.filter(|x| *x > 0.0 && px > 0.0).map(|sp| (px / sp - 1.0) * 100.0));
+    }
+    e
 }
