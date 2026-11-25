@@ -36,7 +36,8 @@ pub const PARAMS: &[Param] = &[
     // main
     c("main", "role", &["trade", "signal", "detect"], "trade", ALL),
     c("main", "side", &["long", "short"], "long", ALL),
-    c("main", "pairs", &["list", "usd", "usdc"], "list", ALL),
+    c("main", "pairs", &["list", "usd", "usdc", "filter"], "list", ALL),
+    t("main", "pairs_filter", "", ALL),
     t("main", "whitelist", "BTC-USD", ALL),
     t("main", "blacklist", "", ALL),
     // buy

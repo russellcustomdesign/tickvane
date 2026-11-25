@@ -12,6 +12,8 @@ interface Props {
   saved: (id: string) => TickDoc | undefined;
   /** strategies to pick from (combo start / end) */
   others: { id: string; name: string }[];
+  /** market-analysis filters («Пары: из фильтра») */
+  filters?: { id: string; name: string }[];
   onChange: (key: string, v: TickVal) => void;
   onMeta: (k: "name" | "description", v: string) => void;
   onHint: (text: string) => void;
@@ -19,7 +21,7 @@ interface Props {
   timeZone: string;
 }
 
-export function TickEditor({ docs, saved, others, onChange, onMeta, onHint, slots, timeZone }: Props) {
+export function TickEditor({ docs, saved, others, filters = [], onChange, onMeta, onHint, slots, timeZone }: Props) {
   const { t, locale } = useI18n();
   const [tab, setTab] = useState("main");
   const d = docs[0];
@@ -41,6 +43,14 @@ export function TickEditor({ docs, saved, others, onChange, onMeta, onHint, slot
         <select id={id} name={id} value={v === undefined ? "" : String(v)} onChange={(e) => onChange(p.key, e.target.value)}>
           {v === undefined && <option value="">…</option>}
           {p.opts?.map((o) => <option key={o} value={o}>{t(`tick.c.${p.key}.${o}`)}</option>)}
+        </select>
+      );
+    } else if (p.key === "pairs_filter") {
+      input = (
+        <select id={id} name={id} value={v === undefined ? "" : String(v)} onChange={(e) => onChange(p.key, e.target.value)}>
+          <option value="">—</option>
+          {filters.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          {v !== undefined && String(v) && !filters.some((o) => o.id === String(v)) && <option value={String(v)}>{String(v)} ({t("tick.filter_missing")})</option>}
         </select>
       );
     } else if (p.kind === "strat") {

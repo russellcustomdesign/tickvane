@@ -1,5 +1,6 @@
 // Strategies window: a tree of folders with every strategy (candle and tick), settings tabs of the picked one(s),
 // the management buttons and a hint line; own indicators (formulas), manual trading and AI are separate sections.
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { useI18n } from "./i18n.tsx";
 import { tzOffsetMs } from "./sessions.ts";
@@ -8,6 +9,7 @@ import { layoutApi, runtimeApi, ticksApi, type RuntimeStatus, type TickSlot } fr
 import { TICK_TYPES, changeLines, changedKeys, clampVal, isTick, newTick, normTick, paramByKey, tickProblems, type TickDoc, type TickVal } from "./tick-logic.ts";
 import { ROOT, addItem, children, deleteFolder, flatten, move, moveTo, newFolder, normLayout, range, removeItem, renameFolder, renumber, strategiesIn, toggleFolder, type Key, type Layout } from "./strategy-tree.ts";
 import { TickEditor } from "./TickEditor.tsx";
+import { AiPane } from "./AiPane.tsx";
 import { ReportPane } from "./ReportPane.tsx";
 import { DEFAULT_ORDER, MIN_ORDER_LIFE_MIN, orderOf, runnable, type AlgoItem, type AlgoMode, type OrderPlan } from "./strategy-logic.ts";
 import { SimChart } from "./SimChart.tsx";
@@ -230,6 +232,9 @@ function ManualPane({ prefs }: { prefs: TradePrefs }) {
 }
 
 export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runtime, onAlgoStart, onAlgoStop, market, products }: Props) {
+  // market-analysis filters for «Пары: из фильтра» (read without starting the scanner)
+  const [scanFilters, setScanFilters] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => { invoke<string>("scan_table").then((r) => setScanFilters((JSON.parse(r) as { filters?: { id: string; name: string }[] }).filters ?? [])).catch(() => undefined); }, []);
   const { t, locale } = useI18n();
   void market; void products;
   // every saved strategy: candle (builder) and tick
@@ -651,7 +656,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
         {tab === "manual" && <div className="strat-body"><ManualPane prefs={prefs} /></div>}
         {tab === "ind" && <div className="strat-body"><IndicatorsPane items={library} onChanged={() => void reloadLibrary()} product={product} incs={incs} timeZone={timeZone} /></div>}
         {tab === "report" && <div className="strat-body"><ReportPane names={Object.fromEntries(all.map((x) => [x.id, { name: x.name, type: isTick(x) ? x.type : "candle" }]))} timeZone={timeZone} /></div>}
-        {tab === "ai" && <div className="strat-body"><section className="strat-edit"><h3>{t("strat.tab.ai")}</h3><p className="muted">{t("strat.ai_soon")}</p></section></div>}
+        {tab === "ai" && <div className="strat-body"><AiPane timeZone={timeZone} /></div>}
         {tab === "algo" && <>
           <div className="tree-top">
             <button type="button" className="ghost small tree-help" onClick={() => setHint(t("tree.help"))} onMouseEnter={() => setHint(t("tree.help"))}>?</button>
@@ -675,7 +680,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
             </div>
             <div className="tree-main">
               {oneCandle && candleEditor}
-              {!oneCandle && sameType && <section className="strat-edit"><TickEditor docs={selTicks} saved={savedTick} others={others} onChange={setTick} onMeta={setTickMeta} onHint={setHint} slots={slots} timeZone={timeZone} /></section>}
+              {!oneCandle && sameType && <section className="strat-edit"><TickEditor docs={selTicks} saved={savedTick} others={others} filters={scanFilters} onChange={setTick} onMeta={setTickMeta} onHint={setHint} slots={slots} timeZone={timeZone} /></section>}
               {!oneCandle && !sameType && selIds.length > 1 && <section className="strat-edit"><p className="muted">{t("tree.multi_types")}</p></section>}
               {selIds.length === 0 && <section className="strat-edit"><p className="muted">{t("tree.pick")}</p></section>}
             </div>

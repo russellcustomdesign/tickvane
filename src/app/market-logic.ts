@@ -11,7 +11,39 @@ export interface ScanRow {
   at: number;
 }
 /** done = pairs whose history is loaded; live = the trade stream is connected */
-export interface ScanTable { quote: string; total: number; done: number; live: boolean; now: number; error: string; rows: ScanRow[] }
+export interface ScanTable { quote: string; total: number; done: number; live: boolean; now: number; error: string; rows: ScanRow[];
+  /** saved filters and the pairs passing each now (by filter id) */
+  filters?: ScanFilter[]; pass?: Record<string, string[]> }
+/** A filter: every condition must hold; f = field (FILTER_FIELDS), op ">" | "<", v = number. */
+export interface ScanCond { f: string; op: ">" | "<"; v: number }
+export interface ScanFilter { id: string; name: string; alerts: boolean; conds: ScanCond[] }
+
+/** Fields a condition can test (same as strategy_core::scan::FIELDS), grouped for the picker. Volumes and largest
+ * trades are in the quote currency; tr* are trend angles in degrees (above 10 long, below −10 short). */
+export const FILTER_FIELDS = ["vol24", "vol4h", "vol5m", "vol1m", "chg24", "price",
+  "buy1m", "sell1m", "buy15m", "sell15m", "buy1h", "sell1h", "buy4h", "sell4h",
+  "tr1m", "tr5m", "tr15m", "tr1h", "tr4h", "tr1d"] as const;
+
+/** "5m" / "5M" → 5 000 000, "50k" → 50 000, "1.5b" → 1.5e9, "-30" → −30; NaN when it is not a number. */
+export function parseAmount(s: string): number {
+  const m = /^\s*(-?[\d.,]+)\s*([kmbкмб]?)\s*$/i.exec(s);
+  if (!m) return NaN;
+  const v = +m[1].replace(",", ".");
+  const k = m[2].toLowerCase();
+  return v * (k === "k" || k === "к" ? 1e3 : k === "m" || k === "м" ? 1e6 : k === "b" || k === "б" ? 1e9 : 1);
+}
+
+/** A new filter id (short, unique among `taken`). */
+export function newFilterId(taken: string[]): string {
+  for (let i = 1; ; i++) { const id = `f${i}`; if (!taken.includes(id)) return id; }
+}
+
+/** Rows of the table that pass the chosen filter (all rows when none is chosen). */
+export function passRows(rows: ScanRow[], filterId: string, pass: Record<string, string[]> | undefined): ScanRow[] {
+  if (!filterId) return rows;
+  const ok = new Set(pass?.[filterId] ?? []);
+  return rows.filter((r) => ok.has(r.id));
+}
 export interface ScanSort { key: string; dir: "asc" | "desc" }
 
 /** 1 234 → 1.2k, 4 500 000 → 4.5m, 2.1e9 → 2.1b. */

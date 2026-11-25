@@ -548,3 +548,29 @@ test("market analysis: compact numbers, trend label, sorting", async () => {
   assert.deepEqual(sortRows(rows, { key: "max1", dir: "desc" }).map((r) => r.id), ["B-USD", "C-USD", "A-USD"]);
   assert.deepEqual(sortRows(rows, { key: "id", dir: "asc" }).map((r) => r.id), ["A-USD", "B-USD", "C-USD"]);
 });
+
+test("market filters: amounts, ids, rows", async () => {
+  const m = await import("../market-logic.ts");
+  assert.equal(m.parseAmount("5m"), 5_000_000);
+  assert.equal(m.parseAmount("50k"), 50_000);
+  assert.equal(m.parseAmount("1,5М"), 1_500_000);
+  assert.equal(m.parseAmount("-30"), -30);
+  assert.ok(Number.isNaN(m.parseAmount("abc")));
+  assert.equal(m.newFilterId(["f1", "f2"]), "f3");
+  const rows = [{ id: "A" }, { id: "B" }] as unknown as Parameters<typeof m.passRows>[0];
+  assert.deepEqual(m.passRows(rows, "f1", { f1: ["B"] }).map((r) => r.id), ["B"]);
+  assert.equal(m.passRows(rows, "", undefined).length, 2);
+  assert.equal(m.FILTER_FIELDS.length, 20, "same fields as strategy_core::scan::FIELDS");
+});
+
+test("ai pane: error keys and presets", async () => {
+  const a = await import("../ai-logic.ts");
+  assert.equal(a.aiErrorKey("auth"), "ai.err.auth");
+  assert.equal(a.aiErrorKey(" spend_limit "), "ai.err.spend_limit");
+  assert.equal(a.aiErrorKey("weird"), "ai.err.other");
+  assert.ok(a.PRESETS.every((p) => p.base_url.startsWith("https://") || p.base_url.startsWith("http://localhost") || p.base_url.startsWith("http://127.0.0.1")), "only https or this computer");
+  assert.equal(a.PRESETS.find((p) => p.label === "Strata")?.base_url, "http://127.0.0.1:8080/v1");
+  assert.equal(a.strataDone("…\nServing\n✓"), "ok");
+  assert.equal(a.strataDone("error\n✕ "), "fail");
+  assert.equal(a.strataDone("downloading 40%"), null);
+});

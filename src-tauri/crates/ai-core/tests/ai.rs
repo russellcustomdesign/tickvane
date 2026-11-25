@@ -1,0 +1,83 @@
+use ai_core::*;
+
+fn cfg(kind: Kind) -> Config { Config { kind, base_url: if kind == Kind::Anthropic { "https://api.anthropic.com".into() } else { "https://api.openai.com/v1".into() }, model: "m1".into(), ..Default::default() } }
+fn convo() -> Vec<Msg> {
+    vec![Msg::user("Найди тренд"),
+        Msg { role: Role::Assistant, parts: vec![Part::Text("Смотрю".into()), Part::Call { id: "c1".into(), name: "market_overview".into(), args: r#"{"limit":5}"#.into() }] },
+        Msg { role: Role::User, parts: vec![Part::Result { id: "c1".into(), content: "[{\"id\":\"BTC-USD\"}]".into(), error: false }] }]
+}
+
+#[test]
+fn config_parse_defaults_and_urls() {
+    let c = Config::parse(r#"{"kind":"openai","base_url":"http://localhost:11434/","model":"llama3.1","daily_limit_usd":-5,"max_rounds":500}"#).unwrap();
+    assert_eq!((c.kind, c.base_url.as_str(), c.daily_limit_usd, c.max_rounds), (Kind::OpenAi, "http://localhost:11434", 0.0, 50));
+    assert_eq!(c.url(), "http://localhost:11434/v1/chat/completions");
+    assert_eq!(cfg(Kind::OpenAi).url(), "https://api.openai.com/v1/chat/completions");
+    assert_eq!(cfg(Kind::Anthropic).url(), "https://api.anthropic.com/v1/messages");
+    assert!(Config::parse(r#"{"kind":"openai","base_url":"http://evil.example","model":"x"}"#).is_err(), "plain http only to this computer");
+    assert!(Config::parse(r#"{"model":""}"#).is_err());
+    assert_eq!(Config::parse(&c.to_json()).unwrap(), c);
+    assert!(cfg(Kind::Anthropic).headers("k").contains(&("x-api-key".into(), "k".into())));
+    assert!(cfg(Kind::OpenAi).headers("").iter().all(|(k, _)| k != "authorization"), "a local model needs no key");
+}
+
+#[test]
+fn anthropic_request_and_reply() {
+    let body = request_body(&cfg(Kind::Anthropic), "sys", &convo(), &TOOLS[..1]);
+    let j = strategy_core::json::parse(&body).unwrap();
+    assert_eq!(j.str("system"), Some("sys"));
+    assert_eq!(j.arr("tools")[0].str("name"), Some("market_overview"));
+    assert!(j.arr("tools")[0].get("input_schema").is_some());
+    let m = j.arr("messages");
+    assert_eq!(m[1].arr("content")[1].str("type"), Some("tool_use"));
+    assert_eq!(m[1].arr("content")[1].get("input").unwrap().num("limit"), Some(5.0));
+    assert_eq!(m[2].arr("content")[0].str("tool_use_id"), Some("c1"));
+    let r = parse_reply(Kind::Anthropic, 200, r#"{"content":[{"type":"text","text":"BTC растёт"},{"type":"tool_use","id":"t2","name":"candles","input":{"product":"BTC-USD","granularity":"1h"}}],"usage":{"input_tokens":1200,"output_tokens":80}}"#).unwrap();
+    assert_eq!(r.text, "BTC растёт");
+    assert_eq!(r.calls[0].1, "candles");
+    assert!(r.calls[0].2.contains("\"granularity\":\"1h\""));
+    assert_eq!((r.tokens_in, r.tokens_out), (1200, 80));
+}
+
+#[test]
+fn openai_request_and_reply() {
+    let body = request_body(&cfg(Kind::OpenAi), "sys", &convo(), &TOOLS[..2]);
+    let j = strategy_core::json::parse(&body).unwrap();
+    let m = j.arr("messages");
+    assert_eq!(m[0].str("role"), Some("system"));
+    assert_eq!(m[2].arr("tool_calls")[0].get("function").unwrap().str("arguments"), Some("{\"limit\":5}"));
+    assert_eq!(m[3].str("role"), Some("tool"));
+    assert_eq!(m[3].str("tool_call_id"), Some("c1"));
+    assert_eq!(j.arr("tools").len(), 2);
+    let r = parse_reply(Kind::OpenAi, 200, r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"x","type":"function","function":{"name":"account","arguments":"{}"}}]}}],"usage":{"prompt_tokens":50,"completion_tokens":7}}"#).unwrap();
+    assert_eq!((r.text.as_str(), r.calls[0].1.as_str(), r.tokens_in), ("", "account", 50));
+}
+
+#[test]
+fn errors_map_to_codes() {
+    assert_eq!(parse_reply(Kind::Anthropic, 401, r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#).unwrap_err().code, "auth");
+    assert_eq!(parse_reply(Kind::OpenAi, 429, r#"{"error":{"message":"Rate limit"}}"#).unwrap_err().code, "rate");
+    assert_eq!(parse_reply(Kind::OpenAi, 500, "<html>").unwrap_err().code, "server");
+    assert_eq!(parse_reply(Kind::OpenAi, 200, "{}").unwrap_err().code, "parse");
+}
+
+#[test]
+fn daily_spend_limit_stops_calls() {
+    let c = Config { daily_limit_usd: 0.05, price_in: 3.0, price_out: 15.0, ..Default::default() };
+    let day = 20_000 * 86_400_000i64;
+    let mut u = Usage::default();
+    assert!(u.check(&c, day).is_ok());
+    u.add(&c, day + 1, 10_000, 2_000); // 0.03 + 0.03
+    assert!((u.usd - 0.06).abs() < 1e-9);
+    assert_eq!(u.check(&c, day + 2).unwrap_err().code, "spend_limit");
+    assert!(u.check(&c, day + 86_400_000).is_ok(), "a new day starts from zero");
+    assert_eq!(Usage::parse(&u.to_json()), u);
+    assert!(u.check(&Config { daily_limit_usd: 0.0, ..c }, day).is_ok(), "0 = no limit");
+}
+
+#[test]
+fn tools_have_valid_schemas_and_clip() {
+    for t in TOOLS { assert!(strategy_core::json::parse(t.schema).is_ok(), "{}", t.name); }
+    assert_eq!(clip("абвгд", 3), "абв… [cut: 2 more characters]");
+    assert_eq!(clip("ok", 3), "ok");
+}

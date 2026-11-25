@@ -1,5 +1,5 @@
 # Status: `tick-chart`
-- Stage: S4 Tested
+- Stage: S6 Verified in build
 - Flags: none
 - Updated: 2026-11-24
 - Evidence:
@@ -13,6 +13,7 @@
   - 2026-11-22: owner PC — deep book, centred tape, vertical zoom: "всё работает". PASS.
   - 2026-11-22: owner request: N-trade bars removed from the chart type list (engine support kept, not shown).
   - 2026-11-24: tick chart is the terminal's main chart (owner): default mode «Тики»; ring 200 000 trades; on pair open tickhist.rs pages Coinbase public ticker trades backward (REST, 1000/request) to the chosen target (10k–200k, default 50k) or to the newest own-recorded trade, then adds recorded trades (replay::recorded_tail); MarketSession::add_history puts them in front (indexes below K_BASE, tick-rule sides, de-dup); header «История: из записи N · с биржи M»; far zoom-out draws one price stroke per pixel; a thin path line joins trades when zoomed in (sparse futures tapes). Tests: tick_history_goes_in_front_of_live_trades, recorded_tail_takes_the_newest_trades_across_days, rest_market_trades_url_and_parse; smoke 3 locales
+  - 2026-11-24: owner PC — tick history at start works («история тиков при старте; работает»)
 - Open issues:
   - REST paging assumes newest-first trades within the window (ASSUMPTIONS #31); how far back Coinbase serves trades per pair not measured
   - 200 trades/s target and 200k-trade render time not measured on the owner PC

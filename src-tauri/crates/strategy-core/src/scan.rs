@@ -166,3 +166,70 @@ impl LiveSeries {
         }
     }
 }
+
+// ── filters on the market-analysis data («Анализ рынка» → Фильтры) ──
+
+/// Fields a filter condition can test: volumes (quote currency), the 24 h change (%), the largest buy / sell trade
+/// (quote currency) over 1 min / 15 min / 1 h / 4 h, and the trend angle (degrees, −90…90; above 10 = long,
+/// below −10 = short) on 1m / 5m / 15m / 1h / 4h / 1d.
+pub const FIELDS: [&str; 20] = ["vol24", "vol4h", "vol5m", "vol1m", "chg24", "price",
+    "buy1m", "sell1m", "buy15m", "sell15m", "buy1h", "sell1h", "buy4h", "sell4h",
+    "tr1m", "tr5m", "tr15m", "tr1h", "tr4h", "tr1d"];
+
+/// One condition: `field` above (`gt`) or below the value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cond { pub field: String, pub gt: bool, pub value: f64 }
+
+/// A saved filter: every condition must hold. `alerts`: a pair that starts passing goes to «Алерты».
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filter { pub id: String, pub name: String, pub conds: Vec<Cond>, pub alerts: bool }
+
+/// Value of a field for one pair (None: not known yet, e.g. a trend without 20 closed candles).
+pub fn field_value(field: &str, st: &Stats, max: Option<&MaxTrades>, now: i64) -> Option<f64> {
+    let mx = |k: i64, buy: bool| max.map(|m| { let (b, s) = m.max(now, k); if buy { b } else { s } });
+    let tr = |i: usize| st.trends[i].map(|t| t.angle);
+    match field {
+        "vol24" => Some(st.vol24), "vol4h" => Some(st.vol4h), "vol5m" => Some(st.vol5m), "vol1m" => Some(st.vol1m),
+        "chg24" => Some(st.chg24), "price" => Some(st.price),
+        "buy1m" => mx(1, true), "sell1m" => mx(1, false), "buy15m" => mx(15, true), "sell15m" => mx(15, false),
+        "buy1h" => mx(60, true), "sell1h" => mx(60, false), "buy4h" => mx(240, true), "sell4h" => mx(240, false),
+        "tr1m" => tr(0), "tr5m" => tr(1), "tr15m" => tr(2), "tr1h" => tr(3), "tr4h" => tr(4), "tr1d" => tr(5),
+        _ => None,
+    }
+}
+
+/// Does a pair pass the filter? A filter without conditions passes nothing; an unknown value fails its condition.
+pub fn passes(f: &Filter, st: &Stats, max: Option<&MaxTrades>, now: i64) -> bool {
+    !f.conds.is_empty() && f.conds.iter().all(|c| match field_value(&c.field, st, max, now) {
+        Some(v) if v.is_finite() => if c.gt { v > c.value } else { v < c.value },
+        _ => false,
+    })
+}
+
+/// Filters from their JSON: `[{"id","name","alerts":bool,"conds":[{"f":"vol24","op":">","v":5000000}]}]`.
+/// Unknown fields and broken conditions are dropped; at most 50 filters of 20 conditions.
+pub fn parse_filters(text: &str) -> Result<Vec<Filter>, String> {
+    let j = crate::json::parse(text)?;
+    let crate::json::Json::Arr(items) = j else { return Err("not a list".into()) };
+    let mut out = vec![];
+    for it in items.iter().take(50) {
+        let (Some(id), Some(name)) = (it.str("id"), it.str("name")) else { continue };
+        if id.is_empty() || id.len() > 40 || name.trim().is_empty() || name.len() > 80 { continue; }
+        let conds: Vec<Cond> = it.arr("conds").iter().take(20).filter_map(|c| {
+            let field = c.str("f")?;
+            if !FIELDS.contains(&field) { return None; }
+            let gt = match c.str("op")? { ">" => true, "<" => false, _ => return None };
+            let value = c.num("v").filter(|v| v.is_finite())?;
+            Some(Cond { field: field.to_string(), gt, value })
+        }).collect();
+        out.push(Filter { id: id.to_string(), name: name.trim().to_string(), conds, alerts: it.bool("alerts").unwrap_or(false) });
+    }
+    Ok(out)
+}
+
+pub fn filters_json(fs: &[Filter]) -> String {
+    use crate::json::{esc, num};
+    let one = |f: &Filter| format!("{{\"id\":{},\"name\":{},\"alerts\":{},\"conds\":[{}]}}", esc(&f.id), esc(&f.name), f.alerts,
+        f.conds.iter().map(|c| format!("{{\"f\":{},\"op\":\"{}\",\"v\":{}}}", esc(&c.field), if c.gt { ">" } else { "<" }, num(c.value))).collect::<Vec<_>>().join(","));
+    format!("[{}]", fs.iter().map(one).collect::<Vec<_>>().join(","))
+}

@@ -16,6 +16,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 futures-util = { version = "0.3", features = ["sink"] }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+# the AI key lives in the Windows credential store (Credential Manager), never in a file
+keyring = { version = "3", features = ["windows-native"] }
 
 domain-types = { path = "crates/domain-types" }
 venue-registry = { path = "crates/venue-registry" }
@@ -24,6 +26,7 @@ adapter-coinbase-public = { path = "crates/adapter-coinbase-public" }
 storage-audit = { path = "crates/storage-audit" }
 execution-engine = { path = "crates/execution-engine" }
 strategy-core = { path = "crates/strategy-core" }
+ai-core = { path = "crates/ai-core" }
 
 [profile.release]
 codegen-units = 1

@@ -351,6 +351,14 @@ with sync_playwright() as p:
         pg.click(".market-analysis .q-USDC"); pg.wait_for_timeout(300)
         mk_ok = mk_ok and "ETH-USDC" in pg.locator(".scan-table").inner_text()
         pg.click(".market-analysis .q-USD"); pg.wait_for_timeout(300)
+        # a filter: 24h volume above 500m → only BTC passes; then back to all pairs
+        pg.select_option(".market-analysis select[name=scan-filter]", "+"); pg.wait_for_timeout(100)
+        pg.fill(".scan-filter-editor .scan-cond-v", "500m")
+        pg.click(".scan-filter-save"); pg.wait_for_timeout(400)
+        mk_ok = mk_ok and pg.locator(".scan-table tbody tr").count() == 1 and "BTC-USD" in pg.locator(".scan-table tbody").inner_text()
+        if screens: pg.screenshot(path=f"{screens}/market-filter-{loc}.png")
+        if not mk_ok: print("market filter debug", loc, pg.locator(".scan-table tbody tr").count(), file=sys.stderr)
+        pg.select_option(".market-analysis select[name=scan-filter]", ""); pg.wait_for_timeout(200)
         pg.locator(".scan-table .pair-link").filter(has_text="ETH-USD").click(); pg.wait_for_timeout(300)
         mk_ok = mk_ok and pg.locator(".market-analysis").count() == 0 and pg.locator(".chart-head h2").inner_text() == "ETH-USD"
         if not mk_ok: print("market debug", loc, flush=True)
@@ -456,6 +464,23 @@ with sync_playwright() as p:
         pg.click(".report-sum tbody tr >> nth=0"); pg.wait_for_timeout(50)
         tick_ok = tick_ok and pg.locator(".report-trades tbody tr").count() == 1 and "2.31" in pg.locator(".report-trades .report-why").inner_text()
         if screens: pg.screenshot(path=f"{screens}/strategies-report-{loc}.png")
+        # AI: without a key the settings open; save a key, send an example task → a tool line and an answer
+        pg.click(".modal.strategies .strat-tabs button >> nth=4"); pg.wait_for_selector(".ai-settings", timeout=2000)
+        # Strata: preset, start (local server) → address set and the model taken from /v1/models
+        pg.locator(".ai-settings .row >> nth=0").locator("button", has_text="Strata").click(); pg.wait_for_timeout(80)
+        pg.click(".strata-launch"); pg.wait_for_timeout(2200)
+        strata_ok = pg.input_value(".ai-settings input[name=ai-url]") == "http://127.0.0.1:8080/v1" and pg.input_value(".ai-settings input[name=ai-model]") == "qwen3.8-flash-next"
+        strata_ok = strata_ok and any(a.get("action") == "launch" and a.get("model") == "q2_0" for a in pg.evaluate("window.__strata || []"))
+        if screens: pg.screenshot(path=f"{screens}/strategies-ai-strata-{loc}.png")
+        if not strata_ok: print("strata debug", loc, pg.input_value(".ai-settings input[name=ai-model]"), pg.evaluate("window.__strata || []"), file=sys.stderr)
+        pg.locator(".ai-settings .row >> nth=0").locator("button", has_text="Claude").click(); pg.wait_for_timeout(50)
+        pg.fill(".ai-settings input[name=ai-key]", "sk-test"); pg.click(".ai-save"); pg.wait_for_timeout(1200)
+        ai_ok = pg.locator(".ai-settings").count() == 0 and pg.locator(".ai-example").count() == 4
+        pg.click(".ai-example >> nth=0"); pg.wait_for_timeout(2600)
+        ai_ok = ai_ok and pg.locator(".ai-tool").count() == 1 and pg.locator(".ai-assistant").count() == 1 and pg.locator(".ai-user").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/strategies-ai-{loc}.png")
+        if not ai_ok: print("ai debug", loc, pg.locator(".ai-pane").inner_text()[:400], file=sys.stderr)
+        tick_ok = tick_ok and ai_ok and strata_ok
         pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_timeout(50)
         if not tick_ok: print("tick debug", loc, ticks, pg.evaluate("window.__ticksOn"), pg.locator(".tree-pane").inner_text(), flush=True)
         sg_ok = sg_ok and tick_ok and mk_ok

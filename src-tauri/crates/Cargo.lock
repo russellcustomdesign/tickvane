@@ -12,6 +12,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-core"
+version = "0.1.0"
+dependencies = [
+ "strategy-core",
+]
+
+[[package]]
 name = "diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -39,6 +46,15 @@ dependencies = [
 [[package]]
 name = "storage-audit"
 version = "0.1.0"
+
+[[package]]
+name = "strategy-core"
+version = "0.1.0"
+dependencies = [
+ "domain-types",
+ "execution-engine",
+ "market-ingestion",
+]
 
 [[package]]
 name = "venue-registry"

@@ -517,3 +517,36 @@ button.manual-off:hover { color: var(--text); }
 .hk-pick select { max-width: 130px; }
 .hk .tbl td:first-child { white-space: normal; }
 .hk .tbl td .ghost.small { white-space: nowrap; }
+
+/* market analysis: filters */
+.scan-filter-editor { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0 12px 8px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
+.scan-filter-editor .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.scan-cond select { min-width: 150px; }
+.scan-cond-v { width: 110px; }
+.scan-cond-v.bad { border-color: var(--down); }
+.scan-filter-pick select { max-width: 220px; }
+
+/* Strategies → ИИ */
+.ai-pane { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; padding: 8px 12px; }
+.ai-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ai-busy { color: var(--accent); }
+.ai-settings { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.ai-settings .row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.ai-settings label { display: flex; flex-direction: column; gap: 2px; }
+.ai-settings label.grow { flex: 1; min-width: 220px; }
+.ai-settings input { min-width: 70px; }
+.ai-list { flex: 1; min-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+.ai-msg { max-width: 90%; padding: 6px 9px; border-radius: 8px; }
+.ai-user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.ai-assistant { align-self: flex-start; background: var(--panel, rgba(255,255,255,.04)); }
+.ai-text { white-space: pre-wrap; line-height: 1.45; }
+.ai-tool { font-size: 12px; opacity: .85; }
+.ai-tool pre { white-space: pre-wrap; max-height: 220px; overflow: auto; margin: 4px 0 0; }
+.ai-tool.bad summary { color: var(--down); }
+.ai-empty { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.ai-input { display: flex; gap: 8px; align-items: stretch; }
+.ai-input textarea { flex: 1; resize: vertical; min-height: 44px; }
+.ai-strata { border-top: 1px solid var(--line); padding-top: 6px; }
+.ai-strata summary { cursor: pointer; }
+.ai-strata .row { margin-top: 6px; }
+.strata-log { max-height: 160px; overflow: auto; white-space: pre-wrap; background: var(--bg); padding: 6px; border-radius: 4px; }

@@ -38,6 +38,16 @@ struct Inner {
     detections: Vec<(String, String, i64, bool)>,
     book_rr: usize,
     last_top: i64,
+    /// pairs passing each filter a strategy trades («Пары: из фильтра»), by filter id
+    filter_pairs: BTreeMap<String, Vec<String>>,
+    /// (strategy id, pair) with an open order or position: the slot stays even when the pair leaves the filter
+    busy: BTreeSet<(String, String)>,
+    last_filters: i64,
+    /// strategies the owner enabled (ids) and the «Algorithms» switch, as last configured
+    owner_ids: Vec<String>,
+    algo: bool,
+    /// strategies the AI started on the demo account (kept across the owner's changes until the AI stops them)
+    ai_ids: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -47,8 +57,14 @@ fn f(d: &Decimal) -> f64 { d.to_string().parse().unwrap_or(0.0) }
 fn dec(x: f64) -> Option<Decimal> { if x.is_finite() && x > 0.0 { Decimal::parse(&format!("{x:.10}")).ok() } else { None } }
 
 /// Pairs of one strategy now.
-fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String]) -> Vec<String> {
+fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String], filters: &BTreeMap<String, Vec<String>>) -> Vec<String> {
     let black = s.list("blacklist");
+    // "filter": the pairs passing a market-analysis filter now
+    if s.text("pairs") == "filter" {
+        let mut out: Vec<String> = filters.get(s.text("pairs_filter")).cloned().unwrap_or_default();
+        out.retain(|p| !black.contains(p));
+        return out;
+    }
     // "usd" / "usdc": every online pair quoted in that currency
     let quote = match s.text("pairs") { "usd" => Some("-USD"), "usdc" => Some("-USDC"), _ => None };
     let mut out: Vec<String> = if s.ty == "listing" {
@@ -65,7 +81,9 @@ fn rebuild(g: &mut Inner) {
     let mut old: Vec<Slot> = std::mem::take(&mut g.slots);
     let mut total = BTreeSet::new();
     for s in g.enabled.clone() {
-        for p in pairs_of(&s, &g.products, &g.listings) {
+        let mut list = pairs_of(&s, &g.products, &g.listings, &g.filter_pairs);
+        for (id, p) in &g.busy { if *id == s.id && !list.contains(p) { list.push(p.clone()); } }
+        for p in list {
             if !total.contains(&p) && total.len() >= MAX_PAIRS { continue; }
             total.insert(p.clone());
             // keep a running bot (its state) when the strategy stays the same
@@ -88,17 +106,52 @@ fn rebuild(g: &mut Inner) {
 /// detectors run anyway; signals reach the owner only while manual trading is on).
 #[tauri::command]
 pub fn ticks_configure(app: AppHandle, st: State<'_, TickState>, ids: Vec<String>, algo: bool) -> Result<String, String> {
-    let dir = crate::strategy::dir(&app)?;
-    let mut list = vec![];
-    for id in ids {
-        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { continue; }
-        let Ok(text) = std::fs::read_to_string(dir.join(format!("{id}.json"))) else { continue };
-        if let Ok(s) = TickStrategy::parse(&text) { if algo || s.text("role") != "trade" { list.push(s); } }
-    }
     let mut g = st.inner.lock().map_err(|_| "busy")?;
-    g.enabled = list;
-    rebuild(&mut g);
+    g.owner_ids = ids;
+    g.algo = algo;
+    configure(&app, &mut g)?;
     Ok(status_json(&g))
+}
+
+/// Load the enabled strategies: the owner's and the AI's (trading ones only with «Algorithms» on).
+fn configure(app: &AppHandle, g: &mut Inner) -> Result<(), String> {
+    let dir = crate::strategy::dir(app)?;
+    let mut list = vec![];
+    let mut seen = BTreeSet::new();
+    for id in g.owner_ids.iter().chain(g.ai_ids.iter()) {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || !seen.insert(id.clone()) { continue; }
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("{id}.json"))) else { continue };
+        if let Ok(s) = TickStrategy::parse(&text) { if g.algo || s.text("role") != "trade" { list.push(s); } }
+    }
+    g.enabled = list;
+    rebuild(g);
+    Ok(())
+}
+
+/// The AI starts (on) or stops a saved tick strategy on the demo account. Returns what runs now and a note when
+/// trading waits for the owner's «Algorithms» / Start.
+pub fn ai_run(app: &AppHandle, id: &str, on: bool) -> Result<String, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return Err("bad id".into()); }
+    let text = std::fs::read_to_string(crate::strategy::dir(app)?.join(format!("{id}.json"))).map_err(|_| format!("no strategy {id}"))?;
+    let s = TickStrategy::parse(&text)?;
+    let st = app.try_state::<TickState>().ok_or("no state")?;
+    let mut g = st.inner.lock().map_err(|_| "busy")?;
+    if on { g.ai_ids.insert(id.to_string()); } else { g.ai_ids.remove(id); g.owner_ids.retain(|x| x != id); }
+    configure(app, &mut g)?;
+    let runs = g.enabled.iter().any(|x| x.id == id);
+    let (rt, _) = crate::runtime::running(app);
+    let note = if on && !runs && s.text("role") == "trade" { "waits: the owner's «Algorithms» switch is off (trading strategies need it)" }
+        else if on && !rt { "saved as running; the strategy runtime (Start) is off, so it waits until the owner presses Start" } else { "" };
+    Ok(format!("{{\"id\":{},\"running\":{},\"note\":{}}}", market_ingestion::wire::esc(id), runs, market_ingestion::wire::esc(note)))
+}
+
+/// Ids of running tick strategies.
+pub fn running_ids(app: &AppHandle) -> Vec<String> {
+    app.try_state::<TickState>().and_then(|st| st.inner.lock().ok().map(|g| g.enabled.iter().map(|s| s.id.clone()).collect())).unwrap_or_default()
+}
+/// Ids the AI started.
+pub fn ai_ids(app: &AppHandle) -> Vec<String> {
+    app.try_state::<TickState>().and_then(|st| st.inner.lock().ok().map(|g| g.ai_ids.iter().cloned().collect())).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -116,7 +169,7 @@ fn status_json(g: &Inner) -> String {
             esc(&s.s.id), esc(&s.s.name), esc(&s.s.ty), esc(s.s.text("role")), esc(&s.product), esc(s.bot.waiting_for), esc(&s.note), s.note_at,
             m.map(|m| m.first_live.is_some()).unwrap_or(false), m.and_then(|m| m.trades.back().map(|t| t.ts)).unwrap_or(0), g.warmed.contains(&s.product))
     }).collect();
-    format!("{{\"slots\":[{}],\"pairs\":{}}}", items.join(","), g.markets.len())
+    format!("{{\"slots\":[{}],\"pairs\":{},\"ai\":[{}]}}", items.join(","), g.markets.len(), g.ai_ids.iter().map(|x| esc(x)).collect::<Vec<_>>().join(","))
 }
 
 /// Pairs the tick strategies need (the background watch subscribes to them while the runtime is on).
@@ -190,6 +243,22 @@ pub async fn run(app: AppHandle) {
                     rebuild(&mut g);
                 };
             }
+        }
+        // pairs from market-analysis filters (every 3 s): the scanner says which pairs pass now
+        if now - st.inner.lock().map(|g| g.last_filters).unwrap_or(0) >= 3_000 {
+            let keys: BTreeSet<String> = st.inner.lock().map(|g| g.enabled.iter().filter(|s| s.text("pairs") == "filter").map(|s| s.text("pairs_filter").to_string()).collect()).unwrap_or_default();
+            let mut fp: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for k in &keys { if let Some(v) = crate::scanner::passing(&app, k) { fp.insert(k.clone(), v.into_iter().take(MAX_PAIRS).collect()); } }
+            let busy: BTreeSet<(String, String)> = app.try_state::<DemoState>().and_then(|d| d.engine.lock().ok().map(|e| {
+                e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:")).map(|o| (o.reason[9..].split(' ').next().unwrap_or("").to_string(), o.product.clone()))
+                    .chain(e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| (p.source[9..].to_string(), p.product.clone()))).collect()
+            })).unwrap_or_default();
+            // only strategies on filters need it (other pair lists do not change with the market)
+            let busy = if keys.is_empty() { BTreeSet::new() } else { busy };
+            if let Ok(mut g) = st.inner.lock() {
+                g.last_filters = now;
+                if g.filter_pairs != fp || g.busy != busy { g.filter_pairs = fp; g.busy = busy; rebuild(&mut g); }
+            };
         }
         if !on { continue; }
 

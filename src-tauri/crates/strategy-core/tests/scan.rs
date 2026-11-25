@@ -79,3 +79,30 @@ fn live_series_seed_then_trades() {
     let st = s.stats(now + 3 * 60_000 + 10);
     assert_eq!(st.price, 152.0);
 }
+
+#[test]
+fn filters_parse_and_pass() {
+    use strategy_core::scan::{filters_json, parse_filters, passes, Stats, Trend, MaxTrades};
+    let txt = r#"[{"id":"f1","name":"Объём + тренд","alerts":true,"conds":[{"f":"vol24","op":">","v":5000000},{"f":"tr1h","op":">","v":30},{"f":"bad","op":">","v":1},{"f":"chg24","op":"=","v":1}]},
+                  {"id":"","name":"no id","conds":[]},{"id":"f2","name":"Пусто","conds":[]}]"#;
+    let fs = parse_filters(txt).unwrap();
+    assert_eq!(fs.len(), 2);
+    assert_eq!(fs[0].conds.len(), 2, "unknown fields and operators are dropped");
+    assert!(fs[0].alerts);
+    assert_eq!(parse_filters(&filters_json(&fs)).unwrap(), fs, "round trip");
+    let tr = |a: f64| Some(Trend { angle: a, dir: if a > 10.0 { 1 } else if a < -10.0 { -1 } else { 0 }, change_pct: 0.0, width_pct: 0.0 });
+    let mut st = Stats { price: 1.0, chg24: 2.0, vol24: 6e6, vol4h: 0.0, vol5m: 0.0, vol1m: 0.0, trends: [None; 6] };
+    assert!(!passes(&fs[0], &st, None, 0), "the 1h trend is not known yet");
+    st.trends[3] = tr(45.0);
+    assert!(passes(&fs[0], &st, None, 0));
+    st.vol24 = 4e6;
+    assert!(!passes(&fs[0], &st, None, 0));
+    assert!(!passes(&fs[1], &st, None, 0), "no conditions: nothing passes");
+    // largest trades
+    let mut m = MaxTrades::default();
+    m.on_trade(60_000, 10.0, 1.0);
+    m.on_trade(60_500, 11.0, 6_000.0);
+    let big = parse_filters(r#"[{"id":"b","name":"Крупная покупка","conds":[{"f":"buy1m","op":">","v":50000}]}]"#).unwrap();
+    assert!(passes(&big[0], &st, Some(&m), 61_000));
+    assert!(!passes(&big[0], &st, None, 61_000));
+}

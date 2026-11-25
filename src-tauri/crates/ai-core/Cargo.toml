@@ -1,0 +1,10 @@
+[package]
+name = "ai-core"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "AI provider core (blocks ai-provider, ai-tools): settings, request / response formats of Anthropic and OpenAI-compatible APIs, tool calls, spend limits. std-only; HTTP is done by the app."
+
+[dependencies]
+strategy-core = { path = "../strategy-core" }

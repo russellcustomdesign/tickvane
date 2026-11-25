@@ -4,12 +4,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n.tsx";
-import { compact, sortRows, trendLabel, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
+import { compact, FILTER_FIELDS, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
 
 interface Props { onClose: () => void; onOpenPair: (p: string) => void; timeZone: string }
 
 let lastQuote: "USD" | "USDC" = "USD";
 let lastSort: ScanSort = { key: "vol24", dir: "desc" };
+let lastFilter = "";
 
 const TF = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const MAXW = ["1m", "15m", "1h", "4h"] as const;
@@ -23,6 +24,24 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
   const [minVol, setMinVol] = useState("");
   const [sort, setSortState] = useState(lastSort);
   const setSort = (s: ScanSort) => { lastSort = s; setSortState(s); };
+  // filters: the chosen one narrows the table; the editor changes a copy until «Сохранить»
+  const [fid, setFidState] = useState(lastFilter);
+  const setFid = (x: string) => { lastFilter = x; setFidState(x); };
+  const [draft, setDraft] = useState<ScanFilter | null>(null);
+  const [vals, setVals] = useState<string[]>([]);
+  const filters = data?.filters ?? [];
+  const chosen = filters.find((f) => f.id === fid) ?? null;
+  const saveAll = (list: ScanFilter[]) => invoke<string>("scan_filters_save", { json: JSON.stringify(list) }).then((r) => setData(parse(r))).catch((e) => setErr(String(e)));
+  const edit = (f: ScanFilter) => { setDraft(JSON.parse(JSON.stringify(f)) as ScanFilter); setVals(f.conds.map((c) => String(c.v))); };
+  const startNew = () => edit({ id: newFilterId(filters.map((f) => f.id)), name: t("scan.f.new_name", { n: filters.length + 1 }), alerts: false, conds: [{ f: "vol24", op: ">", v: 1_000_000 }] });
+  const saveDraft = () => {
+    if (!draft) return;
+    const conds = draft.conds.map((c, i) => ({ ...c, v: parseAmount(vals[i] ?? "") })).filter((c) => Number.isFinite(c.v));
+    const f = { ...draft, name: draft.name.trim() || draft.id, conds };
+    const list = filters.some((x) => x.id === f.id) ? filters.map((x) => (x.id === f.id ? f : x)) : [...filters, f];
+    void saveAll(list).then(() => { setFid(f.id); setDraft(null); });
+  };
+  const removeDraft = () => { if (!draft) return; void saveAll(filters.filter((x) => x.id !== draft.id)).then(() => { if (fid === draft.id) setFid(""); setDraft(null); }); };
   const parse = (r: string) => JSON.parse(r) as ScanTable;
   useEffect(() => {
     lastQuote = quote;
@@ -39,8 +58,8 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
   const rows = useMemo(() => {
     const min = +minVol.replace(",", ".") * 1_000_000 || 0;
     const q = name.trim().toUpperCase();
-    return sortRows((data?.rows ?? []).filter((r) => (!q || r.id.includes(q)) && r.vol24 >= min), sort);
-  }, [data, name, minVol, sort]);
+    return sortRows(passRows(data?.rows ?? [], chosen ? fid : "", data?.pass).filter((r) => (!q || r.id.includes(q)) && r.vol24 >= min), sort);
+  }, [data, name, minVol, sort, fid, chosen]);
   const n = (x: number) => compact(x, locale);
   const tm = (ms: number) => (ms ? new Date(ms).toLocaleTimeString(locale, { timeZone }) : "—");
   const head = (key: string, label: string, title?: string) => (
@@ -68,6 +87,14 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
           </span>
           <input className="scan-name" name="scan-name" placeholder={t("scan.filter")} value={name} onChange={(e) => setName(e.target.value)} />
           <label className="small muted">{t("scan.min_vol")}<input className="scan-vol" name="scan-vol" inputMode="decimal" value={minVol} placeholder="0" onChange={(e) => setMinVol(e.target.value)} /></label>
+          <label className="small muted scan-filter-pick">{t("scan.f.label")}
+            <select name="scan-filter" value={chosen ? fid : ""} onChange={(e) => { if (e.target.value === "+") startNew(); else setFid(e.target.value); }}>
+              <option value="">{t("scan.f.all")}</option>
+              {filters.map((f) => <option key={f.id} value={f.id}>{f.alerts ? "🔔 " : ""}{f.name} ({data?.pass?.[f.id]?.length ?? 0})</option>)}
+              <option value="+">＋ {t("scan.f.new")}</option>
+            </select>
+          </label>
+          {chosen && <button type="button" className="ghost small scan-filter-edit" onClick={() => edit(chosen)}>✎ {t("scan.f.edit")}</button>}
           <button type="button" className="primary small scan-refresh" onClick={refresh}>↻ {t("scan.refresh")}</button>
           <span className="spacer" />
           <button type="button" className="ghost" onClick={onClose} aria-label={t("settings.close")}>×</button>
@@ -79,6 +106,35 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
           {data && data.rows.length > 0 && <> · {t("scan.max_since", { min: Math.max(0, ...data.rows.map((r) => r.span)) })}</>}
           {data?.error && <span className="down"> · {data.error}</span>}
         </p>
+        {draft && (
+          <div className="scan-filter-editor">
+            <div className="row">
+              <label className="small">{t("scan.f.name")} <input name="scan-filter-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+              <label className="check small"><input type="checkbox" checked={draft.alerts} onChange={(e) => setDraft({ ...draft, alerts: e.target.checked })} /> {t("scan.f.alerts")}</label>
+            </div>
+            {draft.conds.map((c, i) => (
+              <div className="row scan-cond" key={i}>
+                <select aria-label={t("scan.f.field")} value={c.f} onChange={(e) => setDraft({ ...draft, conds: draft.conds.map((x, k) => (k === i ? { ...x, f: e.target.value } : x)) })}>
+                  {FILTER_FIELDS.map((f) => <option key={f} value={f}>{t(`scan.f.field.${f}`)}</option>)}
+                </select>
+                <select aria-label={t("scan.f.op")} value={c.op} onChange={(e) => setDraft({ ...draft, conds: draft.conds.map((x, k) => (k === i ? { ...x, op: e.target.value as ">" | "<" } : x)) })}>
+                  <option value=">">{t("scan.f.gt")}</option><option value="<">{t("scan.f.lt")}</option>
+                </select>
+                <input className={`scan-cond-v ${Number.isFinite(parseAmount(vals[i] ?? "")) ? "" : "bad"}`} inputMode="decimal" value={vals[i] ?? ""} placeholder={c.f.startsWith("tr") ? "30" : "1m"}
+                  onChange={(e) => setVals(vals.map((v, k) => (k === i ? e.target.value : v)))} />
+                <button type="button" className="ghost small" aria-label={t("scan.f.remove")} onClick={() => { setDraft({ ...draft, conds: draft.conds.filter((_, k) => k !== i) }); setVals(vals.filter((_, k) => k !== i)); }}>×</button>
+              </div>
+            ))}
+            <div className="row">
+              <button type="button" className="ghost small scan-cond-add" disabled={draft.conds.length >= 20} onClick={() => { setDraft({ ...draft, conds: [...draft.conds, { f: "tr1h", op: ">", v: 10 }] }); setVals([...vals, "10"]); }}>＋ {t("scan.f.add")}</button>
+              <span className="muted small">{t("scan.f.hint")}</span>
+              <span className="spacer" />
+              {filters.some((x) => x.id === draft.id) && <button type="button" className="ghost small bad" onClick={removeDraft}>{t("scan.f.delete")}</button>}
+              <button type="button" className="ghost small" onClick={() => setDraft(null)}>{t("scan.f.cancel")}</button>
+              <button type="button" className="primary small scan-filter-save" onClick={saveDraft}>{t("scan.f.save")}</button>
+            </div>
+          </div>
+        )}
         <div className="scan-wrap">
           <table className="tbl scan-table">
             <thead>

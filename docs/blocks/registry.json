@@ -1536,7 +1536,7 @@
       "master_sections": [
         "4.3"
       ],
-      "stage": "S4",
+      "stage": "S6",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "Tick-by-tick trades display and bars formed from N trades, with the same overlay contract as the candle chart.",
@@ -1570,7 +1570,8 @@
         "2026-11-22: deep book profile on the tape: whole book ±1.5 % of mid grouped into ~300 nice-step buckets per side (Rust depth_profile + wire with_depth, ~3×/s), so the right-hand profile and wall lines cover the full visible price range. Rust test nice_steps_and_deep_profile.",
         "2026-11-22: owner PC — deep book, centred tape, vertical zoom: \"всё работает\". PASS.",
         "2026-11-22: owner request: N-trade bars removed from the chart type list (engine support kept, not shown).",
-        "2026-11-24: tick chart is the terminal's main chart (owner): default mode «Тики»; ring 200 000 trades; on pair open tickhist.rs pages Coinbase public ticker trades backward (REST, 1000/request) to the chosen target (10k–200k, default 50k) or to the newest own-recorded trade, then adds recorded trades (replay::recorded_tail); MarketSession::add_history puts them in front (indexes below K_BASE, tick-rule sides, de-dup); header «История: из записи N · с биржи M»; far zoom-out draws one price stroke per pixel; a thin path line joins trades when zoomed in (sparse futures tapes). Tests: tick_history_goes_in_front_of_live_trades, recorded_tail_takes_the_newest_trades_across_days, rest_market_trades_url_and_parse; smoke 3 locales"
+        "2026-11-24: tick chart is the terminal's main chart (owner): default mode «Тики»; ring 200 000 trades; on pair open tickhist.rs pages Coinbase public ticker trades backward (REST, 1000/request) to the chosen target (10k–200k, default 50k) or to the newest own-recorded trade, then adds recorded trades (replay::recorded_tail); MarketSession::add_history puts them in front (indexes below K_BASE, tick-rule sides, de-dup); header «История: из записи N · с биржи M»; far zoom-out draws one price stroke per pixel; a thin path line joins trades when zoomed in (sparse futures tapes). Tests: tick_history_goes_in_front_of_live_trades, recorded_tail_takes_the_newest_trades_across_days, rest_market_trades_url_and_parse; smoke 3 locales",
+        "2026-11-24: owner PC — tick history at start works («история тиков при старте; работает»)"
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -2000,7 +2001,8 @@
         "2026-11-23: log times of actions without a time argument (cancel, TP/SL, split, merge, reset) use the wall clock (was: time of the previous entry); test actions_without_a_time_argument…",
         "2026-11-23: sandbox flag: replay account never saved or journaled",
         "2026-11-23: owner PC (dev build, npm run app) verified 2026-11-22/23: chart hotkey trading, separate positions, TP/SL incl. a stop on a pair not open in the window, split, panic, risk refusals with log + journal — \"все работает\". Tests 18/18.",
-        "2026-11-24: demo futures — futures.rs (shorts, leverage, margin, one-way netting, liquidation at 90 % of margin, fees 0.02 % + 0.15 USD/contract), persisted, state JSON; app passes leverage / contract; UI leverage slider per pair (venue max from margin rates). Tests: tests/futures.rs (8)"
+        "2026-11-24: demo futures — futures.rs (shorts, leverage, margin, one-way netting, liquidation at 90 % of margin, fees 0.02 % + 0.15 USD/contract), persisted, state JSON; app passes leverage / contract; UI leverage slider per pair (venue max from margin rates). Tests: tests/futures.rs (8)",
+        "2026-11-24: owner PC — demo futures with leverage and grids work («работает»)"
       ],
       "last_change": "2026-11-23",
       "history": [
@@ -2206,7 +2208,8 @@
         "2026-11-22: owner spec (screenshots of his current terminal): trading only from the chart/book with hotkeys — Ctrl+double click buy, Shift+double click sell (limit at the clicked price or market, per trading bar), Alt+click / Alt+right click move the nearest own buy / sell order, Alt+C cancel all of the pair, Alt+P panic (cancel + sell all at market), Ctrl+Shift+/ hints; all rebindable in Settings → Hotkeys (conflict warning, reset). Works on candle chart, tick tape and order book; own orders and position drawn as lines, own levels marked in the book. Engine move_order/panic + 2 Rust tests; TS hotkey tests; smoke places/moves/cancels from book and chart, rebinds a key.",
         "2026-11-22: owner PC test: steps 1,4,5,6,8,9 work. Fixes from his notes: drag own order lines with the left button (past the market price → fills at once, as a crossing limit), chart actions may be bound to plain keys (act at the price under the cursor on chart/tape/book), chart type remembered per pair. Smoke covers drag, key binding, per-pair mode.",
         "2026-11-22: TP / SL: % in the trading bar for new buys, lines per position (entry, TP, SL) draggable on candles and tape, hotkeys Ctrl+right click (move TP) and Ctrl+Alt+right click (move SL) to the clicked price; fix: hotkeys keep working after clicking a checkbox or button.",
-        "2026-11-23: owner PC (dev build, npm run app) verified: Ctrl/Shift+dblclick buy/sell, Alt+click move, Ctrl/Ctrl+Alt+right-click TP/SL, line drag, rebinding, keys at cursor price"
+        "2026-11-23: owner PC (dev build, npm run app) verified: Ctrl/Shift+dblclick buy/sell, Alt+click move, Ctrl/Ctrl+Alt+right-click TP/SL, line drag, rebinding, keys at cursor price",
+        "2026-11-24: owner PC — custom hotkeys (key + mouse button lists, plain double click) work («работает»)"
       ],
       "last_change": "2026-11-23",
       "history": [
@@ -2625,7 +2628,8 @@
         "PROMPT.md v2.0.0 written 2026-11-19",
         "2026-11-23: tick strategies — strategy_core::tick (TickMarket, 17 detectors, EMA formula language, session tab, bot commands), app runtime ticks.rs, strategies window as a folder tree with settings tabs; tests tick.rs (21), UI tests, smoke 3 locales.",
         "2026-11-23/24: tick strategies cleaned (no filters / sessions, EMA strategy removed, 16 types); «Падение» grid modes (independent / cancel_rest / keep_until_tp) and pair_busy; USD / USDC pair sets; tick strategies shown in the chart dropdown and header counts; per-strategy reports with entry reason (reports.rs, tab «Отчёты»)",
-        "2026-11-24: per-strategy loss limits for tick strategies (daily net loss USD, losing trades in a row; 0 = off) via Engine::day_results; waiting reason loss_limit. Tests: tick + demo"
+        "2026-11-24: per-strategy loss limits for tick strategies (daily net loss USD, losing trades in a row; 0 = off) via Engine::day_results; waiting reason loss_limit. Tests: tick + demo",
+        "2026-11-24: owner PC — per-strategy loss limits work («работает»)"
       ],
       "last_change": "2026-11-23",
       "history": [
@@ -3031,7 +3035,7 @@
       "master_sections": [
         "6"
       ],
-      "stage": "S1",
+      "stage": "S3",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "OpenAI-compatible client with configurable URL and model; separate credential; rate, context and spend limits; usage accounting.",
@@ -3059,7 +3063,8 @@
       ],
       "prompt_path": "docs/blocks/ai-provider/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-24: crate ai-core (Anthropic + OpenAI-compatible request / reply, error codes, daily spend limit; tests/ai.rs 6) + app ai.rs (key in Windows Credential Manager, settings, usage)"
       ],
       "last_change": "2026-11-19",
       "history": [
@@ -3070,9 +3075,9 @@
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Real calls to the chosen service not verified on the owner PC"
       ],
-      "next_step": "Wait for M3; then S2"
+      "next_step": "Owner PC: build (keyring), key, first tasks; then S4 with the owner's checks"
     },
     {
       "id": "ai-tools",
@@ -3094,7 +3099,7 @@
       "master_sections": [
         "6"
       ],
-      "stage": "S1",
+      "stage": "S3",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "Narrow typed tools the model can call: get OHLCV/ticks/book, compute indicators, read position summary, create/edit drafts, run backtest, start paper run, compare versions. No Live, no credentials, no code execution.",
@@ -3121,7 +3126,8 @@
       ],
       "prompt_path": "docs/blocks/ai-tools/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-24: 13 tools (market_overview, candles, trades, order_book, account, strategy_types / list / get / save / run, reports, filters, journal); demo only; audit Tickvane\\ai-audit.jsonl"
       ],
       "last_change": "2026-11-19",
       "history": [
@@ -3132,9 +3138,9 @@
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Real calls to the chosen service not verified on the owner PC"
       ],
-      "next_step": "Wait for M3; then S2"
+      "next_step": "Owner PC: build (keyring), key, first tasks; then S4 with the owner's checks"
     },
     {
       "id": "ai-chat",
@@ -3152,7 +3158,7 @@
         "6",
         "2"
       ],
-      "stage": "S1",
+      "stage": "S3",
       "flags": [],
       "max_stage": "S6",
       "responsibility": "Side panel with current venue/instrument/chart/strategy context, context viewer, reply language defaulting to UI language with override, data timestamps and gaps shown.",
@@ -3177,7 +3183,8 @@
       ],
       "prompt_path": "docs/blocks/ai-chat/PROMPT.md",
       "evidence": [
-        "PROMPT.md v2.0.0 written 2026-11-19"
+        "PROMPT.md v2.0.0 written 2026-11-19",
+        "2026-11-24: Strategies → «ИИ» chat with tool lines, settings with presets, spend today; smoke 3 locales"
       ],
       "last_change": "2026-11-19",
       "history": [
@@ -3188,9 +3195,9 @@
         }
       ],
       "open_issues": [
-        "Draft contract not yet checked against a repository (no code yet)."
+        "Real calls to the chosen service not verified on the owner PC"
       ],
-      "next_step": "Wait for M3; then S2"
+      "next_step": "Owner PC: build (keyring), key, first tasks; then S4 with the owner's checks"
     },
     {
       "id": "companion-api",
@@ -3427,7 +3434,8 @@
       "prompt_path": "docs/blocks/market-scanner/PROMPT.md",
       "evidence": [
         "PROMPT.md written 2026-11-22 at owner request: terminal must auto-search activity across all pairs",
-        "2026-11-23: «Анализ рынка» (strategy_core::scan + app scanner.rs): every online USD or USDC spot pair — volumes 24h/4h/5m/1m, largest buy/sell trade per 1m/15m/1h/4h, trends 1m…24h over 20 candles as «short | −49°»; REST seed once, then one live WebSocket for all pairs (live table, 1 s UI refresh), venue re-check every 30 min. Tests: tests/scan.rs, UI market-logic tests, smoke 3 locales"
+        "2026-11-23: «Анализ рынка» (strategy_core::scan + app scanner.rs): every online USD or USDC spot pair — volumes 24h/4h/5m/1m, largest buy/sell trade per 1m/15m/1h/4h, trends 1m…24h over 20 candles as «short | −49°»; REST seed once, then one live WebSocket for all pairs (live table, 1 s UI refresh), venue re-check every 30 min. Tests: tests/scan.rs, UI market-logic tests, smoke 3 locales",
+        "2026-11-24: filters on the analysis data (saved, all conditions must hold), passing pairs for tick strategies («Пары: из фильтра»), alert filters → «Алерты». Tests: scan.rs filters_parse_and_pass, UI market filters, smoke"
       ],
       "last_change": "2026-11-22",
       "history": [
@@ -3438,10 +3446,9 @@
         }
       ],
       "open_issues": [
-        "Filters on the analysis data (to feed strategies / alerts) not built yet",
-        "Load with all pairs live not measured on the owner PC"
+        "Load with all pairs live and filters in use not measured on the owner PC"
       ],
-      "next_step": "Filters on market-analysis data → pair lists for strategies and Alerts"
+      "next_step": "Owner check of filters, strategies on filters and filter alerts"
     }
   ]
 }

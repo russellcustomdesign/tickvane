@@ -7,6 +7,7 @@
   - 2026-11-23: tick strategies — strategy_core::tick (TickMarket, 17 detectors, EMA formula language, session tab, bot commands), app runtime ticks.rs, strategies window as a folder tree with settings tabs; tests tick.rs (21), UI tests, smoke 3 locales.
   - 2026-11-23/24: tick strategies cleaned (no filters / sessions, EMA strategy removed, 16 types); «Падение» grid modes (independent / cancel_rest / keep_until_tp) and pair_busy; USD / USDC pair sets; tick strategies shown in the chart dropdown and header counts; per-strategy reports with entry reason (reports.rs, tab «Отчёты»)
   - 2026-11-24: per-strategy loss limits for tick strategies (daily net loss USD, losing trades in a row; 0 = off) via Engine::day_results; waiting reason loss_limit. Tests: tick + demo
+  - 2026-11-24: owner PC — per-strategy loss limits work («работает»)
 - Open issues:
   - Draft contract not yet checked against a repository (no code yet).
 - Next step: Owner check of tick strategies with loss limits; then filters on market-analysis data

@@ -12,6 +12,7 @@
   - 2026-11-23: log times of actions without a time argument (cancel, TP/SL, split, merge, reset) use the wall clock (was: time of the previous entry); test actions_without_a_time_argument…
   - 2026-11-23: sandbox flag: replay account never saved or journaled
   - 2026-11-23: owner PC (dev build, npm run app) verified 2026-11-22/23: chart hotkey trading, separate positions, TP/SL incl. a stop on a pair not open in the window, split, panic, risk refusals with log + journal — "все работает". Tests 18/18.
+  - 2026-11-24: owner PC — demo futures with leverage and grids work («работает»)
 - Open issues:
   - Fill model is an approximation (ASSUMPTIONS #13); compare with replays.
   - Real orders (M4) need the private adapter and S5+ checks.
