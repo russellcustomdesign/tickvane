@@ -799,7 +799,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
             )}
             {ticksShown && <span className="legend small"><i className="dot up" /> {t("chart.tape.buy")} <i className="dot down" /> {t("chart.tape.sell")}</span>}
             {ticksShown && tickHist && (tickHist[0] > 0 || tickHist[1] > 0 || tickHist[2]) && <span className="muted small tick-hist" title={t("chart.tape.src_hint")}>{t("chart.tape.src", { rec: compactN(tickHist[0]), rest: compactN(tickHist[1]) })}{tickHist[2] ? " · " + t("chart.tape.src_loading") : ""}</span>}
-            {ticksShown && sideCheck && sideCheck[1] >= 50 && <span className="muted small" title={t("chart.tape.side_check_hint")}>{t("chart.tape.side_check", { pct: Math.round((sideCheck[0] / sideCheck[1]) * 100) })}</span>}
+            {ticksShown && sideCheck && sideCheck[1] >= 50 && <span className="muted small" title={t("chart.tape.side_check_hint", { venue: venueTitle(venue) })}>{t("chart.tape.side_check", { pct: Math.round((sideCheck[0] / sideCheck[1]) * 100), venue: venueTitle(venue) })}</span>}
           </div>
           <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
             {ticksShown

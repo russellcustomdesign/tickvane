@@ -60,7 +60,7 @@ pub async fn load(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: S
     // Kraken: its trades come forward from a time (≤ 1000 a call, about one call a second): the last hour, oldest first
     if crate::md::kraken() {
         if let Some(client) = crate::md::client(15) {
-            let mut since: i128 = (crate::feed::now_ms() as i128 - 3_600_000) * 1_000_000;
+            let mut since: i128 = (crate::feed::now_ms() as i128 - 1_800_000) * 1_000_000;
             let mut buf: Vec<TradeEvent> = vec![];
             let mut fails = 0u32;
             let mut seen: HashSet<String> = HashSet::new();
@@ -76,7 +76,8 @@ pub async fn load(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: S
                         flush(&session, &mut buf, &none);
                         match last { Some(l) if l > since && n >= 1000 => since = l, _ => break }
                     }
-                    Err(_) => { fails += 1; if fails > 4 { break; } }
+                    // Kraken limits public calls (the analysis and charts ask too): wait longer and try again
+                    Err(_) => { fails += 1; if fails > 12 { break; } tokio::time::sleep(Duration::from_millis(2_000 * fails.min(5) as u64)).await; }
                 }
                 tokio::time::sleep(Duration::from_millis(1_100)).await;
             }
