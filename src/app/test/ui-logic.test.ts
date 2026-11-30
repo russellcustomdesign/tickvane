@@ -667,6 +667,11 @@ test("reports: every trade's values, filters, sorting and totals", async () => {
   const b = tr(2, { source: "grid:1:x", pnl: "-0.3", exit_reason: "sl", closed: day - 86_400_000, opened: day - 86_400_000 - 120_000, short: true });
   const c = tr(3, { pnl: "0.1", exit_reason: "", in: {} });
   assert.equal(D.dealValue(a, "horizon", names), "swing");
+  // which came first: the best or the worst price (seconds after the entry)
+  assert.equal(D.dealValue({ ...a, mfe_s: 40, mae_s: 12 }, "first", names), "minus");
+  assert.equal(D.dealValue({ ...a, mfe_s: 5, mae_s: 12 }, "first", names), "plus");
+  assert.equal(D.dealValue({ ...a, mfe_s: 5, mae_s: 12 }, "mfe_t", names), 5);
+  assert.equal(D.dealValue(a, "first", names), null, "older trades have no times");
   assert.equal(D.dealValue(a, "type", names), "zones");
   assert.equal(D.dealValue(b, "type", names), "grid");
   assert.equal(D.dealValue(c, "type", names), "manual");

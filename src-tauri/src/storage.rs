@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 /// Browser cache folders of the window (WebView2) that are safe to delete: they are rebuilt on use.
 const WEB_CACHE: [&str; 7] = ["Default/Cache", "Default/Code Cache", "Default/GPUCache", "Default/DawnWebGPUCache", "Default/DawnGraphiteCache", "GrShaderCache", "ShaderCache"];
 
-fn root(app: &AppHandle) -> Option<PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane")) }
+fn root(app: &AppHandle) -> Option<PathBuf> { crate::venue::dir(app) }
 fn journal_dir(app: &AppHandle) -> Option<PathBuf> {
     let d = app.try_state::<DemoState>()?;
     let out = d.journal.as_ref().map(|j| j.dir().to_path_buf());

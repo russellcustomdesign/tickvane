@@ -21,6 +21,7 @@ mod strata;
 mod patterns;
 mod exchange;
 mod notify;
+mod venue;
 
 use tauri::Manager;
 
@@ -34,7 +35,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Открыть Tickvane", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
-    let mut b = TrayIconBuilder::with_id("main").tooltip("Tickvane").menu(&menu).on_menu_event(|app, ev| match ev.id().as_ref() {
+    let mut b = TrayIconBuilder::with_id("main").tooltip(venue::title()).menu(&menu).on_menu_event(|app, ev| match ev.id().as_ref() {
         "show" => { for w in app.webview_windows().values() { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); } }
         "quit" => app.exit(0),
         _ => {}
@@ -45,6 +46,8 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn main() {
+    // `--venue coinbase`: this process is that venue's window; no argument: the platform (venue choice)
+    venue::init_from_args();
     tauri::Builder::default()
         .manage(feed::FeedState::default())
         .manage(replay::ReplayState::default())
@@ -73,6 +76,11 @@ fn main() {
             let st = demo::DemoState::load(app.handle());
             app.manage(st);
             app.manage(record::RecState::new(app.handle()));
+            if let Some(w) = app.get_webview_window("main") { let _ = w.set_title(&venue::title()); }
+            venue::take_lock(app.handle());
+            tauri::async_runtime::spawn(venue::watch_focus(app.handle().clone()));
+            // the platform window only chooses venues: no market, no strategies, no tray
+            if venue::id().is_none() { return Ok(()); }
             tauri::async_runtime::spawn(watch::run(app.handle().clone()));
             tauri::async_runtime::spawn(runtime::run(app.handle().clone()));
             tauri::async_runtime::spawn(ticks::run(app.handle().clone()));
@@ -83,10 +91,10 @@ fn main() {
             if tray(app).is_ok() { TRAY.store(true, std::sync::atomic::Ordering::SeqCst); }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![ai::ai_models, ai::ai_approve, ai::ai_autopilot_get, ai::ai_autopilot_set, ai::ai_autopilot_now, exchange::cb_keys, exchange::cb_key_set, exchange::cb_key_clear, exchange::cb_account, exchange::cb_sweep, exchange::cb_limits_get, exchange::cb_limits_set, exchange::cb_order, exchange::cb_orders, exchange::cb_cancel, exchange::cb_audit, exchange::cb_edit, record::record_filters, notify::notify_get, notify::notify_set, notify::notify_test, strata::strata_run, ai::ai_state, ai::ai_config_set, ai::ai_send, ai::ai_stop, ai::ai_clear, tickhist::tick_history_set, record::record_favorites, feed::start_feed, feed::stop_feed, feed::venues, feed::set_book_step, feed::set_chart_mode, feed::products,
+        .invoke_handler(tauri::generate_handler![venue::venue_self, venue::venue_open, ai::ai_models, ai::ai_approve, ai::ai_autopilot_get, ai::ai_autopilot_set, ai::ai_autopilot_now, exchange::cb_keys, exchange::cb_key_set, exchange::cb_key_clear, exchange::cb_account, exchange::cb_sweep, exchange::cb_limits_get, exchange::cb_limits_set, exchange::cb_order, exchange::cb_orders, exchange::cb_cancel, exchange::cb_audit, exchange::cb_edit, record::record_filters, notify::notify_get, notify::notify_set, notify::notify_test, strata::strata_run, ai::ai_state, ai::ai_config_set, ai::ai_send, ai::ai_stop, ai::ai_clear, tickhist::tick_history_set, record::record_favorites, feed::start_feed, feed::stop_feed, feed::venues, feed::set_book_step, feed::set_chart_mode, feed::products,
             settings::settings_read, settings::settings_write, settings::settings_backup, settings::settings_dir,
             demo::demo_state, demo::demo_place, demo::demo_cancel, demo::demo_cancel_all, demo::demo_cloud_add, demo::demo_cloud_cancel, demo::demo_reset, demo::demo_move, demo::demo_panic,
-            demo::demo_close_position, demo::demo_set_tpsl, demo::demo_merge, demo::demo_set_merge, demo::demo_split, demo::demo_set_risk,
+            demo::demo_close_position, demo::demo_set_tpsl, demo::demo_merge, demo::demo_set_merge, demo::demo_set_fees, demo::demo_split, demo::demo_set_risk,
             record::record_set, record::record_info,
             replay::replay_days, replay::replay_start, replay::replay_control, replay::replay_status, replay::replay_stop,
             storage::storage_info, storage::storage_clean,

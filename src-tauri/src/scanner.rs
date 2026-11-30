@@ -207,7 +207,7 @@ fn passing_in(g: &Inner, f: &Filter, now: i64) -> Vec<String> {
     }).cloned().collect()
 }
 
-fn filters_path(app: &AppHandle) -> Option<std::path::PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane").join("scan-filters.json")) }
+fn filters_path(app: &AppHandle) -> Option<std::path::PathBuf> { crate::venue::dir(app).map(|d| d.join("scan-filters.json")) }
 
 /// Read the saved filters (at start).
 pub fn load_filters(app: &AppHandle) {
@@ -642,7 +642,7 @@ pub async fn alerts(app: AppHandle) {
 // ── cache of candles (fast start): Tickvane\scan-cache.bin, written every 3 minutes ──
 // "TVSC1", spot quote, hot pairs, then per pair: id, contract multiplier, 6 timeframes of candles (t o h l c v).
 
-fn cache_path(app: &AppHandle) -> Option<std::path::PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane").join("scan-cache.bin")) }
+fn cache_path(app: &AppHandle) -> Option<std::path::PathBuf> { crate::venue::dir(app).map(|d| d.join("scan-cache.bin")) }
 
 fn put_str(b: &mut Vec<u8>, s: &str) { b.extend((s.len().min(u16::MAX as usize) as u16).to_le_bytes()); b.extend(&s.as_bytes()[..s.len().min(u16::MAX as usize)]); }
 

@@ -8,13 +8,13 @@ use std::time::Duration;
 use strategy_core::formula::Def;
 use strategy_core::tick::TickStrategy;
 use strategy_core::{Backtest, Candle, Strategy};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// Candles a backtest may fetch (≈ 35 days of 1-minute candles).
 const MAX_CANDLES: usize = 50_000;
 
 pub(crate) fn dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let d = app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane").join("strategies");
+    let d = crate::venue::dir_res(app)?.join("strategies");
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     Ok(d)
 }
@@ -93,7 +93,7 @@ pub fn ai_presets_install(app: AppHandle) -> Result<String, String> {
     Ok(format!("{{\"strategies\":{n},\"changed\":{changed},\"filters\":{f},\"retired\":{gone},\"retire\":[{}]}}", retire.iter().map(|x| strategy_core::json::esc(x)).collect::<Vec<_>>().join(",")))
 }
 
-fn tickvane_dir(app: &AppHandle) -> Result<PathBuf, String> { Ok(app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane")) }
+fn tickvane_dir(app: &AppHandle) -> Result<PathBuf, String> { crate::venue::dir_res(app) }
 
 /// The strategies window's tree: folders, order, numbers and checkmarks (the UI's JSON, kept as is).
 #[tauri::command]
@@ -209,7 +209,7 @@ pub async fn backtest_run(app: AppHandle, text: String, product: String, source:
 /// Own indicators (block `indicators`): files in %APPDATA%\Tickvane\indicators\<id>.json. Built-in ones come from
 /// `strategy_core::formula::BUILTIN` and cannot be changed or deleted.
 pub(crate) fn ind_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let d = app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane").join("indicators");
+    let d = crate::venue::dir_res(app)?.join("indicators");
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     Ok(d)
 }

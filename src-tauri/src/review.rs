@@ -34,7 +34,7 @@ struct Inner {
 #[derive(Default)]
 pub struct ReviewState { inner: Mutex<Inner> }
 
-fn dir(app: &AppHandle) -> Option<std::path::PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane")) }
+fn dir(app: &AppHandle) -> Option<std::path::PathBuf> { crate::venue::dir(app) }
 fn cfg_of(app: &AppHandle, g: &mut Inner) -> Cfg {
     if g.cfg.is_none() {
         let j = dir(app).and_then(|d| std::fs::read_to_string(d.join(FILE)).ok()).and_then(|t| strategy_core::json::parse(&t).ok());

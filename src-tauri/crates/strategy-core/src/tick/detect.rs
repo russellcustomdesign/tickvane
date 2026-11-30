@@ -552,6 +552,23 @@ pub fn top_pick(s: &TickStrategy, cands: &[(String, f64, f64)]) -> Option<(Strin
 pub const FEE_IN: f64 = 0.5;
 pub const FEE_TP: f64 = 0.5;
 pub const FEE_SL: f64 = 0.9;
+static FEE_MAKER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FEE_TAKER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The account's fees now, % (owner 2026-11-30: the demo account's fees are set in the settings); the runtime sets them
+/// from the demo account. Until set: FEE_IN / FEE_SL.
+pub fn set_fees(maker_pct: f64, taker_pct: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if maker_pct.is_finite() && taker_pct.is_finite() && maker_pct >= 0.0 && taker_pct >= 0.0 {
+        FEE_MAKER.store((maker_pct + 1e-12).to_bits(), Relaxed);
+        FEE_TAKER.store((taker_pct + 1e-12).to_bits(), Relaxed);
+    }
+}
+/// (maker, taker) % the reward / risk check counts.
+pub fn fees() -> (f64, f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (m, t) = (FEE_MAKER.load(Relaxed), FEE_TAKER.load(Relaxed));
+    if m == 0 || t == 0 { (FEE_IN, FEE_SL) } else { (f64::from_bits(m), f64::from_bits(t)) }
+}
 
 /// Does the zone fit the strategy's choice of groups and timeframes, score and confluence?
 pub fn zone_fits(s: &TickStrategy, z: &crate::patterns::Zone) -> bool {
@@ -590,8 +607,9 @@ pub fn zone_plan(s: &TickStrategy, px: f64, sum: &crate::patterns::PatSum) -> Op
                 .filter(|t| (t - entry) * dir > 0.0)
                 .min_by(|a, b| ((a - entry) * dir).partial_cmp(&((b - entry) * dir)).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(pct_tp),
         };
-        let reward = (tp / entry - 1.0) * 100.0 * dir - FEE_IN - FEE_TP;
-        let risk = (1.0 - stop / entry) * 100.0 * dir + FEE_IN + FEE_SL;
+        let (fm, ft) = fees();
+        let reward = (tp / entry - 1.0) * 100.0 * dir - fm - fm;
+        let risk = (1.0 - stop / entry) * 100.0 * dir + fm + ft;
         if risk.is_nan() || risk <= 0.0 { continue; }
         let rr = reward / risk;
         if rr >= s.num("zn_rr") { return Some((z.clone(), entry, stop, tp, rr)); }

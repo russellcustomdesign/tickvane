@@ -52,11 +52,10 @@ const NO_WRITE: &[&str] = &["ai-audit.jsonl", "ai-usage.json"];
 
 fn now_ms() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 
-fn tv_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
-    let d = app.path().config_dir().ok()?.join("Tickvane");
-    std::fs::create_dir_all(&d).ok()?;
-    Some(d)
-}
+/// This venue's data folder (the AI reads and writes the files of the window it works in).
+fn tv_dir(app: &AppHandle) -> Option<std::path::PathBuf> { crate::venue::dir(app) }
+/// The AI's settings and spend: shared by every venue's window.
+fn shared_dir(app: &AppHandle) -> Option<std::path::PathBuf> { crate::venue::root(app) }
 
 /// Save the AI key in the credential store (also used by Strata's «take the key»).
 pub fn set_key(k: &str) -> Result<(), String> {
@@ -85,7 +84,7 @@ fn key_get() -> Option<String> { keyring::Entry::new(KEYRING_SERVICE, KEYRING_US
 
 fn load(app: &AppHandle, g: &mut Inner) {
     if g.cfg.is_some() { return; }
-    let d = tv_dir(app);
+    let d = shared_dir(app);
     g.cfg = Some(d.as_ref().and_then(|d| std::fs::read_to_string(d.join("ai.json")).ok()).and_then(|t| Config::parse(&t).ok()).unwrap_or_default());
     g.usage = d.as_ref().and_then(|d| std::fs::read_to_string(d.join("ai-usage.json")).ok()).map(|t| Usage::parse(&t)).unwrap_or_default();
 }
@@ -156,7 +155,7 @@ pub fn ai_state(app: AppHandle, st: State<'_, AiState>) -> Result<String, String
 pub fn ai_config_set(app: AppHandle, st: State<'_, AiState>, config: String, key: Option<String>) -> Result<String, String> {
     let cfg = Config::parse(&config)?;
     if let Some(k) = key { set_key(&k)?; }
-    if let Some(d) = tv_dir(&app) { std::fs::write(d.join("ai.json"), cfg.to_json()).map_err(|e| e.to_string())?; }
+    if let Some(d) = shared_dir(&app) { std::fs::write(d.join("ai.json"), cfg.to_json()).map_err(|e| e.to_string())?; }
     let mut g = st.inner.lock().map_err(|_| "busy")?;
     g.cfg = Some(cfg);
     Ok(state_json(&g, st.busy.load(Ordering::SeqCst)))
@@ -306,7 +305,7 @@ pub async fn ask_once(app: &AppHandle, system: &str, user: &str) -> Result<(Stri
     let reply = parse_reply(cfg.kind, status, &text)?;
     if let Ok(mut g) = st.inner.lock() {
         g.usage.add(&cfg, now_ms(), reply.tokens_in, reply.tokens_out);
-        if let Some(d) = tv_dir(app) { let _ = std::fs::write(d.join("ai-usage.json"), g.usage.to_json()); }
+        if let Some(d) = shared_dir(app) { let _ = std::fs::write(d.join("ai-usage.json"), g.usage.to_json()); }
     }
     Ok((reply.text, reply.truncated))
 }
@@ -360,7 +359,7 @@ async fn run(app: &AppHandle) -> Result<(), AiError> {
         {
             let mut g = st.inner.lock().map_err(|_| AiError { code: "parse", message: "busy".into() })?;
             g.usage.add(&cfg, now_ms(), reply.tokens_in, reply.tokens_out);
-            if let Some(d) = tv_dir(app) { let _ = std::fs::write(d.join("ai-usage.json"), g.usage.to_json()); }
+            if let Some(d) = shared_dir(app) { let _ = std::fs::write(d.join("ai-usage.json"), g.usage.to_json()); }
             if !reply.text.trim().is_empty() { g.view.push(view_item("assistant", reply.text.trim(), "", "", true)); }
             // cut at the length limit: the window shows it with «Продолжить» (and the limit in the settings)
             if reply.truncated { g.view.push(view_item("cut", &cfg.max_tokens.to_string(), "", "", true)); }

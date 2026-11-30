@@ -42,11 +42,14 @@ pub struct Decision { pub key: String, pub action: Action, pub chance: Option<f6
 /// The task, in English (the owner's model works best with it); the answer's "why" in `lang` (ru / en / es).
 pub fn system_prompt(lang: &str) -> String {
     let lang = match lang.get(..2) { Some("ru") => "Russian", Some("es") => "Spanish", _ => "English" };
+    // the account's fees now (set in the demo settings)
+    let (fm, ft) = crate::tick::detect::fees();
+    let need = ((fm * 2.0 + 0.5) * 10.0).round() / 10.0;
     format!("You review a crypto trading bot's active orders and open positions on a DEMO account. For each item decide:\n\
 - \"keep\" — leave it;\n\
 - \"cancel\" — only for an order (key starting with \"o\"), and only when the chance that it ends in profit after fees is below 50 %;\n\
 - \"move\" — change the take-profit \"tp\" and/or stop-loss \"sl\" (absolute prices). Rules: the stop may never be further from the entry than \"first_sl\" (the risk must not grow); for a long the stop stays below the price and the target above it, for a short the reverse.\n\
-Fees: limit 0.5 %, market 0.9 % each way, so a target must be at least ~1.5 % from the entry to be worth it.\n\
+Fees: limit {fm} %, market {ft} % each way, so a target must be at least ~{need} % from the entry to be worth it.\n\
 Use the numbers given (price changes, order flow, zones: zsup/zres = % to the nearest strong support/resistance, zsups/zress their score 0–100, pfig figure ±score, pbrk breakout ±score). Do not invent data.\n\
 Answer ONLY with a JSON array, one object per item: {{\"key\":\"o12\",\"action\":\"keep|cancel|move\",\"chance\":0-100,\"tp\":number|null,\"sl\":number|null,\"why\":\"one short sentence in {lang}\"}}. No text outside the JSON.")
 }

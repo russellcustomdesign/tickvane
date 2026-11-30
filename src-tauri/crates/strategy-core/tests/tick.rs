@@ -411,6 +411,16 @@ fn the_terminal_loss_limits_stop_new_entries_for_the_day() {
     let one = |n: u32, total: usize| buys(&Env { active_total: total, limits: AlgoLimits { per_strategy: n, ..Default::default() }, ..env });
     assert!(!one(0, 1), "0 = the strategy's own «Макс. активных» (1)");
     assert!(one(10, 9) && !one(10, 10));
+    // a coin: a pause after a loss, all strategies in one coin, trades of one strategy in one coin a day
+    let l = AlgoLimits { loss_pause_min: 30, per_coin: 3, coin_day: 5, ..Default::default() };
+    let now = 10_000_000;
+    assert_eq!(l.coin_block(now, Some(now - 29 * 60_000), 0, 0), Some("loss_pause"));
+    assert_eq!(l.coin_block(now, Some(now - 31 * 60_000), 0, 0), None);
+    assert_eq!(l.coin_block(now, None, 3, 0), Some("coin_full"));
+    assert_eq!(l.coin_block(now, None, 2, 5), Some("coin_day"));
+    assert_eq!(l.coin_block(now, None, 2, 4), None);
+    assert_eq!(AlgoLimits::default().coin_block(now, Some(now), 99, 99), None, "0 = off");
+    assert_eq!(AlgoLimits::parse(&l.to_json()).unwrap(), l);
 }
 
 #[test]
@@ -502,28 +512,28 @@ fn zones_rest_an_order_in_the_support_and_cancel_it_when_the_zone_breaks() {
 
 #[test]
 fn the_ai_preset_bundle_loads_completely() {
-    // owner 2026-11-29: 86 strategies × 2 market regimes (↑ rising, = calm), each on 3 filters: its own, the regime's and
-    // one common extra; the old 86 are retired, and so are the mirrored shorts while spot is traded («шортовые позже»)
+    // owner 2026-11-29/30: 86 strategies × 2 market regimes (↑ rising, = calm) + 86 mirrored shorts (↓ falling, a folder of
+    // their own; on spot a short is only a signal), each on 3 filters: its own, the regime's and one common extra
     let text = include_str!("../../../src/ai-presets.json");
     let j = strategy_core::json::parse(text).unwrap();
     let strats = j.arr("strategies");
-    assert_eq!(strats.len(), 172);
+    assert_eq!(strats.len(), 258);
     let fl = j.get("filters").cloned().expect("filters");
     let parsed = strategy_core::scan::parse_filters(&strategy_core::json::to_string(&fl)).unwrap();
-    assert_eq!(parsed.len(), 97);
+    assert_eq!(parsed.len(), 188);
     let mut ids = std::collections::BTreeSet::new();
     let mut regimes = std::collections::BTreeMap::new();
     for x in strats {
         let s = TickStrategy::from_json(x).unwrap_or_else(|e| panic!("{:?}: {e}", x.str("id")));
-        assert!(s.name.starts_with("ИИ ↑ (") || s.name.starts_with("ИИ = ("), "{}", s.name);
+        assert!(s.name.starts_with("ИИ ↑ (") || s.name.starts_with("ИИ = (") || s.name.starts_with("ИИ ↓ шорт ("), "{}", s.name);
         assert!(s.name.chars().count() <= 80);
         assert!(ids.insert(s.id.clone()));
         let reg = s.id.split('-').nth(1).unwrap().to_string();
         *regimes.entry(reg.clone()).or_insert(0) += 1;
-        assert!(!s.short(), "{}: spot only for now", s.id);
+        assert_eq!(s.short(), reg == "sh", "{}", s.id);
         let (_, saved) = s.gate().expect("every preset has its filters");
         assert_eq!(saved.len(), 3, "{}", s.id);
-        assert_eq!(saved[1], match reg.as_str() { "up" => "ai-c-up", _ => "ai-c-flat" });
+        assert_eq!(saved[1], match reg.as_str() { "up" => "ai-c-up", "flat" => "ai-c-flat", _ => "ai-c-down" });
         assert!(saved[2].starts_with("ai-c-"));
         for f in &saved { assert!(parsed.iter().any(|x| &x.id == f), "{}: filter {f}", s.id); }
         if s.ty == "zones" { assert!(!s.flag("flt_cancel"), "zones cancel by their own zone, not by the filter edge"); }
@@ -531,11 +541,16 @@ fn the_ai_preset_bundle_loads_completely() {
             assert!(s.p.contains_key(k.as_str()), "{}: {k}", s.id);
         }
     }
-    assert_eq!(regimes.values().copied().collect::<Vec<_>>(), vec![86, 86]);
+    assert_eq!(regimes.values().copied().collect::<Vec<_>>(), vec![86, 86, 86]);
     for f in &parsed { assert!(!f.conds.is_empty(), "{}: conditions dropped", f.id); }
-    assert!(!parsed.iter().any(|f| f.id.starts_with("ai-sh-") || f.id.ends_with("-dn")), "no short filters while spot is traded");
-    // the old set and the shorts go away
-    assert_eq!(j.arr("retire").len(), 86 + 86 + 5);
-    assert!(j.arr("retire").iter().any(|x| matches!(x, strategy_core::json::Json::Str(s) if s == "ai-sh-drop-a")));
+    // a short's own filter is the long one turned over
+    let long = parsed.iter().find(|f| f.id == "ai-drop-a").unwrap();
+    let short = parsed.iter().find(|f| f.id == "ai-sh-drop-a").unwrap();
+    assert_eq!(long.conds.len(), short.conds.len());
+    let bsh = |f: &strategy_core::scan::Filter| f.conds.iter().find(|c| c.field == "bsh1m").map(|c| (c.gt, c.value)).unwrap();
+    assert_eq!(bsh(long), (true, 55.0));
+    assert_eq!(bsh(short), (false, 45.0));
+    // the old set goes away
+    assert_eq!(j.arr("retire").len(), 86);
     assert!(j.arr("retire").iter().all(|x| matches!(x, strategy_core::json::Json::Str(s) if s.starts_with("ai-") && !ids.contains(s))));
 }

@@ -73,8 +73,8 @@ export const ticksApi = {
 /** `in` / `out`: the coin's market-analysis numbers when the position opened / closed; `mfe` / `mae`: how far the
  * price went for / against the position while it was open, % of the entry (null = not known). */
 export interface ReportTrade { id: number; source?: string; strategy: string; product: string; qty: string; entry: string; exit: string; pnl: string; opened: number; closed: number; exit_reason: string; entry_reason: string;
-  short?: boolean; mfe?: number | null; mae?: number | null; in?: Record<string, number>; out?: Record<string, number> }
-export interface ReportOpen { id: number; strategy: string; product: string; qty: string; entry: string; opened: number; entry_reason: string; mfe?: number | null; mae?: number | null; in?: Record<string, number> }
+  short?: boolean; mfe?: number | null; mae?: number | null; mfe_s?: number | null; mae_s?: number | null; in?: Record<string, number>; out?: Record<string, number> }
+export interface ReportOpen { id: number; strategy: string; product: string; qty: string; entry: string; opened: number; entry_reason: string; mfe?: number | null; mae?: number | null; mfe_s?: number | null; mae_s?: number | null; in?: Record<string, number> }
 /** `file`: the analysis CSV of this session (every closed trade with its numbers at open and close). */
 export interface Report { trades: ReportTrade[]; open: ReportOpen[]; session?: string; file?: string; /** byte offset to ask from next time */ next?: number; /** the file was cut: start again */ reset?: boolean }
 /** Strategy results from the demo account (kept in a file, survive restarts). `clear` starts a new session: the old

@@ -124,6 +124,7 @@ export function ReportsWindow({ onClose, onOpenPair, timeZone }: Props) {
     if (v === null || v === "") return "—";
     if (k === "type") return typeText(String(v));
     if (k === "horizon") return t(`deals.hz.${v}`);
+    if (k === "first") return t(`deals.first.${v}`);
     if (k === "flt") return String(v).split(", ").map((f) => fltNames[f] ?? f).join(" + ");
     if (k === "side") return t(`deals.side.${v}`);
     if (k === "exit") return t(`report.exit.${v}`);
@@ -137,6 +138,7 @@ export function ReportsWindow({ onClose, onOpenPair, timeZone }: Props) {
     if (DATE_COLS.has(k)) return <td key={k} className="muted mono small">{dt(v as number)}</td>;
     if (k === "no") return <td key={k} className="mono small deal-no">#{x.id}</td>;
     if (k === "dur") return <td key={k} className="r small">{dur(v as number)}</td>;
+    if (k === "mfe_t" || k === "mae_t") return <td key={k} className="r small">{dur((v as number) / 60)}</td>;
     if (k === "pair") return <td key={k}><button type="button" className="linklike pair-link" onClick={(e) => { e.stopPropagation(); onOpenPair(x.product); onClose(); }}>{x.product}</button></td>;
     if (k === "pnl") return <td key={k} className="r mono">{signed(v as number)}</td>;
     if (k === "pnlp" || k === "mfe" || k === "mae") return <td key={k} className="r mono">{signed(v as number, 2, " %")}</td>;

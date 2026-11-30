@@ -218,6 +218,8 @@ If a tool result disagrees with this text, trust the tool: the program changes, 
     - futures only: `fund` — funding rate %; `basis` — futures vs spot of the same coin, %; `oi` — open interest (quote currency, every minute); `oi1h` — its change over 1 hour, %.
   - How the side of a trade is known here: by the tick rule (price above the previous trade = buy). The scanner has no live book for every pair, so flow numbers are good for finding candidates, not exact. Flow windows fill from the moment the table sees trades (a 1-hour delta needs an hour).
   - Common filters (owner 2026-11-29, ids `ai-c-…`): one strategy runs on several saved filters at once (`flt_saved` = "own,ai-c-up,ai-c-trend", all must pass). The AI set uses: its own filter + the market regime (`ai-c-up`, `ai-c-flat`, `ai-c-down`) + one extra (`ai-c-trend`, `ai-c-cvd`, `ai-c-move-s/m/l`, `ai-c-spread`, `ai-c-book`, `ai-c-fut`; `-dn` versions for shorts). The reports' column «Общие фильтры» shows them, so results can be compared per filter.
+  - Coin limits of the terminal (Settings → Risk): a pause after a loss in a coin, trades of one strategy in one coin per day, positions + orders of all strategies in one coin. The demo account's fees are set in Settings → Demo (an exchange level or own numbers) — judge targets against the fees in force.
+  - Trades in the reports have `mfe_s` / `mae_s`: seconds after the entry when the best / worst price came — which came first tells whether a smaller take would have filled before the stop.
   - Stablecoins (USDT, USDC, DAI, PYUSD, EURC …) are never traded by strategies — the program skips them.
   - How many trades one strategy holds at once over all its coins: the terminal's «Макс. позиций и заявок на одной стратегии» (Settings → Risk) when set, otherwise the strategy's `max_active`. On one coin a strategy holds at most one order / position (`one_per_pair`, `pair_busy` — per strategy; other strategies may trade the same coin).
   - `strategies_list` → `live` of a running strategy: `pairs` it may trade, `passing_filters` now, `signals` and `orders` since start. `passing_filters: 0` = its filters hold it back; pairs but no signals for hours = its entry conditions are too strict for the market now.
@@ -267,7 +269,7 @@ If a tool result disagrees with this text, trust the tool: the program changes, 
 - In development the window can run on a test stand-in (`tools/ui-mock`). It is only for checks and is not in the installed program.
 
 ## files — Files on disk
-Data folder: `%APPDATA%\Tickvane\`:
+Data folder: each venue's window has its own (owner 2026-11-30: venues are independent modules) — Coinbase: `%APPDATA%\Tickvane\`, other venues: `%APPDATA%\Tickvane\venues\<id>\`; you work in the window you were opened in and see only its files (its strategies, filters, reports, limits, demo account). Shared by all venues: the AI settings and spend, notifications. In the Coinbase folder:
 - `strategies\` — strategies (one JSON file each), the tree layout, the change history;
 - `indicators\` — the owner's indicators;
 - `scan-filters.json` — Market-analysis filters;

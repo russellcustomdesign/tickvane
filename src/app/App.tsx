@@ -19,8 +19,10 @@ import { normAlgoItems, type AlgoItem } from "./strategy-logic.ts";
 import type { Market } from "./feed.ts";
 import { toggleFavorite } from "./search.ts";
 
-export function App({ settings }: { settings: SettingsStore }) {
-  const [venue, setVenue] = useState<string | null>(() => settings.get<string>("ui.lastVenue") || null);
+/** `selfVenue`: the venue this window belongs to (each venue is a window and a process of its own); "" — the platform's
+ * venue choice, which opens venues in their own windows. */
+export function App({ settings, selfVenue = "" }: { settings: SettingsStore; selfVenue?: string }) {
+  const [venue, setVenue] = useState<string | null>(() => selfVenue || null);
   const [product, setProduct] = useState<string>(() => settings.get<string>("ui.lastProduct") || "BTC-USD");
   const [favorites, setFavorites] = useState<string[]>(() => settings.get<string[]>("ui.favorites"));
   const toggleFav = (id: string) => setFavorites((f) => { const next = toggleFavorite(f, id); void settings.set("ui.favorites", next); return next; });
@@ -42,8 +44,10 @@ export function App({ settings }: { settings: SettingsStore }) {
   const saveLayout = (l: Layout) => { setLayout(l); void settings.set("ui.layout", l); };
   const chooseTheme = (t: ThemeSetting) => { setThemeSetting(t); void settings.set("app.theme", t); };
 
-  const open = (v: string) => { setVenue(v); void settings.set("ui.lastVenue", v); };
-  const back = () => { setVenue(null); void settings.set("ui.lastVenue", ""); };
+  // the platform opens a venue in a window of its own; a build without separate windows (the test mock) opens it here
+  const open = (v: string) => invoke<string>("venue_open", { venue: v }).then((r) => { if (r === "same_window") setVenue(v); return r; });
+  // «← Площадки» in a venue's window brings up the platform's window (this venue keeps running)
+  const back = () => { if (selfVenue) void invoke("venue_open", { venue: "lobby" }); else setVenue(null); };
   const [tabs, setTabs] = useState<string[]>(() => { const t = settings.get<string[]>("ui.tabs"); const p = settings.get<string>("ui.lastProduct") || "BTC-USD"; return t.includes(p) ? t : addTab(t, p); });
   const saveTabs = (t: string[]) => { setTabs(t); void settings.set("ui.tabs", t); };
   const pick = (p: string) => { setProduct(p); void settings.set("ui.lastProduct", p); setTabs((t) => { const n = addTab(t, p); if (n !== t) void settings.set("ui.tabs", n); return n; }); };

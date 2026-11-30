@@ -11,7 +11,7 @@ use adapter_coinbase_public::auth;
 use market_ingestion::wire::esc;
 use std::time::Duration;
 use strategy_core::json::{self, Json};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 const SERVICE: &str = "Tickvane";
 const API: &str = "https://api.coinbase.com";
@@ -165,7 +165,7 @@ pub async fn cb_account() -> Result<String, String> {
 /// The last `limit` lines of the real-account journal (orders, cancels, transfers), newest last, as a JSON array.
 #[tauri::command]
 pub fn cb_audit(app: AppHandle, limit: Option<usize>) -> Result<String, String> {
-    let p = app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane").join("exchange-audit.jsonl");
+    let p = crate::venue::dir_res(&app)?.join("exchange-audit.jsonl");
     let text = std::fs::read_to_string(p).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| l.trim_start().starts_with('{') && json::parse(l).is_ok()).collect();
     let k = lines.len().saturating_sub(limit.unwrap_or(200).min(1000));
@@ -173,9 +173,9 @@ pub fn cb_audit(app: AppHandle, limit: Option<usize>) -> Result<String, String> 
 }
 
 fn audit(app: &AppHandle, line: &str) {
-    if let Ok(d) = app.path().config_dir() {
+    if let Some(d) = crate::venue::dir(app) {
         use std::io::Write;
-        let p = d.join("Tickvane").join("exchange-audit.jsonl");
+        let p = d.join("exchange-audit.jsonl");
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) { let _ = writeln!(f, "{line}"); }
     }
 }
@@ -206,7 +206,7 @@ const LIMITS_FILE: &str = "real-limits.json";
 
 struct Limits { max_order_usd: f64, orders_per_day: u32 }
 fn limits_load(app: &AppHandle) -> Limits {
-    let j = app.path().config_dir().ok().and_then(|d| std::fs::read_to_string(d.join("Tickvane").join(LIMITS_FILE)).ok()).and_then(|t| json::parse(&t).ok()).unwrap_or(Json::Null);
+    let j = crate::venue::dir(app).and_then(|d| std::fs::read_to_string(d.join(LIMITS_FILE)).ok()).and_then(|t| json::parse(&t).ok()).unwrap_or(Json::Null);
     Limits {
         max_order_usd: j.num("max_order_usd").filter(|x| *x > 0.0).unwrap_or(100.0),
         orders_per_day: j.num("orders_per_day").map(|x| x.clamp(1.0, 10_000.0) as u32).unwrap_or(100),
@@ -219,8 +219,8 @@ fn limits_json(l: &Limits, today: u32) -> String {
 /// Orders sent today (UTC day, from the audit file).
 fn orders_today(app: &AppHandle) -> u32 {
     let day = crate::feed::now_ms().div_euclid(86_400_000);
-    let Ok(d) = app.path().config_dir() else { return 0 };
-    let Ok(t) = std::fs::read_to_string(d.join("Tickvane").join("exchange-audit.jsonl")) else { return 0 };
+    let Some(d) = crate::venue::dir(app) else { return 0 };
+    let Ok(t) = std::fs::read_to_string(d.join("exchange-audit.jsonl")) else { return 0 };
     t.lines().filter(|l| l.contains("\"action\":\"order\"") && l.contains("\"ok\":true")).filter_map(|l| json::parse(l).ok()).filter(|j| j.num("at").map(|a| (a as i64).div_euclid(86_400_000) == day).unwrap_or(false)).count() as u32
 }
 
@@ -231,7 +231,7 @@ pub fn cb_limits_get(app: AppHandle) -> String { limits_json(&limits_load(&app),
 pub fn cb_limits_set(app: AppHandle, max_order_usd: f64, orders_per_day: u32) -> Result<String, String> {
     if !(max_order_usd > 0.0 && max_order_usd <= 10_000_000.0) { return Err("bad max_order_usd".into()); }
     let l = Limits { max_order_usd, orders_per_day: orders_per_day.clamp(1, 10_000) };
-    let d = app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane");
+    let d = crate::venue::dir_res(&app)?;
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     std::fs::write(d.join(LIMITS_FILE), limits_json(&l, 0)).map_err(|e| e.to_string())?;
     Ok(limits_json(&l, orders_today(&app)))

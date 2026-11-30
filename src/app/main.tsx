@@ -79,7 +79,9 @@ async function start() {
     ],
   });
   await settings.load();
-  createRoot(document.getElementById("root")!).render(<StrictMode><App settings={settings} /></StrictMode>);
+  // which venue this window belongs to ("" = the platform's venue choice; owner 2026-11-30: one window per venue)
+  const self = await invoke<string>("venue_self").then((r) => (JSON.parse(r) as { venue: string }).venue).catch(() => "");
+  createRoot(document.getElementById("root")!).render(<StrictMode><App settings={settings} selfVenue={self} /></StrictMode>);
 }
 
 void start();

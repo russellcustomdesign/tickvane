@@ -8,9 +8,9 @@ import { exitKind } from "./report-logic.ts";
 export interface Names { [id: string]: { name: string; type: string; flt?: string } }
 
 /** Columns of the trade itself. Analysis numbers are "in.<field>" (at open) and "out.<field>" (at close). */
-export const TRADE_COLS = ["no", "closed", "opened", "dur", "pair", "strategy", "type", "horizon", "flt", "side", "entry", "exitp", "qty", "usd", "pnl", "pnlp", "mfe", "mae", "why_in", "exit"] as const;
+export const TRADE_COLS = ["no", "closed", "opened", "dur", "pair", "strategy", "type", "horizon", "flt", "side", "entry", "exitp", "qty", "usd", "pnl", "pnlp", "mfe", "mfe_t", "mae", "mae_t", "first", "why_in", "exit"] as const;
 /** Columns that hold text (compared as text; the rest are numbers, dates in ms). */
-export const TEXT_COLS = new Set(["pair", "strategy", "type", "horizon", "flt", "side", "why_in", "exit"]);
+export const TEXT_COLS = new Set(["pair", "strategy", "type", "horizon", "flt", "side", "first", "why_in", "exit"]);
 export const DATE_COLS = new Set(["closed", "opened"]);
 
 export const dealKey = (x: ReportTrade) => `${x.id}-${x.closed}`;
@@ -54,6 +54,10 @@ export function dealValue(x: ReportTrade, k: string, names: Names): number | str
     case "pnl": return num(pnl);
     case "pnlp": return entry > 0 && qty > 0 ? num((pnl / (entry * qty)) * 100) : null;
     case "mfe": return num(x.mfe);
+    // owner 2026-11-30: when the best and the worst price came (seconds after the entry), and which came first
+    case "mfe_t": return num(x.mfe_s);
+    case "mae_t": return num(x.mae_s);
+    case "first": return x.mfe_s == null || x.mae_s == null ? null : x.mfe_s < x.mae_s ? "plus" : x.mae_s < x.mfe_s ? "minus" : "same";
     case "mae": return num(x.mae);
     case "why_in": return x.entry_reason ?? "";
     case "exit": return exitKind(x.exit_reason);

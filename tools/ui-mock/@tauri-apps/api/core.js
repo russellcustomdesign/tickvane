@@ -42,6 +42,9 @@ function scanPass(rows, q) {
 }
 export async function invoke(cmd, args) {
   window.__invokes.push([cmd, args ?? null]);
+  // one window per venue (the mock has one page: a venue opens in it)
+  if (cmd === "venue_self") return JSON.stringify({ venue: "", open: window.__venueOpen ?? [] });
+  if (cmd === "venue_open") { if (args.venue !== "lobby") window.__venueOpen = [args.venue]; return "same_window"; }
   if (cmd === "venues") return JSON.stringify([
     { id: "coinbase", name: "Coinbase Advanced", kind: "cex", state: "planned", markets: ["spot", "futures", "futures"] },
     { id: "uniswap", name: "Uniswap", kind: "dex", state: "planned", markets: ["dex-swap"] }]);
@@ -83,6 +86,7 @@ export async function invoke(cmd, args) {
   if (cmd === "demo_split") { const i = demo.pos.findIndex((x) => x.id === args.id); if (i < 0) throw "unknown_position"; const p = demo.pos[i]; const q = p.qty / args.parts; p.qty = q; for (let k = 1; k < args.parts; k++) demo.pos.splice(i + k, 0, { ...p, id: demo.nextPos++ }); return demoJson(); }
   if (cmd === "demo_merge") { const ps = demo.pos.filter((p) => args.ids.includes(p.id)); if (ps.length < 2) throw "unknown_position"; const k = ps[0]; for (const p of ps.slice(1)) { k.qty += p.qty; demo.pos = demo.pos.filter((x) => x !== p); } return demoJson(); }
   if (cmd === "demo_set_merge") { demo.merge = args.on; return demoJson(); }
+  if (cmd === "demo_set_fees") { window.__demoFees = { maker: args.maker, taker: args.taker }; return demoJson(); }
   if (cmd === "demo_move") { const o = demo.open.find((x) => x.id === args.id); if (!o) throw "unknown_order"; o.price = +args.price; o.id = demo.next++; return demoJson(); }
   if (cmd === "demo_panic") { demo.open = []; [...demo.pos].forEach((p) => closePos(p, "panic")); demo.btc = 0; return demoJson(); }
   if (cmd === "demo_cancel") { demo.open = demo.open.filter((o) => o.id !== args.id); return demoJson(); }
@@ -129,7 +133,7 @@ export async function invoke(cmd, args) {
     const lines = d.lines.map((l, k) => ({ name: l.name, values: close.map((c, i) => (i < 14 ? null : d.price_scale ? c - 50 * (k + 1) : 50 + Math.sin(i / 7) * 20)) }));
     return JSON.stringify({ times, close, lines, warmup: 14 });
   }
-  if (cmd === "ai_presets_install") return JSON.stringify({ strategies: 172, changed: 172, filters: 97, retired: 86, retire: ["ai-drop-a"] });
+  if (cmd === "ai_presets_install") return JSON.stringify({ strategies: 258, changed: 258, filters: 188, retired: 86, retire: ["ai-drop-a"] });
   if (cmd === "strategy_list") return JSON.stringify(window.__strats ?? []);
   if (cmd === "report_delete") { window.__repDeleted = [...(window.__repDeleted ?? []), ...args.keys]; return args.keys.length; }
   if (cmd === "report_deal") return "null";
@@ -143,7 +147,7 @@ export async function invoke(cmd, args) {
     if (cmd === "algo_limits_set") window.__algoLimits = JSON.parse(args.limits);
     return JSON.stringify({ limits: window.__algoLimits ?? { strat_day_loss: 0, strat_streak: 0, all_day_loss: 0, all_streak: 0, max_positions: 0 }, all_stop: "" });
   }
-  if (cmd === "strategy_report") return JSON.stringify({ next: 100, trades: window.__repCleared || (args.from ?? 0) >= 100 ? [] : [{ id: 2, source: "", strategy: "", product: "BTC-USD", qty: "0.001", entry: "60000", exit: "59500", pnl: "-0.62", opened: 1795370000000, closed: 1795372000000, exit_reason: "sl", entry_reason: "", short: false, mfe: 0.2, mae: -0.9, in: { vol24: 1.2e9, dlt5m: -3000 }, out: {} }, { id: 1, strategy: "drop-1", product: "ETH-USD", qty: "0.01", entry: "3000", exit: "3060", pnl: "0.31", opened: 1795376000000, closed: 1795377000000, exit_reason: "tp", entry_reason: "drop|pct=2.31;from=3070",
+  if (cmd === "strategy_report") return JSON.stringify({ next: 100, trades: window.__repCleared || (args.from ?? 0) >= 100 ? [] : [{ id: 2, source: "", strategy: "", product: "BTC-USD", qty: "0.001", entry: "60000", exit: "59500", pnl: "-0.62", opened: 1795370000000, closed: 1795372000000, exit_reason: "sl", entry_reason: "", short: false, mfe: 0.2, mae: -0.9, in: { vol24: 1.2e9, dlt5m: -3000 }, out: {} }, { id: 1, strategy: "drop-1", product: "ETH-USD", qty: "0.01", entry: "3000", exit: "3060", pnl: "0.31", opened: 1795376000000, closed: 1795377000000, exit_reason: "tp", mfe_s: 40, mae_s: 12, entry_reason: "drop|pct=2.31;from=3070",
     mfe: 2.4, mae: -0.8, in: { vol24: 5.2e8, dlt5m: 125000, bsh5m: 58.2, vwap: -1.3, atr5m: 0.42, tr1h: 12.5 }, out: { vol24: 5.3e8, dlt5m: -20000, bsh5m: 47.1, vwap: 0.6, atr5m: 0.39, tr1h: 18 } }].filter((x) => !(window.__repDeleted ?? []).includes(`${x.id}-${x.closed}`)), open: [],
     session: "2026-11-26_00-10-00", file: "C:\\Users\\me\\AppData\\Roaming\\Tickvane\\reports\\analysis\\2026-11-26_00-10-00.csv" });
   if (cmd === "report_clear") { window.__repCleared = true; return "C:\\Users\\me\\AppData\\Roaming\\Tickvane\\reports\\analysis\\2026-11-26_01-00-00.csv"; }

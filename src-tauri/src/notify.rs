@@ -37,7 +37,7 @@ pub struct NotifyState { inner: Mutex<Inner> }
 struct Inner { cfg: Option<Cfg>, last: BTreeMap<String, i64>, sent: u32, failed: String }
 
 fn now_ms() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
-fn path(app: &AppHandle) -> Option<std::path::PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane").join("notify.json")) }
+fn path(app: &AppHandle) -> Option<std::path::PathBuf> { crate::venue::root(app).map(|d| d.join("notify.json")) }
 fn token() -> Option<String> { keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).ok()?.get_password().ok().filter(|k| !k.is_empty()) }
 
 /// The settings (read once from disk).

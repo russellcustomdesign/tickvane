@@ -30,7 +30,7 @@ pub struct DemoState {
 
 impl DemoState {
     pub fn load(app: &AppHandle) -> DemoState {
-        let root = app.path().config_dir().ok().map(|d| d.join("Tickvane"));
+        let root = crate::venue::dir(app);
         let path = root.as_ref().map(|d| d.join("demo-account.txt"));
         let journal = root.map(|d| storage_audit::JournalFiles::new(d.join("journal")));
         let engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(Engine::default_demo);
@@ -242,6 +242,22 @@ pub fn demo_merge(st: State<'_, DemoState>, ids: Vec<u64>) -> Result<String, Str
     let mut e = st.active().lock().map_err(|_| "busy")?;
     e.set_clock(st.now());
     e.merge(&ids).map_err(|r| r.code().to_string())?;
+    st.save(&mut e);
+    Ok(state_json_at(&e, st.now()))
+}
+
+/// The demo account's fees, % (owner 2026-11-30: «настройка демо торговли … я могу вписывать какую комиссию со сделок
+/// учитывать»): maker (limit orders that rest in the book) and taker (market orders, stops). From the next fill on.
+#[tauri::command]
+pub fn demo_set_fees(st: State<'_, DemoState>, maker: f64, taker: f64) -> Result<String, String> {
+    let ok = |x: f64| x.is_finite() && (0.0..=5.0).contains(&x);
+    if !ok(maker) || !ok(taker) { return Err("fees: 0…5 %".into()); }
+    let dec = |x: f64| domain_types::Decimal::parse(&format!("{:.6}", x / 100.0)).map_err(|e| e.to_string());
+    let mut e = st.engine.lock().map_err(|_| "busy")?;
+    e.fees = execution_engine::Fees { maker: dec(maker)?, taker: dec(taker)? };
+    e.version += 1;
+    let now = now_ms();
+    e.log_note(now, "fees", "", format!("Комиссия демо-счёта: мейкер {maker} %, тейкер {taker} %"));
     st.save(&mut e);
     Ok(state_json_at(&e, st.now()))
 }

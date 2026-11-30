@@ -230,7 +230,8 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
             {tab === "demo" && demo && (
               <div className="form">
                 <p>{t("settings.demo_start", { amount: fmtMoney(locale, demo.start.amount, "0.01"), asset: demo.start.asset })}</p>
-                <p className="muted small">{t("demo.fees", { maker: `${+demo.fees.maker * 100}%`, taker: `${+demo.fees.taker * 100}%` })}</p>
+                <p className="muted small">{t("demo.fees", { maker: `${+(+demo.fees.maker * 100).toFixed(4)}%`, taker: `${+(+demo.fees.taker * 100).toFixed(4)}%` })}</p>
+                <DemoFeesForm maker={+demo.fees.maker * 100} taker={+demo.fees.taker * 100} />
                 {confirmReset
                   ? <div className="row"><span className="small">{t("demo.reset_confirm", { amount: fmtMoney(locale, demo.start.amount, "0.01"), asset: demo.start.asset })}</span>
                       <button type="button" className="ghost small bad" onClick={() => { setConfirmReset(false); onDemoReset(); }}>{t("demo.reset_yes")}</button>
@@ -274,8 +275,8 @@ function MarkStylePane({ value: v, onChange }: { value: MarkStyle; onChange: (s:
 
 /** «Лимиты алгоритмов» (owner 2026-11-28): the strategies have no loss limits of their own any more — these are common to
  * every strategy. 0 or empty = off. */
-interface AlgoLimits { strat_day_loss: number; strat_streak: number; all_day_loss: number; all_streak: number; max_positions: number; per_strategy: number }
-const ALGO_KEYS: (keyof AlgoLimits)[] = ["strat_day_loss", "strat_streak", "per_strategy", "all_day_loss", "all_streak", "max_positions"];
+interface AlgoLimits { strat_day_loss: number; strat_streak: number; all_day_loss: number; all_streak: number; max_positions: number; per_strategy: number; loss_pause_min: number; per_coin: number; coin_day: number }
+const ALGO_KEYS: (keyof AlgoLimits)[] = ["strat_day_loss", "strat_streak", "per_strategy", "loss_pause_min", "coin_day", "per_coin", "all_day_loss", "all_streak", "max_positions"];
 function AlgoLimitsForm() {
   const { t } = useI18n();
   const [v, setV] = useState<Record<keyof AlgoLimits, string> | null>(null);
@@ -304,5 +305,41 @@ function AlgoLimitsForm() {
       ))}
       <div className="row"><button type="button" className="primary algo-limits-save" onClick={save}>{t("algo_limits.save")}</button>{msg && <span className="small muted">{msg}</span>}</div>
     </div>
+  );
+}
+
+/** Fees of exchanges for the demo account (owner 2026-11-30): name key, maker %, taker %. Coinbase US (since 2026-09-16)
+ * and Kraken Pro schedules. */
+export const FEE_PRESETS: [string, number, number][] = [
+  ["cb_intro", 0.5, 0.9], ["cb_adv1", 0.35, 0.75], ["cb_adv2", 0.15, 0.3], ["cb_adv3", 0.1, 0.15],
+  ["kr_spot1", 0.4, 0.8], ["kr_spot2", 0.3, 0.6], ["kr_spot3", 0.22, 0.38], ["kr_spot5", 0.15, 0.3],
+  ["kr_fut1", 0.02, 0.05], ["kr_fut5", 0.01, 0.03],
+];
+/** «Настройка демо-торговли»: which fees the demo account charges — an exchange's level or own numbers. */
+function DemoFeesForm({ maker, taker }: { maker: number; taker: number }) {
+  const { t } = useI18n();
+  const [m, setM] = useState(String(+maker.toFixed(4)));
+  const [tk, setTk] = useState(String(+taker.toFixed(4)));
+  const [msg, setMsg] = useState("");
+  const preset = FEE_PRESETS.find(([, a, b]) => Math.abs(a - +m) < 1e-9 && Math.abs(b - +tk) < 1e-9)?.[0] ?? "";
+  const save = () => {
+    const a = +m.replace(",", "."), b = +tk.replace(",", ".");
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0 || a > 5 || b > 5) { setMsg(t("demo.fees_bad")); return; }
+    invoke<string>("demo_set_fees", { maker: a, taker: b }).then(() => setMsg(t("demo.fees_saved"))).catch((e) => setMsg(String(e)));
+  };
+  return (
+    <fieldset className="demo-fees">
+      <legend>{t("demo.fees_title")}</legend>
+      <label title={t("demo.fees_hint")}>{t("demo.fees_preset")}
+        <select name="demo-fees-preset" value={preset} onChange={(e) => { const p = FEE_PRESETS.find((x) => x[0] === e.target.value); if (p) { setM(String(p[1])); setTk(String(p[2])); setMsg(""); } }}>
+          <option value="">{t("demo.fees_own")}</option>
+          {FEE_PRESETS.map(([k, a, b]) => <option key={k} value={k}>{t(`demo.fees_p.${k}`)} — {a} % / {b} %</option>)}
+        </select>
+      </label>
+      <label>{t("demo.fees_maker")} <input name="demo-fee-maker" inputMode="decimal" value={m} onChange={(e) => setM(e.target.value)} /> %</label>
+      <label>{t("demo.fees_taker")} <input name="demo-fee-taker" inputMode="decimal" value={tk} onChange={(e) => setTk(e.target.value)} /> %</label>
+      <button type="button" className="ghost small demo-fees-save" onClick={save}>{t("demo.fees_apply")}</button>
+      {msg && <span className="muted small">{msg}</span>}
+    </fieldset>
   );
 }

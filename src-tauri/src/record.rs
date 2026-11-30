@@ -32,7 +32,7 @@ pub struct RecState {
 
 impl RecState {
     pub fn new(app: &AppHandle) -> RecState {
-        let rec = app.path().config_dir().ok().map(|d| TradeRecorder::new(d.join("Tickvane").join("recordings")));
+        let rec = crate::venue::dir(app).map(|d| TradeRecorder::new(d.join("recordings")));
         RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0), fav_on: AtomicBool::new(true), fav: Mutex::new(BTreeSet::new()), filters_on: AtomicBool::new(false) }
     }
 }

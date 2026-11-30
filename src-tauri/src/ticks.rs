@@ -61,7 +61,15 @@ struct Inner {
     /// per strategy since the runtime started: pairs it may trade, pairs passing its filters now, signals, orders placed
     /// (owner 2026-11-29: «59 ни разу не вошли — причину узнать»)
     diag: BTreeMap<String, Diag>,
+    /// the terminal's coin limits: per (strategy, coin), the highest closed position id taken in, the open positions seen
+    coin_mem: BTreeMap<(String, String), CoinMem>,
+    seen_closed: u64,
+    seen_open: BTreeSet<u64>,
 }
+
+/// One strategy in one coin: when its last losing trade there closed (ms), its trades there today (`day` = day start).
+#[derive(Default, Clone, Copy)]
+struct CoinMem { last_loss: i64, day: i64, n: u32 }
 
 #[derive(Default, Clone, Copy)]
 struct Diag { cand: usize, pass: usize, sig: u32, ord: u32, last_sig: i64 }
@@ -209,7 +217,7 @@ fn status_json(g: &Inner) -> String {
 }
 
 const LIMITS_FILE: &str = "algo-limits.json";
-fn limits_path(app: &AppHandle) -> Option<std::path::PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane").join(LIMITS_FILE)) }
+fn limits_path(app: &AppHandle) -> Option<std::path::PathBuf> { crate::venue::dir(app).map(|d| d.join(LIMITS_FILE)) }
 fn limits_of(app: &AppHandle, g: &mut Inner) -> AlgoLimits {
     if g.limits.is_none() {
         g.limits = Some(limits_path(app).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| AlgoLimits::parse(&t).ok()).unwrap_or_default());
@@ -364,14 +372,63 @@ pub async fn run(app: AppHandle) {
         let Some(demo) = app.try_state::<DemoState>() else { continue };
         #[allow(clippy::type_complexity)]
         let (orders, positions, blocked, days): (Vec<(String, String, OrderView)>, Vec<(String, String, PosView)>, bool, std::collections::BTreeMap<String, (domain_types::Decimal, u32)>) = match demo.engine.lock() {
-            Ok(e) => (
+            Ok(e) => {
+                // the zone strategies' reward / risk check counts the account's fees now
+                strategy_core::tick::detect::set_fees(f(&e.fees.maker) * 100.0, f(&e.fees.taker) * 100.0);
+                (
                 e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:") && o.side == OrderSide::Buy)
                     .filter_map(|o| match o.kind { OrderKind::Limit(p) => Some((o.reason[9..].to_string(), o.product.clone(), OrderView { id: o.id, price: f(&p), placed: o.created_ms })), _ => None }).collect(),
                 e.positions().iter().filter(|p| p.source.starts_with("strategy:"))
                     .map(|p| (p.source[9..].to_string(), p.product.clone(), PosView { id: p.id, entry: p.entry().map(|x| f(&x)).unwrap_or(0.0), opened: p.opened_ms, tp: p.tp.map(|x| f(&x)), sl: p.sl.map(|x| f(&x)) })).collect(),
-                e.loss_blocked(now), e.day_results(now)),
+                e.loss_blocked(now), e.day_results(now))
+            }
             Err(_) => continue,
         };
+        // per strategy and coin (the terminal's coin limits): when its last losing trade there closed, its trades there
+        // today. Kept by the runtime (the engine keeps only its last closed positions), fed with the new ones each round.
+        #[allow(clippy::type_complexity)]
+        let seen = st.inner.lock().map(|g| g.seen_closed).unwrap_or(0);
+        #[allow(clippy::type_complexity)]
+        let (fresh_closed, open_now, from): (Vec<(u64, String, String, i64, i64, f64)>, Vec<(u64, String, String, i64)>, i64) = match demo.engine.lock() {
+            Ok(e) => {
+                (e.closed_positions().iter().filter(|c| c.id > seen && c.source.starts_with("strategy:"))
+                    .map(|c| (c.id, c.source[9..].to_string(), c.product.clone(), c.opened_ms, c.closed_ms, f(&c.realized))).collect(),
+                 e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| (p.id, p.source[9..].to_string(), p.product.clone(), p.opened_ms)).collect(),
+                 e.day_start(now))
+            }
+            Err(_) => continue,
+        };
+        #[allow(clippy::type_complexity)]
+        let (last_loss, coin_trades): (BTreeMap<(String, String), i64>, BTreeMap<(String, String), u32>) = match st.inner.lock() {
+            Ok(mut g) => {
+                let g = &mut *g;
+                let count = |mem: &mut BTreeMap<(String, String), CoinMem>, k: (String, String), opened: i64| {
+                    if opened < from { return; }
+                    let m = mem.entry(k).or_default();
+                    if m.day != from { m.day = from; m.n = 0; }
+                    m.n += 1;
+                };
+                for (id, sid, prod, opened) in &open_now {
+                    if g.seen_open.insert(*id) { count(&mut g.coin_mem, (sid.clone(), prod.clone()), *opened); }
+                }
+                for (id, sid, prod, opened, closed, pnl) in &fresh_closed {
+                    let k = (sid.clone(), prod.clone());
+                    // opened and closed between two rounds: never seen open
+                    if !g.seen_open.remove(id) { count(&mut g.coin_mem, k.clone(), *opened); }
+                    if *pnl < 0.0 { let m = g.coin_mem.entry(k).or_default(); m.last_loss = m.last_loss.max(*closed); }
+                    g.seen_closed = g.seen_closed.max(*id);
+                }
+                let ids: BTreeSet<u64> = open_now.iter().map(|x| x.0).collect();
+                g.seen_open.retain(|id| ids.contains(id));
+                g.coin_mem.retain(|_, m| m.day == from || now - m.last_loss < 86_400_000);
+                (g.coin_mem.iter().filter(|(_, m)| m.last_loss > 0).map(|(k, m)| (k.clone(), m.last_loss)).collect(),
+                 g.coin_mem.iter().filter(|(_, m)| m.day == from).map(|(k, m)| (k.clone(), m.n)).collect())
+            }
+            Err(_) => continue,
+        };
+        // positions + entry orders of all strategies per coin
+        let mut coin_open: BTreeMap<String, usize> = BTreeMap::new();
+        for p in orders.iter().map(|o| &o.1).chain(positions.iter().map(|p| &p.1)) { *coin_open.entry(p.clone()).or_insert(0) += 1; }
         // all strategies together today: net result and losing trades in a row (latest closes first)
         let (all_loss, all_streak) = match demo.engine.lock() {
             Ok(e) => {
@@ -452,9 +509,17 @@ pub async fn run(app: AppHandle) {
                 let gate_out = out && now - slot.gate_out_since >= GATE_OUT_MS;
                 // after the AI review cancelled this strategy's order here, it waits before entering this pair again
                 let blocked = blocked || crate::review::cooling(&app, &slot.s.id, &slot.product, now);
+                // the terminal's coin limits: a pause after a loss here, all strategies in this coin, its trades here today
+                let key = (id.clone(), slot.product.clone());
+                let coin_block = limits.coin_block(now, last_loss.get(&key).copied(), coin_open.get(&slot.product).copied().unwrap_or(0), coin_trades.get(&key).copied().unwrap_or(0));
+                let held = blocked;
+                let blocked = blocked || coin_block.is_some();
                 let env = Env { ctx: Ctx { btc: btc.as_ref(), now, zones: zones.get(&slot.product) }, blocked, can_short: false, active_total: total, external: ext.as_ref(), loss_today: (-day).max(0.0), loss_streak: streak, limits, gate_out };
                 let cmds = slot.bot.step(&slot.s, m, &env, &ords, &poss);
+                if let Some(r) = coin_block.filter(|_| !held && slot.bot.waiting_for == "blocked") { slot.bot.waiting_for = r; }
                 for c in cmds {
+                    // a new entry here counts for the next strategies in this round
+                    if let Cmd::Buy { .. } = &c { *coin_open.entry(slot.product.clone()).or_insert(0) += 1; }
                     if let Cmd::Detected { short, note, .. } = &c {
                         new_detects.push((id.clone(), slot.product.clone(), now, *short));
                         sigs.push(id.clone());

@@ -20,10 +20,32 @@ use tauri::{AppHandle, Manager, State};
 
 const KEEP_NOTES: usize = 5_000;
 
+/// One open position's way: the snapshot at open (a JSON object), the lowest and highest mark seen, and when (ms; owner
+/// 2026-11-30: «время достижения MFE и MAE» — which came first).
+#[derive(Clone)]
+struct Track { snap: String, lo: f64, hi: f64, lo_at: i64, hi_at: i64 }
+impl Track {
+    fn none() -> Track { Track { snap: "{}".into(), lo: f64::NAN, hi: f64::NAN, lo_at: 0, hi_at: 0 } }
+    /// Take the entry (at open) and the exit (at close) prices in too.
+    fn with_ends(mut self, entry: f64, opened: i64, exit: f64, closed: i64) -> Track {
+        for (px, at) in [(entry, opened), (exit, closed)] {
+            if !px.is_finite() { continue; }
+            if !self.lo.is_finite() || px < self.lo { self.lo = px; self.lo_at = at; }
+            if !self.hi.is_finite() || px > self.hi { self.hi = px; self.hi_at = at; }
+        }
+        self
+    }
+    /// Seconds after the open when the best (MFE) and the worst (MAE) price came.
+    fn times(&self, opened: i64, short: bool) -> (Option<i64>, Option<i64>) {
+        let s = |at: i64| (at > 0).then(|| ((at - opened) / 1000).max(0));
+        if short { (s(self.lo_at), s(self.hi_at)) } else { (s(self.hi_at), s(self.lo_at)) }
+    }
+}
+
 #[derive(Default)]
 struct Inner { loaded: bool, notes: Vec<(i64, String, String, String)>, last_closed: u64, dirty: bool,
-    /// open positions: id → (snapshot at open as a JSON object, lowest and highest mark seen)
-    open: BTreeMap<u64, (String, f64, f64)>,
+    /// open positions: id → snapshot at open, lowest and highest mark seen and when
+    open: BTreeMap<u64, Track>,
     /// the analysis session (file name stem); empty until the first trade or «clear»
     session: String }
 
@@ -31,7 +53,7 @@ struct Inner { loaded: bool, notes: Vec<(i64, String, String, String)>, last_clo
 pub struct ReportState { inner: Mutex<Inner> }
 
 fn dir(app: &AppHandle) -> Option<PathBuf> {
-    let d = app.path().config_dir().ok()?.join("Tickvane").join("reports");
+    let d = crate::venue::dir(app)?.join("reports");
     std::fs::create_dir_all(&d).ok()?;
     Some(d)
 }
@@ -43,10 +65,11 @@ fn load(app: &AppHandle, g: &mut Inner) {
     g.last_closed = std::fs::read_to_string(d.join("last.txt")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     g.session = std::fs::read_to_string(d.join("session.txt")).map(|t| t.trim().to_string()).unwrap_or_default();
     for l in std::fs::read_to_string(d.join("open.tsv")).unwrap_or_default().lines() {
-        let v: Vec<&str> = l.splitn(4, '\t').collect();
-        if let [id, lo, hi, snap] = v[..] {
-            if let (Ok(id), Ok(lo), Ok(hi)) = (id.parse(), lo.parse(), hi.parse()) { g.open.insert(id, (snap.to_string(), lo, hi)); }
-        }
+        // id, lo, hi, snapshot [, lo_at, hi_at] (older files have no times)
+        let v: Vec<&str> = l.split('\t').collect();
+        if v.len() < 4 { continue; }
+        let at = |i: usize| v.get(i).and_then(|x| x.parse().ok()).unwrap_or(0);
+        if let (Ok(id), Ok(lo), Ok(hi)) = (v[0].parse(), v[1].parse(), v[2].parse()) { g.open.insert(id, Track { snap: v[3].to_string(), lo, hi, lo_at: at(4), hi_at: at(5) }); }
     }
     for l in std::fs::read_to_string(d.join("notes.tsv")).unwrap_or_default().lines() {
         let mut it = l.splitn(4, '\t');
@@ -63,7 +86,7 @@ fn save(app: &AppHandle, g: &mut Inner) {
     let _ = std::fs::write(d.join("notes.tsv"), text);
     let _ = std::fs::write(d.join("last.txt"), g.last_closed.to_string());
     let _ = std::fs::write(d.join("session.txt"), &g.session);
-    let open: String = g.open.iter().map(|(id, (snap, lo, hi))| format!("{id}\t{lo}\t{hi}\t{snap}\n")).collect();
+    let open: String = g.open.iter().map(|(id, t)| format!("{id}\t{}\t{}\t{}\t{}\t{}\n", t.lo, t.hi, t.snap.replace(['\t', '\n'], " "), t.lo_at, t.hi_at)).collect();
     let _ = std::fs::write(d.join("open.tsv"), open);
     g.dirty = false;
 }
@@ -99,6 +122,8 @@ fn all_fields() -> Vec<&'static str> { strategy_core::scan::FIELDS.iter().chain(
 fn stamp(now: i64, off: i32) -> String { execution_engine::journal::local_time(now, off).replace(' ', "_").replace(':', "-") }
 
 /// Max favourable / adverse excursion in % of the entry, for the position's side.
+fn secs(x: Option<i64>) -> String { x.map(|v| v.to_string()).unwrap_or_else(|| "null".into()) }
+
 fn excursions(entry: f64, lo: f64, hi: f64, short: bool) -> (f64, f64) {
     if entry.is_nan() || entry <= 0.0 || !lo.is_finite() || !hi.is_finite() { return (f64::NAN, f64::NAN); }
     let up = (hi / entry - 1.0) * 100.0;
@@ -111,14 +136,14 @@ struct Closed { id: u64, source: String, product: String, qty: String, entry: St
 
 /// Append one analysis row (creates the file with its header and the legend when missing).
 #[allow(clippy::too_many_arguments)]
-fn write_analysis(d: &std::path::Path, session: &str, off: i32, c: &Closed, why: &str, snap_in: &str, snap_out: &[(&str, Option<f64>)], mfe: f64, mae: f64) {
+fn write_analysis(d: &std::path::Path, session: &str, off: i32, c: &Closed, why: &str, snap_in: &str, snap_out: &[(&str, Option<f64>)], (mfe, mfe_s): (f64, Option<i64>), (mae, mae_s): (f64, Option<i64>)) {
     use execution_engine::journal::{csv, local_time};
     let dir = d.join("analysis");
     if std::fs::create_dir_all(&dir).is_err() { return; }
     let legend = dir.join("legend.csv");
     if !legend.exists() { let _ = std::fs::write(&legend, format!("\u{feff}{}", LEGEND)); }
     let fields = all_fields();
-    let mut h = String::from("\u{feff}Сделка,Монета,Кто,Сторона,Открыта,Закрыта,Длительность с,Вход,Выход,Кол-во,Итог $,Итог %,MFE % (лучшее),MAE % (худшее),Причина входа,Причина выхода");
+    let mut h = String::from("\u{feff}Сделка,Монета,Кто,Сторона,Открыта,Закрыта,Длительность с,Вход,Выход,Кол-во,Итог $,Итог %,MFE % (лучшее),MFE через с,MAE % (худшее),MAE через с,Причина входа,Причина выхода");
     for x in &fields { h.push_str(&format!(",{x} вход")); }
     for x in &fields { h.push_str(&format!(",{x} выход")); }
     // a session file written before new fields were added keeps its columns: the rows go to a file of their own
@@ -140,8 +165,9 @@ fn write_analysis(d: &std::path::Path, session: &str, off: i32, c: &Closed, why:
     let pct = if entry > 0.0 && qty > 0.0 { pnl / (entry * qty) * 100.0 } else { f64::NAN };
     let o = |x: f64| if x.is_finite() { format!("{x:.3}") } else { String::new() };
     let who = c.source.strip_prefix("strategy:").unwrap_or(&c.source);
-    let mut row = format!("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}", c.id, csv(&c.product), csv(who), if c.short { "short" } else { "long" },
-        local_time(c.opened, off), local_time(c.closed, off), (c.closed - c.opened) / 1000, c.entry, c.exit, c.qty, c.pnl, o(pct), o(mfe), o(mae), csv(why), csv(&c.reason));
+    let t = |x: Option<i64>| x.map(|v| v.to_string()).unwrap_or_default();
+    let mut row = format!("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}", c.id, csv(&c.product), csv(who), if c.short { "short" } else { "long" },
+        local_time(c.opened, off), local_time(c.closed, off), (c.closed - c.opened) / 1000, c.entry, c.exit, c.qty, c.pnl, o(pct), o(mfe), t(mfe_s), o(mae), t(mae_s), csv(why), csv(&c.reason));
     for x in &fields { row.push(','); row.push_str(&val_in(x)); }
     for x in &fields { row.push(','); row.push_str(&val_out(x)); }
     let _ = writeln!(f, "{row}");
@@ -170,13 +196,14 @@ pub async fn run(app: AppHandle) {
         };
         let snaps: Vec<(u64, String, f64)> = need.into_iter().map(|(id, p, m)| (id, snap_json(&crate::scanner::snapshot(&app, &p)), m)).collect();
         let Ok(mut g) = st.inner.lock() else { continue };
-        for (id, snap, m) in snaps { g.open.insert(id, (snap, m, m)); g.dirty = true; }
+        let t_now = now_ms();
+        for (id, snap, m) in snaps { g.open.insert(id, Track { snap, lo: m, hi: m, lo_at: t_now, hi_at: t_now }); g.dirty = true; }
         let mut moved = false;
         for (id, _, m) in &open {
             let Some(x) = g.open.get_mut(id) else { continue };
             if !m.is_finite() { continue; }
-            if !x.1.is_finite() || *m < x.1 { x.1 = *m; moved = true; }
-            if !x.2.is_finite() || *m > x.2 { x.2 = *m; moved = true; }
+            if !x.lo.is_finite() || *m < x.lo { x.lo = *m; x.lo_at = t_now; moved = true; }
+            if !x.hi.is_finite() || *m > x.hi { x.hi = *m; x.hi_at = t_now; moved = true; }
         }
         if moved { g.dirty = true; }
         // the demo account was reset: position numbers start again
@@ -186,7 +213,7 @@ pub async fn run(app: AppHandle) {
         if !fresh.is_empty() {
             if g.session.is_empty() { g.session = stamp(now_ms(), off); }
             let session = g.session.clone();
-            let tracks: Vec<Option<(String, f64, f64)>> = fresh.iter().map(|c| g.open.remove(&c.id)).collect();
+            let tracks: Vec<Option<Track>> = fresh.iter().map(|c| g.open.remove(&c.id)).collect();
             let whys: Vec<String> = fresh.iter().map(|c| c.source.strip_prefix("strategy:").map(|sid| reason_of(&g, sid, &c.product, c.opened)).unwrap_or_default()).collect();
             g.last_closed = fresh.iter().map(|c| c.id).max().unwrap_or(last);
             g.dirty = true;
@@ -197,18 +224,18 @@ pub async fn run(app: AppHandle) {
                 for ((c, tr), why) in fresh.iter().zip(tracks).zip(whys) {
                     let out = crate::scanner::snapshot(&app, &c.product);
                     let (entry, exit) = (c.entry.parse::<f64>().unwrap_or(f64::NAN), c.exit.parse::<f64>().unwrap_or(f64::NAN));
-                    let (snap_in, lo, hi) = tr.unwrap_or_else(|| ("{}".into(), f64::NAN, f64::NAN));
-                    let lo = [lo, entry, exit].into_iter().filter(|x| x.is_finite()).fold(f64::INFINITY, f64::min);
-                    let hi = [hi, entry, exit].into_iter().filter(|x| x.is_finite()).fold(f64::NEG_INFINITY, f64::max);
-                    let (mfe, mae) = excursions(entry, lo, hi, c.short);
-                    write_analysis(&d, &session, off, c, &why, &snap_in, &out, mfe, mae);
+                    let tr = tr.unwrap_or_else(Track::none).with_ends(entry, c.opened, exit, c.closed);
+                    let (mfe, mae) = excursions(entry, tr.lo, tr.hi, c.short);
+                    let (mfe_s, mae_s) = tr.times(c.opened, c.short);
+                    let snap_in = tr.snap.clone();
+                    write_analysis(&d, &session, off, c, &why, &snap_in, &out, (mfe, mfe_s), (mae, mae_s));
                     // every trade (owner 2026-11-28: the reports window lists manual and grid trades too); a
                     // strategy's id in "strategy", "" for the others, the engine's source in "source"
                     let sid = c.source.strip_prefix("strategy:").unwrap_or("");
                     if let Some(f) = jl.as_mut() {
                         let o = |x: f64| if x.is_finite() { format!("{x:.3}") } else { "null".into() };
-                        let _ = writeln!(f, "{{\"id\":{},\"source\":{},\"strategy\":{},\"product\":{},\"qty\":{},\"entry\":{},\"exit\":{},\"pnl\":{},\"opened\":{},\"closed\":{},\"exit_reason\":{},\"entry_reason\":{},\"short\":{},\"mfe\":{},\"mae\":{},\"in\":{},\"out\":{}}}",
-                            c.id, esc(&c.source), esc(sid), esc(&c.product), esc(&c.qty), esc(&c.entry), esc(&c.exit), esc(&c.pnl), c.opened, c.closed, esc(&c.reason), esc(&why), c.short, o(mfe), o(mae), snap_in, snap_json(&out));
+                        let _ = writeln!(f, "{{\"id\":{},\"source\":{},\"strategy\":{},\"product\":{},\"qty\":{},\"entry\":{},\"exit\":{},\"pnl\":{},\"opened\":{},\"closed\":{},\"exit_reason\":{},\"entry_reason\":{},\"short\":{},\"mfe\":{},\"mae\":{},\"mfe_s\":{},\"mae_s\":{},\"in\":{},\"out\":{}}}",
+                            c.id, esc(&c.source), esc(sid), esc(&c.product), esc(&c.qty), esc(&c.entry), esc(&c.exit), esc(&c.pnl), c.opened, c.closed, esc(&c.reason), esc(&why), c.short, o(mfe), o(mae), secs(mfe_s), secs(mae_s), snap_in, snap_json(&out));
                     }
                 }
             }
@@ -362,11 +389,12 @@ pub fn strategy_report(app: AppHandle, st: State<'_, ReportState>, demo: State<'
     let e = demo.engine.lock().map_err(|_| "busy")?;
     let open: Vec<String> = e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| {
         let sid = &p.source[9..];
-        let (snap, lo, hi) = g.open.get(&p.id).cloned().unwrap_or_else(|| ("{}".into(), f64::NAN, f64::NAN));
-        let (mfe, mae) = excursions(p.entry().map(|x| f64_of(&x)).unwrap_or(f64::NAN), lo, hi, p.is_short());
+        let tr = g.open.get(&p.id).cloned().unwrap_or_else(Track::none);
+        let (mfe, mae) = excursions(p.entry().map(|x| f64_of(&x)).unwrap_or(f64::NAN), tr.lo, tr.hi, p.is_short());
+        let (mfe_s, mae_s) = tr.times(p.opened_ms, p.is_short());
         let o = |x: f64| if x.is_finite() { format!("{x:.3}") } else { "null".into() };
-        format!("{{\"id\":{},\"strategy\":{},\"product\":{},\"qty\":{},\"entry\":{},\"opened\":{},\"entry_reason\":{},\"mfe\":{},\"mae\":{},\"in\":{}}}",
-            p.id, esc(sid), esc(&p.product), esc(&p.qty.to_string()), esc(&p.entry().map(|x| x.to_string()).unwrap_or_default()), p.opened_ms, esc(&reason_of(&g, sid, &p.product, p.opened_ms)), o(mfe), o(mae), snap)
+        format!("{{\"id\":{},\"strategy\":{},\"product\":{},\"qty\":{},\"entry\":{},\"opened\":{},\"entry_reason\":{},\"mfe\":{},\"mae\":{},\"mfe_s\":{},\"mae_s\":{},\"in\":{}}}",
+            p.id, esc(sid), esc(&p.product), esc(&p.qty.to_string()), esc(&p.entry().map(|x| x.to_string()).unwrap_or_default()), p.opened_ms, esc(&reason_of(&g, sid, &p.product, p.opened_ms)), o(mfe), o(mae), secs(mfe_s), secs(mae_s), tr.snap)
     }).collect();
     let file = dir(&app).map(|d| d.join("analysis").join(format!("{}.csv", g.session)).display().to_string()).unwrap_or_default();
     Ok(format!("{{\"trades\":[{}],\"next\":{next},\"reset\":{reset},\"open\":[{}],\"session\":{},\"file\":{}}}", lines.join(","), open.join(","), esc(&g.session), esc(&file)))

@@ -318,9 +318,9 @@ with sync_playwright() as p:
         # risk: max order 10 USD → a 25 USD buy is refused with the reason; the log shows it; recording toggle
         pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.wait_for_timeout(40)
         # algorithm limits: common to all strategies (owner 2026-11-28), saved apart from the manual risk limits
-        pg.fill(".modal input[name=algo-all_day_loss]", "20"); pg.fill(".modal input[name=algo-strat_streak]", "4"); pg.fill(".modal input[name=algo-per_strategy]", "10"); pg.click(".algo-limits-save"); pg.wait_for_timeout(150)
+        pg.fill(".modal input[name=algo-all_day_loss]", "20"); pg.fill(".modal input[name=algo-strat_streak]", "4"); pg.fill(".modal input[name=algo-per_strategy]", "10"); pg.fill(".modal input[name=algo-loss_pause_min]", "30"); pg.fill(".modal input[name=algo-per_coin]", "3"); pg.fill(".modal input[name=algo-coin_day]", "5"); pg.click(".algo-limits-save"); pg.wait_for_timeout(150)
         al = pg.evaluate("window.__algoLimits || {}")
-        algo_ok = al.get("all_day_loss") == 20 and al.get("strat_streak") == 4 and al.get("per_strategy") == 10 and al.get("max_positions") == 0
+        algo_ok = al.get("all_day_loss") == 20 and al.get("strat_streak") == 4 and al.get("per_strategy") == 10 and al.get("loss_pause_min") == 30 and al.get("per_coin") == 3 and al.get("coin_day") == 5 and al.get("max_positions") == 0
         if not algo_ok: print("algo limits debug", loc, al, file=sys.stderr)
         demo_ok = demo_ok and algo_ok
         pg.fill(".modal input[name=max-order]", "10"); pg.click(".modal button.primary"); pg.wait_for_timeout(100)
@@ -332,6 +332,14 @@ with sync_playwright() as p:
         nt_ok = nf.get("cfg", {}).get("telegram") is True and nf.get("cfg", {}).get("chat_id") == "12345" and nf.get("token") == "1:AA" and "telegram: ok" in pg.inner_text(".notify-pane")
         if screens: pg.screenshot(path=f"{screens}/settings-notify-{loc}.png")
         if not nt_ok: print("notify debug", loc, nf, file=sys.stderr)
+        # demo trading settings (owner 2026-11-30): Kraken futures tier 1 fees, then own numbers
+        pg.click(".modal-tabs button >> nth=7"); pg.wait_for_selector("select[name=demo-fees-preset]", timeout=2000)
+        pg.select_option("select[name=demo-fees-preset]", "kr_fut1"); pg.click(".demo-fees-save"); pg.wait_for_timeout(80)
+        df = pg.evaluate("window.__demoFees") or {}
+        pg.fill("input[name=demo-fee-maker]", "0,1"); pg.fill("input[name=demo-fee-taker]", "0.2"); pg.click(".demo-fees-save"); pg.wait_for_timeout(80)
+        df2 = pg.evaluate("window.__demoFees") or {}
+        if screens: pg.screenshot(path=f"{screens}/settings-demo-{loc}.png")
+        if not (df.get("maker") == 0.02 and df.get("taker") == 0.05 and df2.get("maker") == 0.1 and df2.get("taker") == 0.2): print("demo fees fail", loc, df, df2, file=sys.stderr); nt_ok = False
         # exchanges: a Coinbase trade key is saved → its rights and the real balances show; a transfer key → the sweep form
         pg.click(".modal-tabs button >> nth=8"); pg.wait_for_selector(".exchange-pane", timeout=2000)
         pg.fill(".exchange-pane input[name=cb-trade-name]", "organizations/x/apiKeys/abc123"); pg.fill(".exchange-pane input[name=cb-trade-secret]", "QUJD==")
@@ -627,7 +635,7 @@ with sync_playwright() as p:
         rep_ok = rep_ok and "BTC-USD" in pg.locator(".deals-table tbody tr >> nth=0").inner_text()
         # «Все колонки»: every field of the list in one row; a column can be hidden and shown again
         n_all = pg.locator(".deals-table thead th").count()
-        rep_ok = rep_ok and n_all == 20 + 2 * 60
+        rep_ok = rep_ok and n_all == 23 + 2 * 60
         pg.click(".deals-table thead th >> nth=1 >> .col-hide"); pg.wait_for_timeout(30)
         rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == n_all - 1 and pg.locator(".deals-hidden").count() == 1
         if screens: pg.screenshot(path=f"{screens}/reports-all-{loc}.png")
