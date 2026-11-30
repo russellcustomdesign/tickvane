@@ -42,13 +42,13 @@ import { useI18n } from "./i18n.tsx";
 import { LogoMark } from "./Logo.tsx";
 
 
-function connLabel(t: (k: string, p?: Record<string, string | number>) => string, s?: ConnStatus): { text: string; cls: string } {
+function connLabel(t: (k: string, p?: Record<string, string | number>) => string, s: ConnStatus | undefined, venue: string): { text: string; cls: string } {
   switch (s?.state) {
     case "connected": return { text: t("venue.conn.connected"), cls: "ok" };
     case "connecting": return { text: t("venue.conn.connecting"), cls: "warn" };
     case "reconnecting": return { text: t("venue.conn.reconnecting"), cls: "warn" };
     case "resyncing": return { text: t("status.resyncing"), cls: "warn" };
-    case "venue_error": return { text: t("error.venue.invalid_request", { venue: "Coinbase" }), cls: "bad" };
+    case "venue_error": return { text: t("error.venue.invalid_request", { venue: venueTitle(venue) }), cls: "bad" };
     case "disconnected": return { text: t("venue.conn.disconnected"), cls: "bad" };
     default: return { text: t("venue.conn.connecting"), cls: "warn" };
   }
@@ -105,6 +105,9 @@ const NO_PREFS: TradePrefs = {
   grids: DEFAULT_GRIDS, onGrids: () => undefined, activeGrid: 0, onActiveGrid: () => undefined, algoItems: [], market: "spot", onMarket: () => undefined, onAlgoItems: () => undefined,
   tickItems: [], onTickItems: () => undefined,
 };
+
+/** The venue's name for the window. */
+export function venueTitle(v: string): string { return v === "coinbase" ? "Coinbase Advanced" : v === "kraken" ? "Kraken Pro" : v; }
 
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
   venue: string; product: string; onProduct: (p: string) => void; onBack: () => void; timeZone: string;
@@ -691,8 +694,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const freshText = !fresh || fresh.state === "no_data" ? t("chart.waiting")
     : fresh.state === "fresh" ? t("app.freshness.fresh", { ms: latencyText(snap?.latency_ms) })
     : t("app.freshness.stale", { count: Math.round((fresh.age_ms ?? 0) / 1000) });
-  const book = connLabel(t, feed.status["book"]);
-  const trades = connLabel(t, feed.status["trades"]);
+  const book = connLabel(t, feed.status["book"], venue);
+  const trades = connLabel(t, feed.status["trades"], venue);
   const hist = feed.status["history"];
   const overlay = feed.candles.length === 0
     ? (hist?.state === "failed" ? t("workspace.history.failed", { detail: hist.detail }) : hist?.state === "loading" ? t("workspace.history.loading") : t("chart.waiting"))
@@ -704,7 +707,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <button type="button" className="menu-btn" onClick={() => setSettingsOpen(true)} aria-label={t("settings.title")} title={t("settings.title")}>☰</button>
         <LogoMark size={24} />
         <button type="button" className="ghost" onClick={onBack}>← {t("workspace.back")}</button>
-        <span className="venue-name">{venue === "coinbase" ? "Coinbase Advanced" : venue}</span>
+        <span className="venue-name">{venueTitle(venue)}</span>
         {/* market / account / trading type: only spot, demo and manual exist yet; the rest is shown as coming */}
         <select className="mode-select mode-market" value={prefs.market} aria-label={t("mode.market")} title={t("futures.market_hint")} onChange={(e) => prefs.onMarket(e.target.value as Market)}>
           <option value="spot">{t("market.spot")}</option>
@@ -713,7 +716,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <select className={`mode-select mode-account ${account === "real" ? "real" : ""}`} value={account} aria-label={t("mode.account")} title={cbKeys.trade ? t("real.switch_hint") : t("real.no_key")}
           onChange={(e) => { const v = e.target.value as "demo" | "real"; setAccount(v); if (v === "real") loadReal(); }}>
           <option value="demo">● {t("app.mode.demo")}</option>
-          <option value="real" disabled={!cbKeys.trade}>{t("mode.real")}{cbKeys.trade ? "" : ` · ${t("real.need_key")}`}</option>
+          {/* real trading: Coinbase only for now (Kraken keys come in a later step) */}
+          {venue === "coinbase" && <option value="real" disabled={!cbKeys.trade}>{t("mode.real")}{cbKeys.trade ? "" : ` · ${t("real.need_key")}`}</option>}
         </select>
         {replayOn && <span className="chip chip-replay">⏪ {t("replay.badge")}</span>}
         <button type="button" className="ghost small strategies-open" onClick={() => setStrategiesOpen(true)} title={t("strat.status_hint")}>
@@ -775,7 +779,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
             </select>
             {sview.select}
             {prefs.onVisual && <VisualPicker prefs={visual} onPrefs={prefs.onVisual} patterns={pat.list} errors={pat.errors} loading={pat.loading} />}
-            <span className="muted small">{t("chart.source_latency", { source: "Coinbase WebSocket", ms: latencyText(snap?.latency_ms) })}</span>
+            <span className="muted small">{t("chart.source_latency", { source: `${venueTitle(venue)} WebSocket`, ms: latencyText(snap?.latency_ms) })}</span>
             {fut && (
               <label className="lev-slider" title={t("futures.lev_hint", { max: maxLev, min: contract > 0 && snap?.trades[0] ? Math.ceil(futMinMargin(lev, +snap.trades[0][2], contract)) : "—" })}>
                 <span className="muted small">{t("futures.leverage")}</span>
@@ -838,7 +842,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       {marketOpen && <MarketAnalysis onClose={() => setMarketOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
       {reportsOpen && <ReportsWindow onClose={() => setReportsOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
       {settingsOpen && (
-        <SettingsDialog initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
+        <SettingsDialog venue={venue} initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}
           presets={prefs.presets} onPresets={prefs.onPresets} futPresets={prefs.futPresets} onFutPresets={prefs.onFutPresets} bindings={prefs.bindings} onBindings={prefs.onBindings}
           demo={demo.state} onDemoReset={() => void demoApi.reset().then(demo.setState).catch(fail)}
           onMergeMode={(on) => void demoApi.setMerge(on).then(demo.setState).catch(fail)}

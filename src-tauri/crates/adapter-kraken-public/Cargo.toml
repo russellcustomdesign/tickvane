@@ -1,0 +1,11 @@
+[package]
+name = "adapter-kraken-public"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.80"
+description = "Kraken public market data (WebSocket v2 + REST): parsing into the same normalized events as the Coinbase adapter (owner 2026-11-30: Kraken as the second venue module)."
+
+[dependencies]
+domain-types = { path = "../domain-types" }
+adapter-coinbase-public = { path = "../adapter-coinbase-public" }

@@ -47,6 +47,7 @@ export async function invoke(cmd, args) {
   if (cmd === "venue_open") { if (args.venue !== "lobby") window.__venueOpen = [args.venue]; return "same_window"; }
   if (cmd === "venues") return JSON.stringify([
     { id: "coinbase", name: "Coinbase Advanced", kind: "cex", state: "planned", markets: ["spot", "futures", "futures"] },
+    { id: "kraken", name: "Kraken Pro", kind: "cex", state: "planned", markets: ["spot"] },
     { id: "uniswap", name: "Uniswap", kind: "dex", state: "planned", markets: ["dex-swap"] }]);
   if (cmd === "products") {
     if (args?.market !== "futures") return JSON.stringify(products);

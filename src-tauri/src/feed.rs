@@ -7,7 +7,7 @@
 //! `market://status` reports connection state per connection.
 //! Starting a new feed bumps a generation counter; tasks of an older generation stop themselves.
 
-use adapter_coinbase_public::{self as cb, rest, Channel, Event};
+use adapter_coinbase_public::{rest, Channel, Event};
 use domain_types::Decimal;
 use futures_util::{SinkExt, StreamExt};
 use market_ingestion::{wire, MarketSession};
@@ -68,7 +68,7 @@ pub fn venues() -> String {
 
 #[tauri::command]
 pub fn start_feed(app: AppHandle, state: State<'_, FeedState>, product: String) -> Result<(), String> {
-    let key = cb::instrument_key(&product).map_err(|e| format!("bad product id: {e:?}"))?;
+    let key = crate::md::instrument_key(&product).map_err(|e| format!("bad product id: {e:?}"))?;
     crate::replay::leave(&app);
     state.epoch.fetch_add(1, Ordering::SeqCst);
     let gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -127,15 +127,9 @@ pub fn set_chart_mode(state: State<'_, FeedState>, mode: String) -> Result<(), S
 /// or "futures" (US perpetual-style futures).
 #[tauri::command]
 pub async fn products(market: Option<String>) -> Result<String, String> {
-    let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-    let url = if market.as_deref() == Some("futures") { rest::futures_url() } else { rest::products_url("SPOT") };
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
-    let body = resp.bytes().await.map_err(|e| e.to_string())?;
-    let mut list = rest::parse_products(&String::from_utf8_lossy(&body))
-        .map_err(|e| format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default()))?;
-    // futures: only the US contracts (ids ending in -CDE); Coinbase International perpetuals (…-PERP-INTX) are not
-    // for US accounts and the public feed sends them no live trades or book.
-    if market.as_deref() == Some("futures") { list.retain(|p| cb::is_futures(&p.id)); }
+    let client = crate::md::client(20).ok_or("no http client")?;
+    // the window's venue; Coinbase futures: only the US contracts (ids ending in -CDE)
+    let list = crate::md::products(&client, market.as_deref()).await?;
     Ok(rest::products_json(&list))
 }
 
@@ -146,22 +140,14 @@ pub fn stop_feed(state: State<'_, FeedState>) {
 
 async fn load_history(app: &AppHandle, session: &Arc<Mutex<MarketSession>>, product: &str) {
     status(app, "history", "loading", "");
-    let url = rest::candles_url(product, rest::Granularity::OneMinute, now_ms() / 1000, HISTORY_CANDLES);
-    let client = match reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(15)).build() {
-        Ok(c) => c,
-        Err(e) => { status(app, "history", "failed", &e.to_string()); return; }
-    };
-    let body = match client.get(&url).send().await {
-        Ok(r) => match r.bytes().await { Ok(b) => String::from_utf8_lossy(&b).into_owned(), Err(e) => { status(app, "history", "failed", &e.to_string()); return; } },
-        Err(e) => { status(app, "history", "failed", &e.to_string()); return; }
-    };
-    match rest::parse_candles(product, rest::Granularity::OneMinute, &body, now_ms() as i128 * 1_000_000) {
+    let Some(client) = crate::md::client(15) else { status(app, "history", "failed", "no http client"); return };
+    match crate::md::candles(&client, product, rest::Granularity::OneMinute, now_ms() / 1000, HISTORY_CANDLES).await {
         Ok(c) => {
             let n = c.len();
             if let Ok(mut s) = session.lock() { s.load_history(c); }
             status(app, "history", "loaded", &n.to_string());
         }
-        Err(e) => status(app, "history", "failed", &format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default())),
+        Err(e) => status(app, "history", "failed", &e),
     }
 }
 
@@ -183,19 +169,15 @@ async fn tf_loader(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: 
         last_try = (i, now);
         let first = loaded.map(|(li, _)| li != i).unwrap_or(true);
         if first { status(&app, "history", "loading", ""); }
-        let url = rest::candles_url(&product, g, now / 1000, (300 * k as u32).min(350));
-        let body = match client.get(&url).send().await {
-            Ok(r) => match r.bytes().await { Ok(b) => String::from_utf8_lossy(&b).into_owned(), Err(e) => { if first { status(&app, "history", "failed", &e.to_string()); } continue; } },
-            Err(e) => { if first { status(&app, "history", "failed", &e.to_string()); } continue; }
-        };
+        let got = crate::md::candles(&client, &product, g, now / 1000, (300 * k as u32).min(350)).await;
         if current.load(Ordering::SeqCst) != gen { break; }
-        match rest::parse_candles(&product, g, &body, now as i128 * 1_000_000) {
+        match got {
             Ok(c) => {
                 let n = c.len();
                 if let Ok(mut s) = session.lock() { s.load_tf_history(i, c, now); }
                 if first { status(&app, "history", "loaded", &n.to_string()); send_full.store(true, Ordering::SeqCst); }
             }
-            Err(e) => if first { status(&app, "history", "failed", &format!("{} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default())); },
+            Err(e) => if first { status(&app, "history", "failed", &e); },
         }
     }
 }
@@ -228,7 +210,7 @@ async fn run_connection(
     let mut first = true;
     while alive(&current) {
         status(&app, name, if first { "connecting" } else { "reconnecting" }, "");
-        let ws = match connect_async(cb::PUBLIC_WS_URL).await {
+        let ws = match connect_async(crate::md::ws_url()).await {
             Ok((ws, _)) => ws,
             Err(e) => {
                 status(&app, name, "disconnected", &e.to_string());
@@ -244,7 +226,8 @@ async fn run_connection(
         let (mut tx, mut rx) = ws.split();
         let mut ok = true;
         for ch in &channels {
-            if let Err(e) = tx.send(Message::Text(cb::subscribe_message(*ch, &[product.as_str()], true).into())).await {
+            let Some(sub) = crate::md::sub(*ch, &[product.as_str()], true) else { continue };
+            if let Err(e) = tx.send(Message::Text(sub.into())).await {
                 status(&app, name, "disconnected", &e.to_string());
                 ok = false;
                 break;
@@ -255,15 +238,18 @@ async fn run_connection(
         attempt = 0;
 
         let mut check = tokio::time::interval(Duration::from_millis(500));
+        let mut parser = crate::md::Parser::default();
+        let mut pinged = now_ms();
         loop {
             tokio::select! {
                 msg = rx.next() => {
                     match msg {
                         Some(Ok(Message::Text(text))) => {
                             let recv = now_ms();
-                            match cb::parse_message(text.as_str()) {
+                            match parser.parse(text.as_str()) {
                                 Ok(m) => {
-                                    let mut resync = false;
+                                    // Kraken: a book checksum that disagrees
+                                    let mut resync = check_sequence && m.resync;
                                     if let Ok(mut s) = session.lock() {
                                         if check_sequence {
                                             if let Some(q) = m.sequence_num { resync = s.on_sequence(q); }
@@ -293,6 +279,7 @@ async fn run_connection(
                 }
                 _ = check.tick() => {
                     if !alive(&current) { let _ = tx.close().await; return; }
+                    if now_ms() - pinged > 30_000 { pinged = now_ms(); if let Some(p) = crate::md::ping() { let _ = tx.send(Message::Text(p.into())).await; } }
                 }
             }
         }

@@ -4,7 +4,7 @@
 // (a public REST book is fetched for the market exit), live prices for P&L, and the trades are recorded.
 use crate::demo::{now_ms, DemoState};
 use crate::feed::FeedState;
-use adapter_coinbase_public::{self as cb, rest, Channel, Event};
+use adapter_coinbase_public::{Channel, Event};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -33,20 +33,23 @@ pub async fn run(app: AppHandle) {
     loop {
         let set = wanted(&app);
         if set.is_empty() { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
-        let Ok((ws, _)) = connect_async(cb::PUBLIC_WS_URL).await else { tokio::time::sleep(Duration::from_secs(5)).await; continue };
+        let Ok((ws, _)) = connect_async(crate::md::ws_url()).await else { tokio::time::sleep(Duration::from_secs(5)).await; continue };
         let (mut tx, mut rx) = ws.split();
         let ids: Vec<&str> = set.iter().map(String::as_str).collect();
         let mut ok = true;
         for ch in [Channel::Heartbeats, Channel::MarketTrades] {
-            if tx.send(Message::Text(cb::subscribe_message(ch, &ids, true).into())).await.is_err() { ok = false; break; }
+            let Some(sub) = crate::md::sub(ch, &ids, true) else { continue };
+            if tx.send(Message::Text(sub.into())).await.is_err() { ok = false; break; }
         }
         if !ok { tokio::time::sleep(Duration::from_secs(5)).await; continue; }
         let mut check = tokio::time::interval(Duration::from_secs(2));
+        let mut parser = crate::md::Parser::default();
+        let mut pinged = now_ms();
         loop {
             tokio::select! {
                 msg = rx.next() => match msg {
                     Some(Ok(Message::Text(text))) => {
-                        let Ok(m) = cb::parse_message(text.as_str()) else { continue };
+                        let Ok(m) = parser.parse(text.as_str()) else { continue };
                         for ev in m.events {
                             let Event::Trades { trades, snapshot } = ev else { continue };
                             if snapshot { continue; } // the first message repeats recent history
@@ -64,7 +67,10 @@ pub async fn run(app: AppHandle) {
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     Some(Ok(_)) => {}
                 },
-                _ = check.tick() => { if wanted(&app) != set { break; } }
+                _ = check.tick() => {
+                    if wanted(&app) != set { break; }
+                    if now_ms() - pinged > 30_000 { pinged = now_ms(); if let Some(p) = crate::md::ping() { let _ = tx.send(Message::Text(p.into())).await; } }
+                }
             }
         }
         let _ = tx.close().await;
@@ -83,9 +89,7 @@ async fn on_trades(app: &AppHandle, product: &str, trades: &[domain_types::Trade
     }
     // TP / SL reached on a pair that is not open: fetch its book and close at market
     let (Some(last), Some(client)) = (due, client) else { return };
-    let Ok(resp) = client.get(rest::product_book_url(product, 500)).send().await else { return };
-    let Ok(body) = resp.text().await else { return };
-    let Ok((bids, asks)) = rest::parse_product_book(&body) else { return };
+    let Ok((bids, asks)) = crate::md::book(client, product, 500).await else { return };
     let (bi, qi) = st.incs_of(product);
     // the `;` ends the statement so the lock's temporary is dropped before `st` (Rust 2021 tail-expression rule)
     if let Ok(mut e) = st.engine.lock() {

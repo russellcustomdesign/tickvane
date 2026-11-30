@@ -22,6 +22,7 @@ mod patterns;
 mod exchange;
 mod notify;
 mod venue;
+mod md;
 
 use tauri::Manager;
 

@@ -9,7 +9,7 @@ fn implemented(mut m: VenueManifest) -> VenueManifest { m.state = VenueState::Im
 #[test]
 fn mvp_venues_register_and_split_into_columns() {
     let r = default_registry();
-    assert_eq!(r.by_kind(VenueKind::Cex).iter().map(|m| m.id).collect::<Vec<_>>(), ["coinbase"]);
+    assert_eq!(r.by_kind(VenueKind::Cex).iter().map(|m| m.id).collect::<Vec<_>>(), ["coinbase", "kraken"]);
     assert_eq!(r.by_kind(VenueKind::Dex).iter().map(|m| m.id).collect::<Vec<_>>(), ["uniswap"]);
 }
 
@@ -18,7 +18,8 @@ fn planned_venues_say_so_until_adapter_exists() {
     let r = default_registry();
     let ctx = AccessContext::default();
     assert_eq!(r.check("coinbase", MarketType::Spot, None, Action::ViewData(DataChannel::Level2), ctx), Err(Unavailable::Planned));
-    assert_eq!(r.check("kraken", MarketType::Spot, None, Action::ViewData(DataChannel::Level2), ctx), Err(Unavailable::UnknownVenue));
+    assert_eq!(r.check("kraken", MarketType::Spot, None, Action::ViewData(DataChannel::Level2), ctx), Err(Unavailable::Planned));
+    assert_eq!(r.check("binance", MarketType::Spot, None, Action::ViewData(DataChannel::Level2), ctx), Err(Unavailable::UnknownVenue));
 }
 
 #[test]
@@ -100,7 +101,7 @@ fn a_new_venue_needs_only_registration() {
     m.display_name = "Test Exchange";
     r.register(m, Some(Box::new(|| Box::new(FakeAdapter) as Box<dyn VenueAdapter>))).unwrap();
     assert_eq!(r.create_adapter("testex").unwrap().venue_id(), "testex");
-    assert_eq!(r.by_kind(VenueKind::Cex).len(), 2);
+    assert_eq!(r.by_kind(VenueKind::Cex).len(), 3);
     assert_eq!(r.check("testex", MarketType::Spot, None, Action::ViewData(DataChannel::Trades), AccessContext::default()), Ok(()));
 }
 

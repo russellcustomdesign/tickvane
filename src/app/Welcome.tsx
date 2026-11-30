@@ -7,7 +7,7 @@ import { useI18n } from "./i18n.tsx";
 import { LogoMark } from "./Logo.tsx";
 
 /** Venues whose public market data already works in this build. */
-const PREVIEW = new Set(["coinbase"]);
+const PREVIEW = new Set(["coinbase", "kraken"]);
 
 /** `onOpen` opens the venue in a window of its own: "opened", "already_open" (its window is open now) or "same_window". */
 export function Welcome({ onOpen }: { onOpen: (venue: string) => Promise<string> }) {

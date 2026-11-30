@@ -50,6 +50,35 @@ pub fn coinbase() -> VenueManifest {
     }
 }
 
+/// Kraken Pro (owner 2026-11-30: the second venue module): spot for now — public data by WebSocket v2 and REST.
+pub fn kraken() -> VenueManifest {
+    use DataChannel::*;
+    VenueManifest {
+        id: "kraken",
+        display_name: "Kraken Pro",
+        kind: VenueKind::Cex,
+        state: VenueState::Planned,
+        regions: vec!["US"],
+        chain_ids: vec![],
+        markets: vec![MarketCapabilities {
+            market: MarketType::Spot,
+            contract: None,
+            public_data: set(&[Products, Candles, Trades, Level2, Ticker, Heartbeats, Status]),
+            private_data: set(&[UserOrders]),
+            order_types: set(&[OrderType::Market, OrderType::Limit]),
+            flags: set(&[OrderFlag::PostOnly]),
+            trading_auth: Some(Auth::ApiKey),
+            requirements: set(&[]),
+            evidence: Evidence::Documented,
+        }],
+        docs: vec![
+            ("WebSocket v2", "https://docs.kraken.com/exchange/api-reference/spot-websocket"),
+            ("REST market data", "https://docs.kraken.com/exchange/guides/general/historical-data"),
+        ],
+        docs_checked: None,
+    }
+}
+
 pub fn uniswap() -> VenueManifest {
     use DataChannel::*;
     VenueManifest {
@@ -83,6 +112,7 @@ pub fn uniswap() -> VenueManifest {
 pub fn default_registry() -> Registry {
     let mut r = Registry::new();
     r.register(coinbase(), None).expect("coinbase manifest valid");
+    r.register(kraken(), None).expect("kraken manifest valid");
     r.register(uniswap(), None).expect("uniswap manifest valid");
     r
 }

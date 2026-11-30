@@ -49,6 +49,9 @@ with sync_playwright() as p:
         pg.click(f"text={label}"); pg.wait_for_timeout(150)
         clipped = pg.evaluate(CLIP_JS)
         if screens: pg.screenshot(path=f"{screens}/welcome-{loc}.png")
+        # two venues open in windows of their own: Coinbase and Kraken
+        venues_ok = pg.locator(".venue-open:not([disabled])").count() == 2
+        if not venues_ok: print("venues fail", loc, file=sys.stderr); errs.append("venues")
         pg.click("button.primary:not([disabled])"); pg.wait_for_timeout(500)
         clipped += pg.evaluate(CLIP_JS)
         pg.click(".pairtabs .picker-btn"); pg.wait_for_timeout(100)

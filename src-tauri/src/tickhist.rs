@@ -57,7 +57,31 @@ pub async fn load(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: S
     let none: HashSet<String> = HashSet::new();
 
     let mut got = 0usize;
-    if let Ok(client) = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(15)).build() {
+    // Kraken: its trades come forward from a time (≤ 1000 a call, about one call a second): the last hour, oldest first
+    if crate::md::kraken() {
+        if let Some(client) = crate::md::client(15) {
+            let mut since: i128 = (crate::feed::now_ms() as i128 - 3_600_000) * 1_000_000;
+            let mut buf: Vec<TradeEvent> = vec![];
+            let mut fails = 0u32;
+            let mut seen: HashSet<String> = HashSet::new();
+            for _ in 0..60 {
+                if !alive() || got >= target { break; }
+                match crate::md::kr_trades(&client, &product, since).await {
+                    Ok((page, last)) => {
+                        fails = 0;
+                        let n = page.len();
+                        let fresh: Vec<TradeEvent> = page.into_iter().filter(|t| seen.insert(t.trade_id.clone())).filter(|t| !rec_last.is_some_and(|r| t.ts_exchange <= r)).collect();
+                        got += fresh.len();
+                        buf.extend(fresh);
+                        flush(&session, &mut buf, &none);
+                        match last { Some(l) if l > since && n >= 1000 => since = l, _ => break }
+                    }
+                    Err(_) => { fails += 1; if fails > 4 { break; } }
+                }
+                tokio::time::sleep(Duration::from_millis(1_100)).await;
+            }
+        }
+    } else if let Ok(client) = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(15)).build() {
         let mut seen: HashSet<String> = HashSet::new();
         let mut end_s = crate::feed::now_ms() / 1000 + 1;
         let mut empty = 0u32;

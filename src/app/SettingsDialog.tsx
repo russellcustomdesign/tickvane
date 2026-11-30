@@ -19,6 +19,8 @@ type Tab = "general" | "trading" | "risk" | "hotkeys" | "notify" | "data" | "sto
 
 interface Props {
   onClose: () => void;
+  /** this window's venue: the «Биржи» tab (Coinbase keys and real account) is Coinbase's for now */
+  venue?: string;
   themeSetting: ThemeSetting; onTheme: (t: ThemeSetting) => void;
   presets: number[]; onPresets: (p: number[]) => void;
   /** futures: the contract buttons */
@@ -40,7 +42,7 @@ interface Props {
   markStyle?: MarkStyle; onMarkStyle?: (s: MarkStyle) => void;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, futPresets = [1, 2, 5, 10], onFutPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, recordFav = true, onRecordFav, recordFilters = false, onRecordFilters, tickHistory = 50_000, onTickHistory, initialTab, keepDays = 30, onKeepDays, market, onMarket, markStyle, onMarkStyle }: Props) {
+export function SettingsDialog({ onClose, venue = "coinbase", themeSetting, onTheme, presets, onPresets, futPresets = [1, 2, 5, 10], onFutPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, recordFav = true, onRecordFav, recordFilters = false, onRecordFilters, tickHistory = 50_000, onTickHistory, initialTab, keepDays = 30, onKeepDays, market, onMarket, markStyle, onMarkStyle }: Props) {
   const r = demo?.risk;
   const [maxOrder, setMaxOrder] = useState(r?.max_order_quote ?? "");
   const [maxLoss, setMaxLoss] = useState(r?.max_daily_loss ?? "");
@@ -107,7 +109,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
     else setDraftPresets(presets.map(String));
   };
 
-  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["notify", t("notify.title")], ["data", t("settings.tab.data")], ["storage", t("settings.tab.storage")], ["demo", t("settings.tab.demo")], ["exchange", t("cb.tab")]];
+  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["notify", t("notify.title")], ["data", t("settings.tab.data")], ["storage", t("settings.tab.storage")], ["demo", t("settings.tab.demo")], ...(venue === "coinbase" ? [["exchange", t("cb.tab")] as [Tab, string]] : [])];
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={t("settings.title")}>

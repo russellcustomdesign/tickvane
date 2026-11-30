@@ -267,8 +267,7 @@ async fn warm(client: &reqwest::Client, product: &str) -> Option<(Vec<(i64, f64,
     let now_s = now_ms() / 1000;
     let mut out = vec![];
     for g in [rest::Granularity::FiveMinute, rest::Granularity::OneMinute] {
-        let body = get(client, rest::candles_url(product, g, now_s, 300)).await?;
-        let cs = rest::parse_candles(product, g, &body, now_ms() as i128 * 1_000_000).ok()?;
+        let cs = crate::md::candles(client, product, g, now_s, 300).await.ok()?;
         out.push(cs.iter().filter(|c| c.complete).map(|c| ((c.start / 1_000_000) as i64, f(&c.open), f(&c.high), f(&c.low), f(&c.close), f(&c.volume))).collect::<Vec<_>>());
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
@@ -279,8 +278,7 @@ async fn warm(client: &reqwest::Client, product: &str) -> Option<(Vec<(i64, f64,
 
 /// Online USD and USDC spot products with their price step.
 async fn products(client: &reqwest::Client) -> Option<Vec<(String, f64, Decimal, Decimal)>> {
-    let body = get(client, rest::products_url("SPOT")).await?;
-    let list = rest::parse_products(&body).ok()?;
+    let list = crate::md::products(client, None).await.ok()?;
     Some(list.into_iter().filter(|p| (p.quote == "USD" || p.quote == "USDC") && p.status.eq_ignore_ascii_case("online") && !p.trading_disabled)
         .filter_map(|p| Some((p.id.clone(), p.quote_increment.map(|q| f(&q)).unwrap_or(0.0), p.base_increment?, p.quote_increment?))).collect())
 }

@@ -10,6 +10,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-kraken-public"
+version = "0.1.0"
+dependencies = [
+ "adapter-coinbase-public",
+ "domain-types",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -498,6 +506,7 @@ name = "crypto-terminal"
 version = "0.1.0"
 dependencies = [
  "adapter-coinbase-public",
+ "adapter-kraken-public",
  "ai-core",
  "domain-types",
  "execution-engine",

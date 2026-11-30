@@ -197,11 +197,13 @@ async fn fetch_candles(client: Option<&reqwest::Client>, product: &str, tf: u32,
     let mut all: Vec<domain_types::Candle> = vec![];
     while all.len() < want {
         let n = ((want - all.len()) as u32).clamp(1, 300);
-        let body = client.get(rest::candles_url(product, g, end, n)).send().await.ok()?.text().await.ok()?;
-        let page = rest::parse_candles(product, g, &body, now_ms() as i128 * 1_000_000).ok()?;
+        let page = crate::md::candles(client, product, g, end, n).await.ok()?;
         if page.is_empty() { break; }
+        // Kraken gives only its latest candles: no older pages
+        let last_page = crate::md::kraken();
         all.extend(page);
         end -= g.seconds() * n as i64;
+        if last_page { break; }
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
     all.sort_by_key(|c| c.start);
@@ -355,7 +357,6 @@ pub(crate) async fn book(app: &AppHandle, product: &str, client: Option<&reqwest
         out
     });
     if from_window.is_some() { return from_window; }
-    let body = client?.get(rest::product_book_url(product, 500)).send().await.ok()?.text().await.ok()?;
-    let (bids, asks) = rest::parse_product_book(&body).ok()?;
+    let (bids, asks) = crate::md::book(client?, product, 500).await.ok()?;
     Some((asks, bids))
 }

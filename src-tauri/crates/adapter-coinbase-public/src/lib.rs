@@ -60,6 +60,8 @@ pub struct Message {
     pub sequence_num: Option<u64>,
     pub server_time: Option<UnixNanos>,
     pub events: Vec<Event>,
+    /// the book is out of sync and must be subscribed again (a venue without sequence numbers: Kraken's checksum)
+    pub resync: bool,
 }
 
 fn invalid(msg: &str) -> VenueError {
@@ -150,5 +152,5 @@ pub fn parse_message(text: &str) -> Result<Message, VenueError> {
             other => events.push(Event::Other(other.to_string())),
         }
     }
-    Ok(Message { channel, sequence_num, server_time, events })
+    Ok(Message { channel, sequence_num, server_time, events, resync: false })
 }

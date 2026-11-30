@@ -28,12 +28,20 @@ pub struct DemoState {
     pub replay_clock: Arc<AtomicI64>,
 }
 
+/// A new demo account with this venue's entry fees (Kraken Pro spot tier 1: 0.40 % / 0.80 %; Coinbase US entry:
+/// 0.5 % / 0.9 %). The owner changes them in Settings → Demo.
+pub fn fresh_engine() -> Engine {
+    let mut e = Engine::default_demo();
+    if crate::md::kraken() { e.fees = execution_engine::Fees { maker: execution_engine::d("0.004"), taker: execution_engine::d("0.008") }; }
+    e
+}
+
 impl DemoState {
     pub fn load(app: &AppHandle) -> DemoState {
         let root = crate::venue::dir(app);
         let path = root.as_ref().map(|d| d.join("demo-account.txt"));
         let journal = root.map(|d| storage_audit::JournalFiles::new(d.join("journal")));
-        let engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(Engine::default_demo);
+        let engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(fresh_engine);
         DemoState { engine: Mutex::new(engine), path, incs: Mutex::new(HashMap::new()), seen: Mutex::new(market_ingestion::Dedup::new(20_000)), journal,
             replay: Mutex::new(Engine::default_demo()), in_replay: AtomicBool::new(false), replay_clock: Arc::new(AtomicI64::new(0)) }
     }
@@ -202,9 +210,8 @@ pub async fn demo_close_position(app: AppHandle, id: u64, base_inc: String, quot
     let (asks, bids) = match live {
         Ok(x) => x,
         Err(_) => {
-            let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(std::time::Duration::from_secs(10)).build().map_err(|_| "no_liquidity")?;
-            let body = client.get(adapter_coinbase_public::rest::product_book_url(&product, 500)).send().await.map_err(|_| "no_liquidity")?.text().await.map_err(|_| "no_liquidity")?;
-            let (b, a) = adapter_coinbase_public::rest::parse_product_book(&body).map_err(|_| "no_liquidity")?;
+            let client = crate::md::client(10).ok_or("no_liquidity")?;
+            let (b, a) = crate::md::book(&client, &product, 500).await.map_err(|_| "no_liquidity")?;
             (a, b)
         }
     };

@@ -23,6 +23,7 @@ domain-types = { path = "crates/domain-types" }
 venue-registry = { path = "crates/venue-registry" }
 market-ingestion = { path = "crates/market-ingestion" }
 adapter-coinbase-public = { path = "crates/adapter-coinbase-public" }
+adapter-kraken-public = { path = "crates/adapter-kraken-public" }
 storage-audit = { path = "crates/storage-audit" }
 execution-engine = { path = "crates/execution-engine" }
 strategy-core = { path = "crates/strategy-core" }

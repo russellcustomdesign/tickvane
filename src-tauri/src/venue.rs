@@ -16,7 +16,7 @@ static VENUE: OnceLock<Option<String>> = OnceLock::new();
 static LOCK: OnceLock<std::fs::File> = OnceLock::new();
 
 /// Venues this build can open.
-pub const KNOWN: &[(&str, &str)] = &[("coinbase", "Coinbase Advanced")];
+pub const KNOWN: &[(&str, &str)] = &[("coinbase", "Coinbase Advanced"), ("kraken", "Kraken Pro")];
 
 fn valid(id: &str) -> bool { KNOWN.iter().any(|(k, _)| *k == id) }
 

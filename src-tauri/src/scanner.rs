@@ -13,7 +13,7 @@
 // the table shows them, a futures filter exists or the AI asked; a filter has a market (spot / futures) and is checked
 // on that market's pairs. Futures volumes come in contracts and are turned into USD with each contract's size.
 use crate::demo::now_ms;
-use adapter_coinbase_public::{self as cb, rest, Channel, Event};
+use adapter_coinbase_public::{rest, Channel, Event};
 use futures_util::{SinkExt, StreamExt};
 use market_ingestion::wire::esc;
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,7 +88,7 @@ fn f(d: &domain_types::Decimal) -> f64 { d.to_string().parse().unwrap_or(0.0) }
 fn fresh(g: &Inner, id: &str) -> bool { g.seeded.get(id).is_some_and(|t| *t > 1) }
 
 /// The market of a pair: "FUT" (US futures, -CDE), "USDC" or "USD" (spot).
-fn market_of(id: &str) -> &'static str { if cb::is_futures(id) { "FUT" } else if id.ends_with("-USDC") { "USDC" } else { "USD" } }
+fn market_of(id: &str) -> &'static str { if crate::md::is_futures(id) { "FUT" } else if id.ends_with("-USDC") { "USDC" } else { "USD" } }
 
 /// Show `view` ("USD", "USDC", "FUT"; anything else is USD): a new spot quote drops the other quote's spot history
 /// (futures and the largest trades are kept); futures start loading.
@@ -377,18 +377,14 @@ fn check_alerts(app: &AppHandle, st: &ScanState) {
 
 async fn get(client: &reqwest::Client, url: String) -> Option<String> { client.get(url).send().await.ok()?.text().await.ok() }
 
-/// A product list, with the reason when it fails (shown in the table's status line).
-async fn get_list(client: &reqwest::Client, url: String) -> Result<Vec<rest::ProductInfo>, String> {
-    let resp = client.get(url).send().await.map_err(|e| if e.is_timeout() { "timeout".to_string() } else { format!("network: {e}") })?;
-    let status = resp.status().as_u16();
-    let body = resp.text().await.map_err(|e| format!("network: {e}"))?;
-    if status >= 400 { return Err(format!("HTTP {status}: {}", body.chars().take(120).collect::<String>())); }
-    rest::parse_products(&body).map_err(|e| format!("parse: {} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default()))
+/// A product list of the window's venue ("spot" / "futures"), with the reason when it fails (shown in the table's
+/// status line).
+async fn get_list(client: &reqwest::Client, market: &str) -> Result<Vec<rest::ProductInfo>, String> {
+    crate::md::products(client, Some(market)).await
 }
 
 async fn candles(client: &reqwest::Client, id: &str, g: rest::Granularity, n: u32, mult: f64) -> Option<Vec<C>> {
-    let body = get(client, rest::candles_url(id, g, now_ms() / 1000, n)).await?;
-    let mut v: Vec<C> = rest::parse_candles(id, g, &body, now_ms() as i128 * 1_000_000).ok()?
+    let mut v: Vec<C> = crate::md::candles(client, id, g, now_ms() / 1000, n).await.ok()?
         .iter().filter(|c| c.complete).map(|c| C { t: (c.start / 1_000_000) as i64, o: f(&c.open), h: f(&c.high), l: f(&c.low), c: f(&c.close), v: f(&c.volume) * mult }).collect();
     v.sort_by_key(|c| c.t);
     v.dedup_by_key(|c| c.t);
@@ -397,7 +393,7 @@ async fn candles(client: &reqwest::Client, id: &str, g: rest::Granularity, n: u3
 
 /// Funding, open interest and the coin of each futures contract from the product list.
 fn fut_info(g: &mut Inner, futs: &[rest::ProductInfo], now: i64) {
-    for p in futs.iter().filter(|p| cb::is_futures(&p.id)) {
+    for p in futs.iter().filter(|p| crate::md::is_futures(&p.id)) {
         let cs = p.contract_size.map(|x| f(&x)).filter(|x| *x > 0.0).unwrap_or(1.0);
         let px = p.price.map(|x| f(&x)).unwrap_or(0.0);
         g.futs.entry(p.id.clone()).or_default().on_list(now, p.funding_rate.map(|x| f(&x)), p.open_interest.map(|x| f(&x)), cs, px);
@@ -413,7 +409,8 @@ pub async fn run(app: AppHandle) {
     tauri::async_runtime::spawn(trades(app.clone()));
     tauri::async_runtime::spawn(alerts(app.clone()));
     tauri::async_runtime::spawn(zones_loop(app.clone()));
-    let pause = Duration::from_millis(120);
+    // Kraken's public REST allows about one call a second
+    let pause = Duration::from_millis(if crate::md::kraken() { 1_100 } else { 120 });
     load_filters(&app);
     if let Some(st) = app.try_state::<ScanState>() { load_cache(&app, &st); }
     loop {
@@ -427,7 +424,7 @@ pub async fn run(app: AppHandle) {
         if now - listed >= LIST_MS {
             // spot and futures lists are read separately: one failing keeps the other (and the pairs already known)
             let mut errs: Vec<String> = vec![];
-            let spot_list: Option<Vec<(String, f64, f64)>> = match get_list(&lists, rest::products_url("SPOT")).await {
+            let spot_list: Option<Vec<(String, f64, f64)>> = match get_list(&lists, "spot").await {
                 Ok(list) => {
                     let suffix = format!("-{quote}");
                     let mut ps: Vec<(String, f64, f64)> = list.iter().filter(|p| p.id.ends_with(&suffix) && p.status.eq_ignore_ascii_case("online") && !p.trading_disabled)
@@ -438,11 +435,11 @@ pub async fn run(app: AppHandle) {
                 Err(e) => { errs.push(format!("spot list: {e}")); None }
             };
             let fut_list: Option<Vec<(String, f64, f64)>> = if !fut { Some(vec![]) } else {
-                match get_list(&lists, rest::futures_url()).await {
+                match get_list(&lists, "futures").await {
                     Ok(futs) => {
                         // US futures (-CDE): volume and trades in contracts; one contract = contract_size base units.
                         // No status filter: the public list gives futures other status words than spot; the chart's list keeps every -CDE id too.
-                        let mut fs: Vec<(String, f64, f64)> = futs.iter().filter(|p| cb::is_futures(&p.id)).map(|p| {
+                        let mut fs: Vec<(String, f64, f64)> = futs.iter().filter(|p| crate::md::is_futures(&p.id)).map(|p| {
                             let cs = p.contract_size.map(|x| f(&x)).filter(|x| *x > 0.0).unwrap_or(1.0);
                             (p.id.clone(), p.volume_24h.map(|x| f(&x)).unwrap_or(0.0) * p.price.map(|x| f(&x)).unwrap_or(0.0) * cs, cs)
                         }).collect();
@@ -476,7 +473,7 @@ pub async fn run(app: AppHandle) {
         }
         // futures numbers (funding, open interest) every minute
         if fut && now - st.inner.lock().map(|g| g.fut_listed).unwrap_or(0) >= 60_000 {
-            if let Ok(futs) = get_list(&lists, rest::futures_url()).await {
+            if let Ok(futs) = get_list(&lists, "futures").await {
                 if let Ok(mut g) = st.inner.lock() { fut_info(&mut g, &futs, now); }
             } else if let Ok(mut g) = st.inner.lock() { g.fut_listed = now - 30_000; }
         }
@@ -728,14 +725,12 @@ fn load_cache(app: &AppHandle, st: &ScanState) {
 
 /// Best bid / ask from a ticker or ticker_batch message → the spread of each pair.
 fn on_ticker(st: &ScanState, text: &str) {
-    let Ok(j) = strategy_core::json::parse(text) else { return };
+    let q = crate::md::quotes(text);
     let Ok(mut g) = st.inner.lock() else { return };
     let now = now_ms();
-    for ev in j.arr("events") {
-        for t in ev.arr("tickers") {
-            let (Some(id), Some(b), Some(a)) = (t.str("product_id"), t.num("best_bid"), t.num("best_ask")) else { continue };
-            if g.series.contains_key(id) { g.spread.entry(id.to_string()).or_default().on_quote(now, b, a); }
-        }
+    for (id, b, a) in q {
+        if !b.is_finite() || !a.is_finite() { continue; }
+        if g.series.contains_key(&id) { g.spread.entry(id).or_default().on_quote(now, b, a); }
     }
 }
 
@@ -748,15 +743,15 @@ async fn trades(app: AppHandle) {
         let ids: Vec<String> = st.inner.lock().map(|g| g.ids.clone()).unwrap_or_default();
         if ids.is_empty() { continue; }
         let set: BTreeSet<String> = ids.iter().cloned().collect();
-        let Ok((ws, _)) = connect_async(cb::PUBLIC_WS_URL).await else { tokio::time::sleep(Duration::from_secs(3)).await; continue };
+        let Ok((ws, _)) = connect_async(crate::md::ws_url()).await else { tokio::time::sleep(Duration::from_secs(3)).await; continue };
         let (mut tx, mut rx) = ws.split();
-        let mut ok = tx.send(Message::Text(cb::subscribe_message(Channel::Heartbeats, &["BTC-USD"], true).into())).await.is_ok();
+        let mut ok = match crate::md::sub(Channel::Heartbeats, &["BTC-USD"], true) { Some(m) => tx.send(Message::Text(m.into())).await.is_ok(), None => true };
         for chunk in ids.chunks(50) {
             let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
-            if !ok || tx.send(Message::Text(cb::subscribe_message(Channel::MarketTrades, &refs, true).into())).await.is_err() { ok = false; break; }
-            // best bid / ask every 5 s (spread), one light message per pair
-            let tb = format!("{{\"type\":\"subscribe\",\"product_ids\":[{}],\"channel\":\"ticker_batch\"}}", refs.iter().map(|r| esc(r)).collect::<Vec<_>>().join(","));
-            if tx.send(Message::Text(tb.into())).await.is_err() { ok = false; break; }
+            let Some(trades) = crate::md::sub(Channel::MarketTrades, &refs, true) else { continue };
+            if !ok || tx.send(Message::Text(trades.into())).await.is_err() { ok = false; break; }
+            // best bid / ask (spread): Coinbase ticker_batch every 5 s, Kraken ticker
+            if let Some(tb) = crate::md::quotes_sub(&refs) { if tx.send(Message::Text(tb.into())).await.is_err() { ok = false; break; } }
         }
         if !ok { tokio::time::sleep(Duration::from_secs(3)).await; continue; }
         if let Ok(mut g) = st.inner.lock() { g.connected = true; g.books.clear(); g.depth.clear(); };
@@ -765,12 +760,16 @@ async fn trades(app: AppHandle) {
         let mut lost = true;
         // live books of the watched pairs (subscribed / dropped as the filters' pairs change)
         let mut booked: BTreeSet<String> = BTreeSet::new();
+        let mut parser = crate::md::Parser::default();
+        let mut pinged = now_ms();
         loop {
             tokio::select! {
                 msg = rx.next() => match msg {
                     Some(Ok(Message::Text(text))) => {
                         if text.as_str().contains("\"ticker") { on_ticker(&st, text.as_str()); continue; }
-                        let Ok(m) = cb::parse_message(text.as_str()) else { continue };
+                        let Ok(m) = parser.parse(text.as_str()) else { continue };
+                        // Kraken: a book's checksum disagreed — that book is dropped and subscribed again below
+                        if m.resync { if let Ok(mut g) = st.inner.lock() { for ev in &m.events { if let Event::Book(b) = ev { if let Some(book) = g.books.get_mut(b.instrument.native_id()) { book.mark_out_of_sync("checksum"); } } } } }
                         let mut rec: Vec<(String, domain_types::TradeEvent)> = vec![];
                         let Ok(mut g) = st.inner.lock() else { continue };
                         for ev in m.events {
@@ -810,7 +809,8 @@ async fn trades(app: AppHandle) {
                     let gone: Vec<String> = booked.difference(&want).cloned().chain(broken.into_iter().filter(|k| booked.contains(k))).collect();
                     if !gone.is_empty() {
                         let refs: Vec<&str> = gone.iter().map(String::as_str).collect();
-                        let _ = tx.send(Message::Text(cb::subscribe_message(Channel::Level2, &refs, false).into())).await;
+                        if let Some(m) = crate::md::sub(Channel::Level2, &refs, false) { let _ = tx.send(Message::Text(m.into())).await; }
+                        for k in &gone { parser.forget(k); }
                         if let Ok(mut g) = st.inner.lock() { for k in &gone { g.books.remove(k); g.depth.remove(k); } }
                         for k in &gone { booked.remove(k); }
                     }
@@ -818,11 +818,14 @@ async fn trades(app: AppHandle) {
                     if !add.is_empty() {
                         if let Ok(mut g) = st.inner.lock() { for k in &add { g.books.insert(k.clone(), market_ingestion::book::OrderBook::new()); } }
                         let refs: Vec<&str> = add.iter().map(String::as_str).collect();
-                        if tx.send(Message::Text(cb::subscribe_message(Channel::Level2, &refs, true).into())).await.is_err() { break; }
+                        if let Some(m) = crate::md::sub(Channel::Level2, &refs, true) { if tx.send(Message::Text(m.into())).await.is_err() { break; } }
                         booked.extend(add);
                     }
                 }
-                _ = depth_tick.tick() => { if let Ok(mut g) = st.inner.lock() { book_depth(&mut g, now_ms()); } }
+                _ = depth_tick.tick() => {
+                    if let Ok(mut g) = st.inner.lock() { book_depth(&mut g, now_ms()); }
+                    if now_ms() - pinged > 30_000 { pinged = now_ms(); if let Some(p) = crate::md::ping() { let _ = tx.send(Message::Text(p.into())).await; } }
+                }
             }
         }
         let _ = tx.close().await;
