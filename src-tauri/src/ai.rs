@@ -43,6 +43,8 @@ struct Inner {
     ask_seq: u64,
 }
 
+/// The AI's own notebook in the data folder.
+const NOTES: &str = "ai-notes.md";
 /// How long a change waits for the owner's answer.
 const ASK_WAIT_MS: i64 = 30 * 60_000;
 /// Files the AI never writes: its own audit trail and spend counter.
@@ -125,6 +127,8 @@ async fn ask_owner(app: &AppHandle, name: &str, args: &str) -> Result<(), String
         g.view.push(format!("{{\"role\":\"ask\",\"text\":\"\",\"tool\":{},\"args\":{},\"ok\":true,\"at\":{},\"ask\":{}}}", esc(name), esc(&clip(args, 4_000)), now_ms(), n));
         n
     };
+    // the owner may be away (autopilot): a notification says a change waits in the AI chat
+    crate::notify::send(app, &format!("ai-ask:{n}"), "✋ ИИ просит разрешения / AI asks", &format!("{name}: {}", clip(args, 200)));
     let start = now_ms();
     let answer = loop {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -171,27 +175,147 @@ pub fn ai_stop(st: State<'_, AiState>) { st.stop.store(true, Ordering::SeqCst); 
 
 /// Send a message; the answer comes in the background (the window reads ai_state every second).
 #[tauri::command]
-pub fn ai_send(app: AppHandle, st: State<'_, AiState>, text: String, lang: Option<String>) -> Result<(), String> {
+pub fn ai_send(app: AppHandle, st: State<'_, AiState>, text: String, lang: Option<String>, images: Option<Vec<String>>) -> Result<(), String> {
+    start(app, &st, text, lang, images, false)
+}
+
+/// Start a conversation step (the owner's message, or the autopilot's task when `auto`).
+fn start(app: AppHandle, st: &AiState, text: String, lang: Option<String>, images: Option<Vec<String>>, auto: bool) -> Result<(), String> {
     let text = text.trim().to_string();
-    if text.is_empty() { return Err("empty".into()); }
+    // pictures the owner attached: "data:image/png;base64,…" (at most 4, 8 MB each)
+    let imgs: Vec<(String, String)> = images.unwrap_or_default().iter().take(4).filter_map(|u| {
+        let rest = u.strip_prefix("data:")?;
+        let (media, data) = rest.split_once(";base64,")?;
+        (media.starts_with("image/") && data.len() <= 8_000_000).then(|| (media.to_string(), data.to_string()))
+    }).collect();
+    if text.is_empty() && imgs.is_empty() { return Err("empty".into()); }
     if st.busy.swap(true, Ordering::SeqCst) { return Err("ai_busy".into()); }
     st.stop.store(false, Ordering::SeqCst);
     {
         let mut g = st.inner.lock().map_err(|_| "busy")?;
         load(&app, &mut g);
         if let Some(l) = lang { g.lang = l; }
-        g.msgs.push(Msg::user(&text));
-        g.view.push(view_item("user", &text, "", "", true));
+        // pictures of earlier messages are replaced by a note: they would fill a small model's context
+        for m in g.msgs.iter_mut() { for p in m.parts.iter_mut() { if matches!(p, Part::Image { .. }) { *p = Part::Text("[picture sent earlier]".into()); } } }
+        let mut m = Msg::user(if text.is_empty() { "(picture)" } else { &text });
+        for (media, data) in &imgs { m.parts.push(Part::Image { media: media.clone(), data: data.clone() }); }
+        g.msgs.push(m);
+        let shown = if imgs.is_empty() { text.clone() } else { format!("{text}{}🖼 ×{}", if text.is_empty() { "" } else { "\n" }, imgs.len()) };
+        g.view.push(view_item("user", &shown, "", "", true));
     }
     tauri::async_runtime::spawn(async move {
         let out = run(&app).await;
         if let Some(st) = app.try_state::<AiState>() {
-            if let (Err(e), Ok(mut g)) = (out, st.inner.lock()) { g.view.push(view_item("error", &format!("{}: {}", e.code, e.message), "", "", false)); }
+            let mut last = String::new();
+            if let Ok(mut g) = st.inner.lock() {
+                if let Err(e) = &out { g.view.push(view_item("error", &format!("{}: {}", e.code, e.message), "", "", false)); }
+                last = g.msgs.iter().rev().find(|m| m.role == Role::Assistant && !m.text().trim().is_empty()).map(|m| m.text()).unwrap_or_default();
+            }
             st.busy.store(false, Ordering::SeqCst);
+            // the autopilot's report goes to the owner's notifications too
+            if auto && !last.trim().is_empty() { crate::notify::send(&app, &format!("ai-auto:{}", now_ms()), "🤖 Автопилот ИИ / AI autopilot", &clip(last.trim(), 600)); }
         }
     });
     Ok(())
 }
+
+// ── autopilot (owner 2026-11-25: «автопилот можно включить или выключить в настройках»): on a schedule the AI gets
+// a standing task — look at the market, the filters, the strategies' results and the account, report briefly,
+// propose corrections. Every change still waits for «Разрешить»; the owner gets a notification for each request and
+// for the report. Kept in Tickvane\ai-autopilot.json. A run is skipped while the AI is busy (the owner's chat).
+
+const AUTO_FILE: &str = "ai-autopilot.json";
+pub const AUTO_TASK: &str = "[Автопилот] Проверь рынок (market_overview, мои фильтры), отчёты стратегий (reports) и демо-счёт (account). Коротко, по пунктам: что изменилось с прошлой проверки, что работает, что теряет деньги. Если есть полезная поправка к стратегии или фильтру — предложи её через инструмент, я разрешу или отклоню. Выводы запиши в блокнот (notes_write). Если ничего важного — так и скажи одной строкой.";
+
+struct Auto { on: bool, every_min: u32, task: String, last: i64 }
+fn auto_load(app: &AppHandle) -> Auto {
+    let j = tv_dir(app).and_then(|d| std::fs::read_to_string(d.join(AUTO_FILE)).ok()).and_then(|t| json::parse(&t).ok()).unwrap_or(Json::Null);
+    Auto {
+        on: j.bool("on").unwrap_or(false),
+        every_min: j.num("every_min").map(|x| x.clamp(10.0, 1440.0) as u32).unwrap_or(60),
+        task: j.str("task").filter(|t| !t.trim().is_empty()).unwrap_or(AUTO_TASK).to_string(),
+        last: j.num("last").unwrap_or(0.0) as i64,
+    }
+}
+fn auto_save(app: &AppHandle, a: &Auto) -> Result<(), String> {
+    let d = tv_dir(app).ok_or("no data folder")?;
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    std::fs::write(d.join(AUTO_FILE), format!("{{\"on\":{},\"every_min\":{},\"task\":{},\"last\":{}}}", a.on, a.every_min, esc(&a.task), a.last)).map_err(|e| e.to_string())
+}
+fn auto_json(a: &Auto) -> String {
+    let next = if a.on { a.last.max(0) + a.every_min as i64 * 60_000 } else { 0 };
+    format!("{{\"on\":{},\"every_min\":{},\"task\":{},\"default_task\":{},\"last\":{},\"next\":{}}}", a.on, a.every_min, esc(&a.task), esc(AUTO_TASK), a.last, next)
+}
+
+#[tauri::command]
+pub fn ai_autopilot_get(app: AppHandle) -> String { auto_json(&auto_load(&app)) }
+
+/// Turn the autopilot on / off, its interval (10…1440 min) and task (empty = the default task).
+#[tauri::command]
+pub fn ai_autopilot_set(app: AppHandle, on: bool, every_min: Option<u32>, task: Option<String>) -> Result<String, String> {
+    let mut a = auto_load(&app);
+    if on && !a.on { a.last = now_ms(); }
+    a.on = on;
+    if let Some(m) = every_min { a.every_min = m.clamp(10, 1440); }
+    if let Some(t) = task { a.task = if t.trim().is_empty() { AUTO_TASK.to_string() } else { clip(t.trim(), 2_000) }; }
+    auto_save(&app, &a)?;
+    Ok(auto_json(&a))
+}
+
+/// Run the autopilot's task now (also from the schedule).
+#[tauri::command]
+pub fn ai_autopilot_now(app: AppHandle, st: State<'_, AiState>) -> Result<(), String> { auto_run(&app, &st) }
+
+fn auto_run(app: &AppHandle, st: &AiState) -> Result<(), String> {
+    let mut a = auto_load(app);
+    a.last = now_ms();
+    auto_save(app, &a)?;
+    start(app.clone(), st, a.task.clone(), None, None, true)
+}
+
+/// The schedule: checks each minute whether the next run is due.
+pub async fn autopilot(app: AppHandle) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let a = auto_load(&app);
+        if !a.on || now_ms() - a.last < a.every_min as i64 * 60_000 { continue; }
+        let Some(st) = app.try_state::<AiState>() else { continue };
+        if st.busy.load(Ordering::SeqCst) { continue; }
+        // a paid service needs its key; without one the run would only fail
+        let has_cfg = st.inner.lock().map(|mut g| { load(&app, &mut g); g.cfg.is_some() }).unwrap_or(false);
+        if !has_cfg { continue; }
+        let _ = auto_run(&app, &st);
+    }
+}
+
+/// One question without tools and without the chat (the AI review of orders, owner 2026-11-28): the owner's model,
+/// key and daily limits as in the chat; the cost is counted the same way. Returns the answer and whether it was cut.
+pub async fn ask_once(app: &AppHandle, system: &str, user: &str) -> Result<(String, bool), AiError> {
+    let st = app.try_state::<AiState>().ok_or(AiError { code: "parse", message: "no state".into() })?;
+    let cfg = { let mut g = st.inner.lock().map_err(|_| AiError { code: "parse", message: "busy".into() })?; load(app, &mut g); g.cfg.clone() }
+        .ok_or(AiError { code: "no_key", message: "the AI is not set up".into() })?;
+    let key = key_get().unwrap_or_default();
+    if key.is_empty() && cfg.kind == ai_core::Kind::Anthropic { return Err(AiError { code: "no_key", message: "no API key".into() }); }
+    { st.inner.lock().map_err(|_| AiError { code: "parse", message: "busy".into() })?.usage.check(&cfg, now_ms())?; }
+    let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(180)).build().map_err(|e| AiError { code: "network", message: e.to_string() })?;
+    let mut req = client.post(cfg.url());
+    for (k, v) in cfg.headers(&key) { req = req.header(k, v); }
+    let resp = req.body(request_body(&cfg, system, &[Msg::user(user)], &[])).send().await.map_err(|e| AiError { code: "network", message: e.to_string() })?;
+    let status = resp.status().as_u16();
+    let text = resp.text().await.map_err(|e| AiError { code: "network", message: e.to_string() })?;
+    let reply = parse_reply(cfg.kind, status, &text)?;
+    if let Ok(mut g) = st.inner.lock() {
+        g.usage.add(&cfg, now_ms(), reply.tokens_in, reply.tokens_out);
+        if let Some(d) = tv_dir(app) { let _ = std::fs::write(d.join("ai-usage.json"), g.usage.to_json()); }
+    }
+    Ok((reply.text, reply.truncated))
+}
+
+/// Now as an ISO time (for prompts).
+pub fn iso_now() -> String { iso(now_ms()) }
+
+/// The owner's chosen language for the AI's words.
+pub fn lang(app: &AppHandle) -> String { app.try_state::<AiState>().and_then(|st| st.inner.lock().ok().map(|g| g.lang.clone())).unwrap_or_default() }
 
 fn audit(app: &AppHandle, name: &str, args: &str, ok: bool, out: &str) {
     use std::io::Write;
@@ -207,7 +331,13 @@ async fn run(app: &AppHandle) -> Result<(), AiError> {
     if key.is_empty() && cfg.kind == ai_core::Kind::Anthropic { return Err(AiError { code: "no_key", message: "no API key".into() }); }
     let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(180)).build().map_err(|e| AiError { code: "network", message: e.to_string() })?;
     let data = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| AiError { code: "network", message: e.to_string() })?;
-    let system = system_prompt(if lang.is_empty() { "ru-RU" } else { &lang }, &iso(now_ms()));
+    let mut system = system_prompt(if lang.is_empty() { "ru-RU" } else { &lang }, &iso(now_ms()));
+    // the AI's own notebook: what it learned in earlier conversations (newest last)
+    if let Some(n) = tv_dir(app).and_then(|d| std::fs::read_to_string(d.join(NOTES)).ok()).filter(|n| !n.trim().is_empty()) {
+        let tail: String = n.chars().rev().take(4_000).collect::<Vec<_>>().into_iter().rev().collect();
+        system.push_str("\n\nYour notebook (lessons from earlier conversations, newest last; add to it with notes_write):\n");
+        system.push_str(&tail);
+    }
     for _ in 0..cfg.max_rounds {
         if st.stop.load(Ordering::SeqCst) { return Err(AiError { code: "stopped", message: "stopped by the owner".into() }); }
         let (body, ok) = {
@@ -226,13 +356,18 @@ async fn run(app: &AppHandle) -> Result<(), AiError> {
         let text = resp.text().await.map_err(|e| AiError { code: "network", message: e.to_string() })?;
         let reply = parse_reply(cfg.kind, status, &text)?;
         let calls = reply.calls.clone();
+        let cut = reply.truncated;
         {
             let mut g = st.inner.lock().map_err(|_| AiError { code: "parse", message: "busy".into() })?;
             g.usage.add(&cfg, now_ms(), reply.tokens_in, reply.tokens_out);
             if let Some(d) = tv_dir(app) { let _ = std::fs::write(d.join("ai-usage.json"), g.usage.to_json()); }
             if !reply.text.trim().is_empty() { g.view.push(view_item("assistant", reply.text.trim(), "", "", true)); }
+            // cut at the length limit: the window shows it with «Продолжить» (and the limit in the settings)
+            if reply.truncated { g.view.push(view_item("cut", &cfg.max_tokens.to_string(), "", "", true)); }
             g.msgs.push(reply.into_msg());
         }
+        // a cut answer with half-written tool calls: do not run them (their arguments may be broken)
+        if cut && !calls.is_empty() { return Ok(()); }
         if calls.is_empty() { return Ok(()); }
         let mut results = vec![];
         for (id, name, args) in calls {
@@ -323,6 +458,34 @@ async fn exec(app: &AppHandle, client: &reqwest::Client, name: &str, args: &str)
         }
         "account" => account(app),
         "app_guide" => Ok(ai_core::guide(arg(&j, "section").unwrap_or(""))),
+        "recordings" => {
+            let dir = crate::record::dir(app).ok_or("no recordings folder")?;
+            let want = arg(&j, "product").map(|p| p.to_uppercase());
+            let days: Vec<String> = storage_audit::TradeRecorder::new(dir).days().into_iter().filter(|d| want.as_deref().is_none() || want.as_deref() == Some(d.product.as_str()))
+                .map(|d| format!("{{\"product\":{},\"day\":{},\"trade_kb\":{},\"book_kb\":{}}}", esc(&d.product), esc(&d.day), d.trade_bytes / 1024, d.book_bytes / 1024)).collect();
+            Ok(format!("{{\"days\":[{}],\"note\":\"days are UTC; empty: recording is off (Settings → Market data)\"}}", days.join(",")))
+        }
+        "recording_bars" => {
+            let p = arg(&j, "product").ok_or("product")?.to_uppercase();
+            let day = arg(&j, "day").ok_or("day")?;
+            if !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || day.len() != 10 || !day.chars().all(|c| c.is_ascii_digit() || c == '-') { return Err("bad product or day".into()); }
+            let path = crate::record::dir(app).ok_or("no recordings folder")?.join(&p).join(format!("{day}.csv"));
+            let csv = std::fs::read_to_string(&path).map_err(|_| format!("no recording of {p} on {day} (see recordings)"))?;
+            let from = arg(&j, "from").and_then(|hm| { let (h, m) = hm.split_once(':')?; Some((h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?) * 60_000) }).unwrap_or(0);
+            let day0 = csv.lines().nth(1).and_then(|l| l.split(',').next()).and_then(|t| t.parse::<i64>().ok()).map(|t| t - t.rem_euclid(86_400_000)).unwrap_or(0);
+            Ok(ai_core::bars_from_csv(&csv, num("minutes", 1.0, 1440.0, 5.0) as i64, day0 + from, num("limit", 1.0, 500.0, 120.0) as usize))
+        }
+        "notes_write" => {
+            let text = j.str("text").unwrap_or("").trim().replace('\n', " ");
+            if text.is_empty() { return Err("text".into()); }
+            let p = tv_dir(app).ok_or("no data folder")?.join(NOTES);
+            let mut all = std::fs::read_to_string(&p).unwrap_or_default();
+            all.push_str(&format!("- {} {}\n", &iso(now_ms())[..16], clip(&text, 500)));
+            // keep the notebook small: the oldest lines go past 20 KB
+            while all.len() > 20_000 { match all.find('\n') { Some(i) => { all.drain(..=i); } None => break } }
+            std::fs::write(&p, all).map_err(|e| e.to_string())?;
+            Ok("noted".into())
+        }
         "file_list" => file_list(app, arg(&j, "path").unwrap_or("")),
         "file_read" => file_read(app, arg(&j, "path").unwrap_or(""), num("offset", 0.0, 1e9, 0.0) as usize, num("limit", 1.0, 1000.0, 200.0) as usize),
         "file_write" => file_write(app, arg(&j, "path").unwrap_or(""), j.str("content").unwrap_or("")),
@@ -483,14 +646,17 @@ fn strategies_list(app: &AppHandle) -> Result<String, String> {
     let Json::Arr(items) = j else { return Ok("[]".into()) };
     let out: Vec<String> = items.iter().filter(|s| s.str("kind") == Some("tick")).map(|s| {
         let id = s.str("id").unwrap_or("");
-        format!("{{\"id\":{},\"name\":{},\"type\":{},\"role\":{},\"pairs\":{},\"running\":{},\"started_by_ai\":{}}}", esc(id), esc(s.str("name").unwrap_or("")), esc(s.str("type").unwrap_or("")),
-            esc(s.get("p").and_then(|p| p.str("role")).unwrap_or("")), esc(s.get("p").and_then(|p| p.str("pairs")).unwrap_or("")), running.contains(&id.to_string()), ai.contains(&id.to_string()))
+        // live counters since start: a running strategy with 0 passing pairs is held back by its filters
+        format!("{{\"id\":{},\"name\":{},\"type\":{},\"role\":{},\"pairs\":{},\"running\":{},\"started_by_ai\":{},\"live\":{}}}", esc(id), esc(s.str("name").unwrap_or("")), esc(s.str("type").unwrap_or("")),
+            esc(s.get("p").and_then(|p| p.str("role")).unwrap_or("")), esc(s.get("p").and_then(|p| p.str("pairs")).unwrap_or("")), running.contains(&id.to_string()), ai.contains(&id.to_string()),
+            crate::ticks::diag_of(app, id).unwrap_or_else(|| "null".into()))
     }).collect();
     Ok(format!("[{}]", out.join(",")))
 }
 
 fn reports(app: &AppHandle, strategy: Option<&str>, limit: usize) -> Result<String, String> {
-    let r = crate::reports::strategy_report(app.clone(), app.state(), app.state())?;
+    // without the analysis numbers: the whole history can be large
+    let r = crate::reports::strategy_report(app.clone(), app.state(), app.state(), None, Some(vec![]))?;
     let j = json::parse(&r)?;
     let mine = |t: &&Json| strategy.map(|s| t.str("strategy") == Some(s)).unwrap_or(true);
     let trades: Vec<&Json> = j.arr("trades").iter().filter(mine).collect();

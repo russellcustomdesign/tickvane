@@ -14,6 +14,21 @@ export const TICK_SCHEMA = schemaJson as Schema;
 export const TICK_TYPES = TICK_SCHEMA.types;
 export const TICK_TABS = TICK_SCHEMA.tabs;
 
+/** «Фильтры» tab: one own condition on a market-analysis field. */
+export interface GateCond { f: string; op: ">" | "<"; v: number }
+/** The strategy's own conditions from its flt_conds text (broken text = none). */
+export function gateConds(v: unknown): GateCond[] {
+  if (typeof v !== "string" || !v.trim()) return [];
+  try { const a = JSON.parse(v) as GateCond[]; return Array.isArray(a) ? a.filter((c) => c && typeof c.f === "string" && (c.op === ">" || c.op === "<") && Number.isFinite(c.v)) : []; } catch { return []; }
+}
+/** Saved filter ids from flt_saved ("f1,f2"). */
+export function gateSaved(v: unknown): string[] { return typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : []; }
+/** Put (or with null remove) the condition on field `f`, keeping one per field. */
+export function setGateCond(list: GateCond[], f: string, c: GateCond | null): GateCond[] {
+  const rest = list.filter((x) => x.f !== f);
+  return c ? [...rest, c] : rest;
+}
+
 export const isTick = (x: unknown): x is TickDoc => !!x && typeof x === "object" && (x as { kind?: string }).kind === "tick";
 
 /** Parameters of a type (in table order). */

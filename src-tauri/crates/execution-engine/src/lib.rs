@@ -176,7 +176,11 @@ pub struct LogEntry { pub ts: i64, pub kind: String, pub product: String, pub de
 pub struct ClosedPosition { pub id: u64, pub product: String, pub qty: Decimal, pub entry: Decimal, pub exit: Decimal, pub realized: Decimal, pub opened_ms: i64, pub closed_ms: i64, pub reason: String, pub source: String, pub short: bool }
 
 /// Who an order acts for: "strategy:<id>" for a strategy's own orders, otherwise "manual".
-pub fn source_of(reason: &str) -> String { if reason.starts_with("strategy:") { reason.to_string() } else { "manual".to_string() } }
+/// Who opened it: "strategy:<id>", "grid:<grid>:<batch>" (a manual grid, owner 2026-11-26: grids have their own
+/// stops, merging and trailing, so their positions must be told apart) or "manual".
+pub fn source_of(reason: &str) -> String { if reason.starts_with("strategy:") || reason.starts_with("grid:") { reason.to_string() } else { "manual".to_string() } }
+/// A hand-placed order (plain or from a grid): goes through the risk checks and the duplicate guard.
+fn by_hand(reason: &str) -> bool { reason.is_empty() || reason.starts_with("grid:") }
 
 /// Average-cost position of one asset bought with a quote currency (spot).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,11 +348,11 @@ impl Engine {
         let kind_text = match req.kind { OrderKind::Market => "market".to_string(), OrderKind::Limit(p) => format!("limit {p}") };
         let what = format!("{} {} {}{}", req.side.as_str(), req.size.normalize(), kind_text, if req.reason.is_empty() { String::new() } else { format!(" ({})", req.reason) });
         self.set_clock(now_ms);
-        let r = if req.reason.is_empty() { self.risk_check(req, asks, bids, now_ms) } else { Ok(()) };
+        let r = if by_hand(&req.reason) { self.risk_check(req, asks, bids, now_ms) } else { Ok(()) };
         let r = r.and_then(|_| self.place_inner(req, asks, bids, now_ms));
         match r {
             Ok(id) => {
-                if req.reason.is_empty() { self.last_manual = Some((req.product.clone(), req.side, req.kind, req.size, now_ms)); }
+                if by_hand(&req.reason) { self.last_manual = Some((req.product.clone(), req.side, req.kind, req.size, now_ms)); }
                 let o = self.open.iter().chain(self.closed.iter().rev()).find(|o| o.id == id);
                 let fill = o.filter(|o| !o.filled.is_zero()).map(|o| format!(" → {} @ {}", o.filled, o.avg_price().unwrap_or(Decimal::ZERO))).unwrap_or_default();
                 let kind = match req.reason.as_str() { "tp" => "tp", "sl" => "sl", "panic" => "panic", "close" => "close", _ => "placed" };
@@ -529,6 +533,19 @@ impl Engine {
         let (product, tp_t, sl_t) = (p.product.clone(), p.tp.map(|x| x.to_string()).unwrap_or("—".into()), p.sl.map(|x| x.to_string()).unwrap_or("—".into()));
         let ts = self.now_or(0);
         self.note(ts, "tpsl", &product, format!("#{id} TP {tp_t} SL {sl_t}"));
+        self.version += 1;
+        Ok(())
+    }
+
+    /// Set or clear the take-profit / stop-loss an open entry order gives its position (fractions of the entry price:
+    /// 0.02 = 2 %). Used by the AI review of strategy orders (owner 2026-11-28).
+    pub fn set_order_tp_sl(&mut self, id: u64, tp_pct: Option<Option<Decimal>>, sl_pct: Option<Option<Decimal>>) -> Result<(), Reject> {
+        let o = self.open.iter_mut().find(|o| o.id == id).ok_or(Reject::UnknownOrder)?;
+        if let Some(v) = tp_pct { if v.map(|x| x <= Decimal::ZERO).unwrap_or(false) { return Err(Reject::BadPrice); } o.tp_pct = v; }
+        if let Some(v) = sl_pct { if v.map(|x| x <= Decimal::ZERO).unwrap_or(false) { return Err(Reject::BadPrice); } o.sl_pct = v; }
+        let (product, tp_t, sl_t) = (o.product.clone(), o.tp_pct.map(|x| x.to_string()).unwrap_or("—".into()), o.sl_pct.map(|x| x.to_string()).unwrap_or("—".into()));
+        let ts = self.now_or(0);
+        self.note(ts, "tpsl", &product, format!("#{id} TP {tp_t} SL {sl_t} (order)"));
         self.version += 1;
         Ok(())
     }

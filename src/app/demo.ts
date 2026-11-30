@@ -33,14 +33,18 @@ export interface DemoState {
 export interface DemoLog { ts: number; kind: string; product: string; detail: string }
 export interface DemoRisk { max_order_quote: string | null; max_daily_loss: string | null; max_positions: number | null; dup_ms: number; day_offset_min: number }
 export interface CloudOrder { id: number; product: string; side: "buy" | "sell"; price: string; trigger: string; back: string; size: string; source: string; created: number; expires: number | null; live: number | null; sent: number }
-export interface CloudArgs { product: string; side: "buy" | "sell"; price: string; trigger: string; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null; expiresMin?: number | null }
+export interface CloudArgs { product: string; side: "buy" | "sell"; price: string; trigger: string; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null; expiresMin?: number | null;
+  /** a grid's tag "grid:<n>:<batch>" */
+  reason?: string | null }
 /** Futures positions also carry: short, lev, margin (USD held), contract (size of one contract), liq (liquidation price). */
 export interface DemoPosition { id: number; product: string; qty: string; cost: string; entry: string | null; tp: string | null; sl: string | null; realized: string; opened: number; source?: string;
   short?: boolean; lev?: number; margin?: string; contract?: string; liq?: string | null }
 export interface DemoClosedPosition { id: number; product: string; qty: string; entry: string; exit: string; realized: string; opened: number; closed: number; reason: string; source?: string; short?: boolean }
 export interface PlaceArgs { product: string; side: "buy" | "sell"; kind: "market" | "limit"; price: string | null; size: string; baseInc: string; quoteInc: string; tpPct?: string | null; slPct?: string | null;
   /** futures: leverage and the size of one contract (size is then in contracts) */
-  leverage?: number | null; contract?: string | null }
+  leverage?: number | null; contract?: string | null;
+  /** a grid's tag "grid:<n>:<batch>" (its positions get their own stops, merging and trailing) */
+  reason?: string | null }
 
 const parse = (raw: string) => JSON.parse(raw) as DemoState;
 
@@ -59,7 +63,7 @@ export const demoApi = {
   setRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => invoke<string>("demo_set_risk", { ...r }).then(parse),
   setMerge: (on: boolean) => invoke<string>("demo_set_merge", { on }).then(parse),
   panic: (product: string, baseInc: string, quoteInc: string) => invoke<string>("demo_panic", { product, baseInc, quoteInc }).then(parse),
-  cloudAdd: (a: CloudArgs) => invoke<string>("demo_cloud_add", { tpPct: null, slPct: null, expiresMin: null, ...a }).then(parse),
+  cloudAdd: (a: CloudArgs) => invoke<string>("demo_cloud_add", { tpPct: null, slPct: null, expiresMin: null, reason: null, ...a }).then(parse),
   cloudCancel: (id: number) => invoke<string>("demo_cloud_cancel", { id }).then(parse),
 };
 
@@ -114,7 +118,9 @@ export const storageApi = {
   clean: (what: string, olderDays?: number) => invoke<string>("storage_clean", { what, olderDays: olderDays ?? null }).then((r) => JSON.parse(r) as { freed: number; removed: number; skipped: number }),
 };
 
-/** "manual" | "strategy:<id>" → short label for tables. */
-export function sourceLabel(src: string | undefined, manual: string): string {
-  return !src || src === "manual" ? manual : `⚙ ${src.slice(9)}`;
+/** "manual" | "strategy:<id>" | "grid:<n>:<batch>" → short label for tables. */
+export function sourceLabel(src: string | undefined, manual: string, grid = "▦"): string {
+  if (!src || src === "manual") return manual;
+  const g = /^grid:(\d+):/.exec(src);
+  return g ? `${grid} ${g[1]}` : `⚙ ${src.slice(9)}`;
 }

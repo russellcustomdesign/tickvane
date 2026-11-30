@@ -10,6 +10,7 @@
 //! - Subscribe within 5 s of connecting; subscribe to `heartbeats` so idle channels stay open.
 
 pub mod json;
+pub mod auth;
 pub mod rest;
 pub mod time;
 

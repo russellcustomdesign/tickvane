@@ -25,13 +25,27 @@ pub struct RecState {
     /// Favourite pairs' trades are recorded in the background (even with recording off) — the tick chart's history.
     fav_on: AtomicBool,
     fav: Mutex<BTreeSet<String>>,
+    /// Pairs passing the market-analysis filters (the scanner's watched pairs) are recorded too — history the AI
+    /// studies (owner 2026-11-25: «сохранение графиков тиковых, чтобы модель могла обучатся»).
+    filters_on: AtomicBool,
 }
 
 impl RecState {
     pub fn new(app: &AppHandle) -> RecState {
         let rec = app.path().config_dir().ok().map(|d| TradeRecorder::new(d.join("Tickvane").join("recordings")));
-        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0), fav_on: AtomicBool::new(true), fav: Mutex::new(BTreeSet::new()) }
+        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0), fav_on: AtomicBool::new(true), fav: Mutex::new(BTreeSet::new()), filters_on: AtomicBool::new(false) }
     }
+}
+
+/// Record the scanner's watched pairs (passing a filter) or not.
+#[tauri::command]
+pub fn record_filters(st: State<'_, RecState>, on: bool) { st.filters_on.store(on, Ordering::Relaxed); }
+
+/// Trades the scanner sees for a pair that passes a filter: recorded when that is switched on.
+pub fn scan_trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
+    let Some(st) = app.try_state::<RecState>() else { return };
+    if !st.filters_on.load(Ordering::Relaxed) || st.on.load(Ordering::Relaxed) || is_fav(&st, product) { return; }
+    write(&st, product, trades);
 }
 
 /// Called with every batch of new trades (open pair and background pairs).
@@ -39,6 +53,11 @@ pub fn trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
     let Some(st) = app.try_state::<RecState>() else { return };
     if trades.is_empty() { return; }
     if !st.on.load(Ordering::Relaxed) && !is_fav(&st, product) { return; }
+    write(&st, product, trades);
+}
+
+fn write(st: &RecState, product: &str, trades: &[TradeEvent]) {
+    if trades.is_empty() { return; }
     let Ok(mut g) = st.rec.lock() else { return };
     let Some(r) = g.as_mut() else { return };
     for t in trades {

@@ -97,7 +97,8 @@ impl MaxTrades {
 }
 
 /// Timeframes of the table: 1m, 5m, 15m, 1h, 4h, 1d (ms) and how many candles each keeps.
-pub const TFS: [(i64, usize); 6] = [(60_000, 300), (300_000, 100), (900_000, 40), (3_600_000, 100), (14_400_000, 40), (86_400_000, 40)];
+/// 15 m, 1 h and 4 h keep enough candles for the pattern zones (owner 2026-11-28).
+pub const TFS: [(i64, usize); 6] = [(60_000, 300), (300_000, 100), (900_000, 200), (3_600_000, 300), (14_400_000, 80), (86_400_000, 40)];
 
 /// One pair's candles on every timeframe, seeded from the venue and then built from live trades.
 #[derive(Debug, Clone, Default)]
@@ -216,9 +217,9 @@ pub fn parse_filters(text: &str) -> Result<Vec<Filter>, String> {
     let j = crate::json::parse(text)?;
     let crate::json::Json::Arr(items) = j else { return Err("not a list".into()) };
     let mut out = vec![];
-    for it in items.iter().take(50) {
+    for it in items.iter().take(300) {
         let (Some(id), Some(name)) = (it.str("id"), it.str("name")) else { continue };
-        if id.is_empty() || id.len() > 40 || name.trim().is_empty() || name.len() > 80 { continue; }
+        if id.is_empty() || id.len() > 40 || name.trim().is_empty() || name.chars().count() > 80 { continue; }
         let conds: Vec<Cond> = it.arr("conds").iter().take(20).filter_map(|c| {
             let field = c.str("f")?;
             if !is_field(field) { return None; }
@@ -257,10 +258,26 @@ pub fn filters_json(fs: &[Filter]) -> String {
 /// level with the most volume over 4 hours, %; corr1h beta1h — correlation and beta of 1-minute returns with BTC
 /// over 60 minutes; rs1h — 1-hour change minus BTC's, %; brd1h — share of the market's pairs up over 1 hour, %;
 /// fund — futures funding rate, %; basis — futures price vs the spot price of the same coin, %; oi — open interest
-/// (quote currency); oi1h — open interest change over 1 hour, %.
-pub const EXT_FIELDS: [&str; 27] = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m",
+/// (quote currency); oi1h — open interest change over 1 hour, %; dep05b dep05a — money in the live book within
+/// ±0.5 % of the mid (bids / asks), bimb1 — book imbalance within ±1 % ((bids − asks) ÷ both, %): only for the pairs
+/// whose book the scanner keeps (the pairs of the owner's filters, up to 30), else unknown.
+///
+/// Patterns (owner 2026-11-28, from the 15 m, 1 h and 4 h candles of every pair, crate::patterns::summarize):
+/// zsup zres — distance from the price to the nearest strong zone (score ≥ 60) below / above, %; zsups zress — that
+/// zone's score 0–100; zin — the score of the zone the price is inside (0 = none); pfig — the strongest figure:
+/// +score bullish, −score bearish, 0 none; pbrk — the strongest breakout now (+ up, − down); pcnt — zones within ±3 %.
+pub const EXT_FIELDS: [&str; EXT_N] = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m",
     "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h",
-    "fund", "basis", "oi", "oi1h"];
+    "fund", "basis", "oi", "oi1h", "dep05b", "dep05a", "bimb1",
+    "zsup", "zres", "zsups", "zress", "zin", "pfig", "pbrk", "pcnt", "btc1h", "btc4h"];
+pub const EXT_N: usize = 40;
+
+/// Coins pegged to a currency (owner 2026-11-29: «убрать вообще торговлю стейблов» — their price barely moves, a
+/// trade cannot even pay its fees). By the base coin of a pair like "USDT-USD".
+pub const STABLES: &[&str] = &["USDT", "USDC", "DAI", "PYUSD", "FDUSD", "TUSD", "USDS", "USDE", "GUSD", "USDP", "PAX", "BUSD",
+    "RLUSD", "USD1", "USDG", "AUSD", "LUSD", "FRAX", "GHO", "CRVUSD", "SUSD", "USDD", "EURC", "EURT", "EUROC", "EURA", "XSGD", "GYEN", "BIDR"];
+/// Is this pair's coin a stablecoin?
+pub fn is_stable(pair: &str) -> bool { pair.split('-').next().is_some_and(|b| STABLES.iter().any(|s| s.eq_ignore_ascii_case(b))) }
 
 /// A field a filter may test (the table's fields and the extra ones).
 pub fn is_field(f: &str) -> bool { FIELDS.contains(&f) || EXT_FIELDS.contains(&f) }
@@ -271,8 +288,9 @@ const BUCKET_MS: i64 = 10_000;
 const FLOW_KEEP: i64 = 4 * 3_600_000;
 
 /// Extra values of one pair (None: not known yet).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Ext { pub vals: [Option<f64>; 27] }
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ext { pub vals: [Option<f64>; EXT_N] }
+impl Default for Ext { fn default() -> Ext { Ext { vals: [None; EXT_N] } } }
 impl Ext {
     pub fn get(&self, field: &str) -> Option<f64> { EXT_FIELDS.iter().position(|f| *f == field).and_then(|i| self.vals[i]) }
     pub fn set(&mut self, field: &str, v: Option<f64>) { if let Some(i) = EXT_FIELDS.iter().position(|f| *f == field) { self.vals[i] = v.filter(|x| x.is_finite()); } }
@@ -282,9 +300,11 @@ impl Ext {
 #[derive(Debug, Clone, Default)]
 pub struct Flow { b: VecDeque<(i64, f64, f64, u32, f64)>, last_px: f64, last_buy: bool, pub since: i64 }
 impl Flow {
-    pub fn on_trade(&mut self, ts: i64, px: f64, qty: f64) {
+    pub fn on_trade(&mut self, ts: i64, px: f64, qty: f64) { self.on_trade_side(ts, px, qty, None) }
+    /// A trade with its side when known (from the live book: at the ask or above = a market buy); None = tick rule.
+    pub fn on_trade_side(&mut self, ts: i64, px: f64, qty: f64, side: Option<bool>) {
         if !(px > 0.0 && qty > 0.0) { return; }
-        let buy = if px > self.last_px { true } else if px < self.last_px { false } else { self.last_buy };
+        let buy = side.unwrap_or(if px > self.last_px { true } else if px < self.last_px { false } else { self.last_buy });
         self.last_px = px; self.last_buy = buy;
         if self.since == 0 { self.since = ts; }
         let k = ts.div_euclid(BUCKET_MS);
@@ -327,10 +347,11 @@ impl SpreadTrack {
 /// Futures numbers from the product list: funding rate (fraction per period), open interest (contracts) and its
 /// readings over the last hours (ms, open interest in quote currency).
 #[derive(Debug, Clone, Default)]
-pub struct FutInfo { pub funding: Option<f64>, pub contract: f64, pub oi_hist: VecDeque<(i64, f64)> }
+pub struct FutInfo { pub funding: Option<f64>, pub contract: f64, pub oi_hist: VecDeque<(i64, f64)>, /** price at the last list reading */ pub px: f64 }
 impl FutInfo {
     pub fn on_list(&mut self, now: i64, funding: Option<f64>, oi_contracts: Option<f64>, contract: f64, px: f64) {
         self.funding = funding; self.contract = contract;
+        if px > 0.0 { self.px = px; }
         if let Some(oi) = oi_contracts.filter(|x| *x >= 0.0) {
             if px > 0.0 { self.oi_hist.push_back((now, oi * contract * px)); }
         }
@@ -410,7 +431,13 @@ pub fn corr_beta(a: &[C], m: &[C], now: i64, minutes: i64) -> Option<(f64, f64)>
 }
 
 /// Everything known about the market around one pair, for `ext`.
-pub struct Around<'a> { pub btc: Option<&'a LiveSeries>, pub breadth: Option<f64>, pub spread: Option<&'a SpreadTrack>, pub fut: Option<&'a FutInfo>, pub spot_px: Option<f64> }
+pub struct Around<'a> { pub btc: Option<&'a LiveSeries>, pub breadth: Option<f64>, pub spread: Option<&'a SpreadTrack>, pub fut: Option<&'a FutInfo>, pub spot_px: Option<f64>,
+    /// a spot pair: the price of the coin's futures contract (its funding / open interest are in `fut`), for the basis
+    pub fut_px: Option<f64>,
+    /// live book money within ±0.5 % and ±1 % of the mid: [bids 0.5, asks 0.5, bids 1, asks 1]
+    pub depth: Option<[f64; 4]>,
+    /// the pair's zones and figures (computed in the background, may be missing)
+    pub pats: Option<&'a crate::patterns::PatSum> }
 
 /// The extra values of one pair.
 pub fn ext(s: &LiveSeries, flow: Option<&Flow>, around: &Around, now: i64) -> Ext {
@@ -442,14 +469,34 @@ pub fn ext(s: &LiveSeries, flow: Option<&Flow>, around: &Around, now: i64) -> Ex
     if let Some(b) = around.btc {
         if let Some((c, beta)) = corr_beta(&one, &b.closed(0, now), now, 60) { e.set("corr1h", Some(c)); e.set("beta1h", Some(beta)); }
         let bo = b.closed(0, now);
-        e.set("rs1h", match (c1h, change_pct(&bo, b.last_px, now, 60)) { (Some(a), Some(m)) => Some(a - m), _ => None });
+        let b1h = change_pct(&bo, b.last_px, now, 60);
+        e.set("rs1h", match (c1h, b1h) { (Some(a), Some(m)) => Some(a - m), _ => None });
+        // the market (BTC) now: 1 h and 4 h change, % (owner 2026-11-29: strategies by market regime)
+        e.set("btc1h", b1h);
+        e.set("btc4h", change_pct(&bo, b.last_px, now, 240));
     }
     e.set("brd1h", around.breadth);
+    if let Some(d) = around.depth {
+        e.set("dep05b", Some(d[0])); e.set("dep05a", Some(d[1]));
+        e.set("bimb1", if d[2] + d[3] > 0.0 { Some((d[2] - d[3]) / (d[2] + d[3]) * 100.0) } else { None });
+    }
     if let Some(f) = around.fut {
         e.set("fund", f.funding.map(|x| x * 100.0));
         e.set("oi", f.oi());
         e.set("oi1h", f.oi_1h(now));
-        e.set("basis", around.spot_px.filter(|x| *x > 0.0 && px > 0.0).map(|sp| (px / sp - 1.0) * 100.0));
+        e.set("basis", match around.fut_px {
+            // a spot pair: its coin's futures price against this price
+            Some(fp) => (fp > 0.0 && px > 0.0).then(|| (fp / px - 1.0) * 100.0),
+            None => around.spot_px.filter(|x| *x > 0.0 && px > 0.0).map(|sp| (px / sp - 1.0) * 100.0),
+        });
+    }
+    if let Some(p) = around.pats.filter(|_| px > 0.0) {
+        let (sup, res) = (p.nearest(px, true), p.nearest(px, false));
+        e.set("zsup", sup.map(|x| x.0)); e.set("zsups", Some(sup.map(|x| x.1 as f64).unwrap_or(0.0)));
+        e.set("zres", res.map(|x| x.0)); e.set("zress", Some(res.map(|x| x.1 as f64).unwrap_or(0.0)));
+        e.set("zin", Some(p.inside(px) as f64));
+        e.set("pfig", Some(p.fig)); e.set("pbrk", Some(p.brk));
+        e.set("pcnt", Some(p.near_count(px, 3.0) as f64));
     }
     e
 }

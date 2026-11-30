@@ -112,7 +112,7 @@ pub fn demo_state(st: State<'_, DemoState>) -> Result<String, String> {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product: String, side: String, kind: String, price: Option<String>, size: String, base_inc: String, quote_inc: String,
-    tp_pct: Option<String>, sl_pct: Option<String>, leverage: Option<u32>, contract: Option<String>) -> Result<String, String> {
+    tp_pct: Option<String>, sl_pct: Option<String>, leverage: Option<u32>, contract: Option<String>, reason: Option<String>) -> Result<String, String> {
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
     let side = OrderSide::parse(&side).ok_or("bad_side")?;
     let kind = match kind.as_str() {
@@ -124,6 +124,7 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     let pct = |v: &Option<String>| -> Result<Option<Decimal>, String> { match v.as_deref().map(str::trim) { None | Some("") => Ok(None), Some(x) => Decimal::parse(x).map(Some).map_err(|_| "bad_price".to_string()) } };
     req.tp_pct = pct(&tp_pct)?;
     req.sl_pct = pct(&sl_pct)?;
+    req.reason = grid_tag(reason);
     // futures: contracts with leverage (long or short); spot never takes these terms
     if adapter_coinbase_public::is_futures(&product) {
         let lev = leverage.filter(|l| (1..=execution_engine::futures::MAX_LEV).contains(l)).ok_or("bad_leverage")?;
@@ -139,6 +140,11 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
 }
 
 type Levels = Vec<(Decimal, Decimal)>;
+
+/// The only reason the window may set on a hand-placed order: a grid tag "grid:<grid>:<batch>" (letters, digits, - _ :).
+fn grid_tag(r: Option<String>) -> String {
+    r.filter(|x| x.starts_with("grid:") && x.len() <= 40 && x.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))).unwrap_or_default()
+}
 
 /// Live book of `product` if it is the pair open in the window.
 fn live_book(feed: &FeedState, product: &str) -> Result<(Levels, Levels), String> {
@@ -263,7 +269,7 @@ pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn demo_cloud_add(st: State<'_, DemoState>, product: String, side: String, price: String, trigger: String, size: String, base_inc: String, quote_inc: String,
-    tp_pct: Option<String>, sl_pct: Option<String>, expires_min: Option<u32>) -> Result<String, String> {
+    tp_pct: Option<String>, sl_pct: Option<String>, expires_min: Option<u32>, reason: Option<String>) -> Result<String, String> {
     // cloud (trigger) orders keep spot terms only: a futures grid goes straight into the book
     if adapter_coinbase_public::is_futures(&product) { return Err("futures_cloud".into()); }
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
@@ -271,7 +277,7 @@ pub fn demo_cloud_add(st: State<'_, DemoState>, product: String, side: String, p
     let now = st.now();
     let r = execution_engine::cloud::CloudRequest { product: product.clone(), side: OrderSide::parse(&side).ok_or("bad_side")?, price: dec(&price, "bad_price")?, trigger: dec(&trigger, "bad_trigger")?,
         size: dec(&size, "size_too_small")?, base_increment: dec(&base_inc, "bad_product")?, quote_increment: dec(&quote_inc, "bad_product")?, tp_pct: pct(&tp_pct)?, sl_pct: pct(&sl_pct)?,
-        reason: String::new(), expires_ms: expires_min.filter(|m| *m > 0).map(|m| now + m as i64 * 60_000) };
+        reason: grid_tag(reason), expires_ms: expires_min.filter(|m| *m > 0).map(|m| now + m as i64 * 60_000) };
     if let Ok(mut m) = st.incs.lock() { m.insert(product, (r.base_increment, r.quote_increment)); }
     let mut e = st.active().lock().map_err(|_| "busy")?;
     e.add_cloud(&r, now).map_err(|x| x.code().to_string())?;

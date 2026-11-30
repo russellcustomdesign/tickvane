@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n.tsx";
-import { ALL_FILTER_FIELDS, COL_GROUPS, compact, EXT_FIELDS, extText, marketFor, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanMarket, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
+import { ALL_FILTER_FIELDS, COL_GROUPS, compact, EXT_FIELDS, extText, hintKey, marketFor, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanMarket, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
 
 interface Props { onClose: () => void; onOpenPair: (p: string) => void; timeZone: string }
 
@@ -87,6 +87,20 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
     if (!x) return <td key={`t${i}`} className="r muted">—</td>;
     return <td key={`t${i}`} className={`r mono small ${x.d > 0 ? "up" : x.d < 0 ? "down" : "muted"}`} title={t("scan.trend_hint", { chg: x.c.toFixed(2), w: x.w.toFixed(2) })}>{trendLabel(x, t)}</td>;
   };
+  // «Паттерны» (owner 2026-11-28): nearest strong support ▼ and resistance ▲ (distance %, score), figure and breakout
+  const xv = (r: ScanRow, f: string) => r.x?.[(EXT_FIELDS as readonly string[]).indexOf(f)] ?? null;
+  const patCell = (r: ScanRow) => {
+    const sup = xv(r, "zsup"), res = xv(r, "zres"), fig = xv(r, "pfig"), brk = xv(r, "pbrk");
+    if (sup == null && res == null && fig == null) return <td key="pat" className="r mono small muted scan-pat">—</td>;
+    const parts: string[] = [];
+    if (sup != null) parts.push(`▼${sup.toLocaleString(locale, { maximumFractionDigits: 1 })}% (${Math.round(xv(r, "zsups") ?? 0)})`);
+    if (res != null) parts.push(`▲${res.toLocaleString(locale, { maximumFractionDigits: 1 })}% (${Math.round(xv(r, "zress") ?? 0)})`);
+    if (brk) parts.push(`${t("scan.c.pbrk")} ${brk > 0 ? "+" : ""}${Math.round(brk)}`);
+    else if (fig) parts.push(`${t("scan.c.pfig")} ${fig > 0 ? "+" : ""}${Math.round(fig)}`);
+    const bias = brk || fig || 0;
+    return <td key="pat" className={`small mono scan-pat ${bias > 0 ? "up" : bias < 0 ? "down" : ""}`} title={t("scan.h.pat")}>{parts.join(" · ")}</td>;
+  };
+
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal market-analysis" role="dialog" aria-modal="true" aria-label={t("scan.title")}>
@@ -107,7 +121,7 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
           {chosen && <button type="button" className="ghost small scan-filter-edit" onClick={() => edit(chosen)}>✎ {t("scan.f.edit")}</button>}
           <label className="small muted">{t("scan.cols")}
             <select name="scan-cols" value={cols} onChange={(e) => setCols(e.target.value)}>
-              {["base", "flow", "vol", "link", "fut"].map((g) => <option key={g} value={g}>{t(`scan.cols.${g}`)}</option>)}
+              {["base", "flow", "vol", "link", "fut", "book", "pat"].map((g) => <option key={g} value={g}>{t(`scan.cols.${g}`)}</option>)}
             </select>
           </label>
           <button type="button" className="primary small scan-refresh" onClick={refresh}>↻ {t("scan.refresh")}</button>
@@ -143,6 +157,7 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
                 </select>
                 <input className={`scan-cond-v ${Number.isFinite(parseAmount(vals[i] ?? "")) ? "" : "bad"}`} inputMode="decimal" value={vals[i] ?? ""} placeholder={c.f.startsWith("tr") ? "30" : "1m"}
                   onChange={(e) => setVals(vals.map((v, k) => (k === i ? e.target.value : v)))} />
+                <span className="muted small scan-cond-hint" title={t(hintKey(c.f))}>ⓘ {t(hintKey(c.f)).slice(0, 110)}{t(hintKey(c.f)).length > 110 ? "…" : ""}</span>
                 <button type="button" className="ghost small" aria-label={t("scan.f.remove")} onClick={() => { setDraft({ ...draft, conds: draft.conds.filter((_, k) => k !== i) }); setVals(vals.filter((_, k) => k !== i)); }}>×</button>
               </div>
             ))}
@@ -161,9 +176,11 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
             <thead>
               <tr>
                 <th className="sortable" onClick={() => setSort({ key: "id", dir: sort.key === "id" && sort.dir === "asc" ? "desc" : "asc" })}>{t("scan.col.pair")}</th>
-                {head("price", t("scan.col.price"))}{head("chg", "24h %")}
-                {head("vol24", "24H vol")}
-                {cols === "base" && <>{head("vol4h", "4H vol")}{head("vol5m", "5m vol")}{head("vol1m", "1m vol")}
+                {head("price", t("scan.col.price"), t("scan.h.price"))}{head("chg", "24h %", t("scan.h.chg24"))}
+                {head("vol24", "24H vol", t("scan.h.vol24"))}
+                {cols === "base" && head("zsup", t("scan.col.pat"), t("scan.h.pat"))}
+                {quote === "FUT" && cols === "base" && head("cv", t("scan.c.cv"), t("scan.h.cv"))}
+                {cols === "base" && <>{head("vol4h", "4H vol", t("scan.h.vol24"))}{head("vol5m", "5m vol", t("scan.h.vol5m"))}{head("vol1m", "1m vol", t("scan.h.vol5m"))}
                 {MAXW.map((w, i) => head(`max${i}`, `${w} max`, t("scan.max_hint")))}
                 {TF.map((w, i) => head(`trend${i}`, `trend ${w === "1d" ? "24h" : w}`, t("scan.trend_col_hint")))}</>}
                 {extCols.map((f) => head(f, t(`scan.c.${f}`), t(`scan.h.${f}`)))}
@@ -176,6 +193,8 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
                   <td className="r mono">{r.price.toLocaleString(locale, { maximumSignificantDigits: 6 })}</td>
                   <td className={`r mono ${r.chg > 0 ? "up" : r.chg < 0 ? "down" : ""}`}>{r.chg.toFixed(2)}%</td>
                   <td className="r mono">{n(r.vol24)}</td>
+                  {cols === "base" && patCell(r)}
+                  {quote === "FUT" && cols === "base" && <td className="r mono scan-cv" title={t("scan.h.cv")}>{r.cv ? `${r.cv >= 100 ? Math.round(r.cv).toLocaleString(locale) : r.cv.toLocaleString(locale, { maximumFractionDigits: 2 })} $` : "—"}</td>}
                   {cols === "base" && <><td className="r mono">{n(r.vol4h)}</td><td className="r mono">{n(r.vol5m)}</td><td className="r mono">{n(r.vol1m)}</td>
                   {MAXW.map((_, i) => maxCell(r, i))}
                   {TF.map((_, i) => trendCell(r, i))}</>}

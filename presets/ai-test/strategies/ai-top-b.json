@@ -1,0 +1,33 @@
+{
+ "kind": "tick",
+ "v": 1,
+ "id": "ai-top-b",
+ "type": "top",
+ "name": "ИИ (свинг 1–24ч): Топ рынка B — лидер при расширении волатильности",
+ "description": "[свинг 1–24ч, стоп по времени 240 мин] Волатильность растёт (15 мин против 4 ч >1,2) — тренд только начинается. Фильтр ai-top-b: vol24 > 1 000 000; atr5m > 0,4; sqz > 1,2. Цель 5 %, стоп 3 %: после комиссий (0,5 % лимитка, 0,9 % стоп по рынку) для нуля нужно ≥52 % прибыльных сделок. Тест: 10 $ на сделку, одна позиция. Работает, если за 1–3 дня ≥10 сделок и средний итог сделки после комиссий > 0. Лимиты убытка — общие, в настройках терминала.",
+ "p": {
+  "role": "trade",
+  "side": "long",
+  "pairs": "usd",
+  "order_size": 10,
+  "max_active": 1,
+  "one_per_pair": true,
+  "pair_busy": true,
+  "next_detect_s": 900,
+  "buy_type": "limit",
+  "price_down_s": 0,
+  "orders_count": 1,
+  "top_delta_min": 4,
+  "top_same_direction": true,
+  "buy_offset": 0,
+  "auto_cancel_s": 30,
+  "sell_pct": 5,
+  "use_target": false,
+  "stop_pct": 3,
+  "trailing_pct": 1.5,
+  "trailing_from": 3.75,
+  "time_stop_s": 14400,
+  "flt_saved": "ai-top-b",
+  "flt_cancel": true
+ }
+}

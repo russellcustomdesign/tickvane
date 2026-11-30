@@ -11,20 +11,21 @@ window.__invokes = [];
 // tiny demo engine for UI tests (the real one is Rust, see execution-engine tests)
 const demo = { clouds: [], nextCloud: 1, log: [{ ts: 1795376000000, kind: "signal", product: "ETH-USD", detail: "drop|pct=2.31;from=3070" }, { ts: 1795376100000, kind: "signal", product: "BTC-USD", detail: "volume" }], risk: { max_order_quote: null, max_daily_loss: null, max_positions: null, dup_ms: 700, day_offset_min: -300 }, usd: 10000, btc: 0, open: [], fills: [], closed: [], next: 1, version: 0, pos: [], posClosed: [], nextPos: 1, merge: false };
 const ord = (o, status) => ({ id: o.id, product: "BTC-USD", side: o.side, type: o.type, price: o.price === null ? null : String(o.price), size: String(o.size), filled: status === "filled" ? String(o.size) : "0", avg: status === "filled" ? String(o.price ?? 60720) : null, fees: "0", status, ts: 1795377000000 });
-const closePos = (p, reason) => { demo.pos = demo.pos.filter((x) => x !== p); demo.btc -= p.qty; demo.usd += p.qty * 60719 * 0.991; demo.posClosed.unshift({ id: p.id, product: "BTC-USD", qty: String(p.qty), entry: String(p.entry), exit: "60719", realized: (p.qty * 60719 * 0.991 - p.qty * p.entry * 1.009).toFixed(2), opened: 1795377000000, closed: 1795377060000, reason }); };
+const closePos = (p, reason) => { demo.pos = demo.pos.filter((x) => x !== p); demo.btc -= p.qty; demo.usd += p.qty * 60719 * 0.991; demo.posClosed.unshift({ id: p.id, product: "BTC-USD", qty: String(p.qty), entry: String(p.entry), exit: "60719", realized: (p.qty * 60719 * 0.991 - p.qty * p.entry * 1.009).toFixed(2), opened: p.at ?? 1795377000000, closed: (p.at ?? 1795377000000) + 45000, reason }); };
 const demoJson = () => JSON.stringify({ v: 1, start: { asset: "USD", amount: "10000" }, fees: { maker: "0.005", taker: "0.009" },
   balances: [{ asset: "BTC", total: String(demo.btc), available: String(demo.btc) }, { asset: "USD", total: demo.usd.toFixed(2), available: demo.usd.toFixed(2) }],
   positions: [{ product: "BTC-USD", qty: String(demo.btc), cost: (demo.btc * 60720).toFixed(2), realized: "1.25" }],
-  open_positions: demo.pos.map((p) => ({ id: p.id, product: "BTC-USD", qty: String(p.qty), cost: (p.qty * p.entry * 1.009).toFixed(2), entry: String(p.entry), tp: p.tp === null ? null : String(p.tp), sl: p.sl === null ? null : String(p.sl), realized: "0", opened: 1795377000000, source: p.id === 1 ? "manual" : "strategy:rsi_rebound" })),
+  open_positions: demo.pos.map((p) => ({ id: p.id, product: "BTC-USD", qty: String(p.qty), cost: (p.qty * p.entry * 1.009).toFixed(2), entry: String(p.entry), tp: p.tp === null ? null : String(p.tp), sl: p.sl === null ? null : String(p.sl), realized: "0", opened: p.at ?? 1795377000000, source: p.id === 1 ? "manual" : "strategy:rsi_rebound" })),
   closed_positions: demo.posClosed, merge_positions: demo.merge, log: [...demo.log].reverse(), marks: { "ETH-USD": "3012.5" }, risk: demo.risk, realized_today: "-1.25", loss_blocked: false,
   open: demo.open.map((o) => ord(o, "open")), closed: demo.closed, fills: demo.fills, version: demo.version, clouds: demo.clouds, venue_max_open: 450 });
 // filters on the mock table (the real ones are evaluated in strategy_core::scan)
-const EXT = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h", "fund", "basis", "oi", "oi1h"];
+const EXT = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h", "fund", "basis", "oi", "oi1h", "dep05b", "dep05a", "bimb1", "zsup", "zres", "zsups", "zress", "zin", "pfig", "pbrk", "pcnt"];
 // extra metrics of a mock row: BTC absorbs buys (+48), ETH sells off, SOL quiet; futures carry funding / basis / OI
 const extRow = (id, i) => EXT.map((f) => ({ chg1m: 0.05, chg5m: [0.1, -0.8, 0.02][i], chg1h: [0.4, -1.2, 0.1][i], dlt1m: [52000, -31000, 900][i], dlt5m: [410000, -260000, 3000][i], dlt1h: [1.2e6, -9e5, 2e4][i], dlt4h: [3.1e6, -1.4e6, 5e4][i],
   bsh1m: [72, 31, 51][i], bsh5m: [74, 30, 52][i], abs5m: [48, 0, 0][i], whl5m: [61, 40, 3][i], tps1m: [14.2, 6.1, 0.4][i], spr: [0.002, 0.004, 0.06][i], sprx: [1, 1.1, 2.4][i], atr5m: [0.18, 0.35, 0.6][i], rv1h: [0.05, 0.09, 0.2][i],
   sqz: [0.4, 1.3, 0.9][i], vwap: [0.3, -1.1, 0.2][i], poc: [0.1, -0.6, 0.05][i], corr1h: id.startsWith("BTC") || id.startsWith("BIP") ? null : [null, 0.82, 0.41][i], beta1h: [null, 1.6, 0.7][i], rs1h: [null, -1.6, -0.3][i], brd1h: 35,
-  fund: id.endsWith("-CDE") ? [0.0012, -0.003, 0.001][i] : null, basis: id.endsWith("-CDE") ? [0.05, -0.08, 0.02][i] : null, oi: id.endsWith("-CDE") ? [2.1e8, 4e7, 3e6][i] : null, oi1h: id.endsWith("-CDE") ? [3.5, -2, 0.4][i] : null }[f] ?? null));
+  fund: id.endsWith("-CDE") ? [0.0012, -0.003, 0.001][i] : null, basis: id.endsWith("-CDE") ? [0.05, -0.08, 0.02][i] : null, oi: id.endsWith("-CDE") ? [2.1e8, 4e7, 3e6][i] : null, oi1h: id.endsWith("-CDE") ? [3.5, -2, 0.4][i] : null,
+  zsup: [0.42, 2.8, null][i], zres: [1.9, 0.6, 3.4][i], zsups: [85, 70, 0][i], zress: [70, 90, 65][i], zin: [0, 0, 60][i], pfig: [72, -65, 0][i], pbrk: [0, -70, 0][i], pcnt: [4, 2, 1][i] }[f] ?? null));
 function scanPass(rows, q) {
   const val = (r, f) => {
     const tf = ["tr1m", "tr5m", "tr15m", "tr1h", "tr4h", "tr1d"].indexOf(f);
@@ -54,6 +55,7 @@ export async function invoke(cmd, args) {
   // futures: the real engine margins and shorts; the mock remembers what was sent
   if (cmd === "demo_place" && String(args.product).endsWith("-CDE")) { window.__futPlace = args; if (!(+args.size > 0)) throw "size_too_small"; return demoJson(); }
   if (cmd === "demo_place") {
+    window.__placed = [...(window.__placed ?? []), args];
     const size = +args.size, price = args.kind === "limit" ? +args.price : 60720;
     if (demo.risk.max_order_quote && size * price > +demo.risk.max_order_quote) { demo.log.push({ ts: 1795377000000, kind: "rejected", product: "BTC-USD", detail: `${args.side} ${size}: risk_order_size` }); throw "risk_order_size"; }
     demo.log.push({ ts: 1795377000000, kind: "placed", product: "BTC-USD", detail: `#${demo.next} ${args.side} ${size} ${args.kind}` });
@@ -64,7 +66,7 @@ export async function invoke(cmd, args) {
       if (args.side === "buy") {
         demo.usd -= price * size * 1.009; demo.btc += size;
         const tp = args.tpPct ? +(price * (1 + +args.tpPct)).toFixed(2) : null, sl = args.slPct ? +(price * (1 - +args.slPct)).toFixed(2) : null;
-        if (demo.merge && demo.pos.length) demo.pos[0].qty += size; else demo.pos.push({ id: demo.nextPos++, qty: size, entry: price, tp, sl });
+        if (demo.merge && demo.pos.length) demo.pos[0].qty += size; else demo.pos.push({ id: demo.nextPos++, qty: size, entry: price, tp, sl, at: 1795377000000 + 20000 * demo.nextPos });
       } else { demo.usd += price * size * 0.991; demo.btc -= size; demo.pos = []; }
       demo.closed.unshift(ord(o, "filled"));
       demo.fills.unshift({ order_id: o.id, product: "BTC-USD", side: args.side, price: "60720", size: String(size), fee: (price * size * 0.009).toFixed(8), liquidity: "taker", ts: 1795377000000 });
@@ -127,21 +129,100 @@ export async function invoke(cmd, args) {
     const lines = d.lines.map((l, k) => ({ name: l.name, values: close.map((c, i) => (i < 14 ? null : d.price_scale ? c - 50 * (k + 1) : 50 + Math.sin(i / 7) * 20)) }));
     return JSON.stringify({ times, close, lines, warmup: 14 });
   }
+  if (cmd === "ai_presets_install") return JSON.stringify({ strategies: 172, changed: 172, filters: 97, retired: 86, retire: ["ai-drop-a"] });
   if (cmd === "strategy_list") return JSON.stringify(window.__strats ?? []);
-  if (cmd === "strategy_report") return JSON.stringify({ trades: [{ id: 1, strategy: "drop-1", product: "ETH-USD", qty: "0.01", entry: "3000", exit: "3060", pnl: "0.31", opened: 1795376000000, closed: 1795377000000, exit_reason: "tp", entry_reason: "drop|pct=2.31;from=3070" }], open: [] });
+  if (cmd === "report_delete") { window.__repDeleted = [...(window.__repDeleted ?? []), ...args.keys]; return args.keys.length; }
+  if (cmd === "report_deal") return "null";
+  if (cmd === "review_get" || cmd === "review_set") {
+    if (cmd === "review_set") window.__review = { mode: args.mode, every_s: args.everyS ?? (window.__review?.every_s ?? 120) };
+    const r = window.__review ?? { mode: "off", every_s: 120 };
+    return JSON.stringify({ ...r, last_at: 1795377500000, last_note: "3 / 1 / 1", busy: false });
+  }
+  if (cmd === "review_log") return JSON.stringify(args.product === "ETH-USD" ? [{ at: 1795376400000, key: "p1", product: "ETH-USD", strategy: "drop-1", mode: "act", action: "move", chance: 64, tp: null, sl: 1631.2, why: "покупатели вернулись, стоп в безубыток", refused: null, done: true }] : []);
+  if (cmd === "algo_limits_get" || cmd === "algo_limits_set") {
+    if (cmd === "algo_limits_set") window.__algoLimits = JSON.parse(args.limits);
+    return JSON.stringify({ limits: window.__algoLimits ?? { strat_day_loss: 0, strat_streak: 0, all_day_loss: 0, all_streak: 0, max_positions: 0 }, all_stop: "" });
+  }
+  if (cmd === "strategy_report") return JSON.stringify({ next: 100, trades: window.__repCleared || (args.from ?? 0) >= 100 ? [] : [{ id: 2, source: "", strategy: "", product: "BTC-USD", qty: "0.001", entry: "60000", exit: "59500", pnl: "-0.62", opened: 1795370000000, closed: 1795372000000, exit_reason: "sl", entry_reason: "", short: false, mfe: 0.2, mae: -0.9, in: { vol24: 1.2e9, dlt5m: -3000 }, out: {} }, { id: 1, strategy: "drop-1", product: "ETH-USD", qty: "0.01", entry: "3000", exit: "3060", pnl: "0.31", opened: 1795376000000, closed: 1795377000000, exit_reason: "tp", entry_reason: "drop|pct=2.31;from=3070",
+    mfe: 2.4, mae: -0.8, in: { vol24: 5.2e8, dlt5m: 125000, bsh5m: 58.2, vwap: -1.3, atr5m: 0.42, tr1h: 12.5 }, out: { vol24: 5.3e8, dlt5m: -20000, bsh5m: 47.1, vwap: 0.6, atr5m: 0.39, tr1h: 18 } }].filter((x) => !(window.__repDeleted ?? []).includes(`${x.id}-${x.closed}`)), open: [],
+    session: "2026-11-26_00-10-00", file: "C:\\Users\\me\\AppData\\Roaming\\Tickvane\\reports\\analysis\\2026-11-26_00-10-00.csv" });
+  if (cmd === "report_clear") { window.__repCleared = true; return "C:\\Users\\me\\AppData\\Roaming\\Tickvane\\reports\\analysis\\2026-11-26_01-00-00.csv"; }
+  if (cmd === "report_open_folder") return null;
+  if (cmd === "patterns_get") {
+    window.__patReq = args.req;
+    const kinds = new Set(args.req.flatMap((x) => x[2]));
+    const T0 = 1795376000, T1 = 1795377300;
+    const flat = (p, role) => ({ t1: T0, p1: p, t2: T1, p2: p, role });
+    const all = [
+      { kind: "sr", name: "support", tf: 900, score: 78, status: "ready", bias: 1, lines: [flat(60618, "support")], zone: [60612, 60624], target: null, stop: 60590, dist: -0.03, why: ["touches|n=3;p=60618", "age|bars=4", "vol|x=1.8"] },
+      { kind: "sr", name: "resistance", tf: 14400, score: 64, status: "ready", bias: -1, lines: [flat(60702, "resistance")], zone: [60696, 60708], target: null, stop: 60730, dist: 0.11, why: ["touches|n=2;p=60702", "age|bars=11", "vol|x=1.1"] },
+      { kind: "volume", name: "poc", tf: 900, score: 70, status: "ready", bias: 1, lines: [flat(60650, "poc")], zone: [60645, 60655], target: null, stop: null, dist: 0.03, why: ["poc|share=6.2", "bars|n=350"] },
+      { kind: "trend", name: "trend_up", tf: 3600, score: 61, status: "ready", bias: 1, lines: [{ t1: T0, p1: 60560, t2: T1, p2: 60640, role: "support" }], zone: null, target: null, stop: 60600, dist: 0.01, why: ["line|n=3;slope=0.004", "age|bars=2", "held"] },
+      { kind: "double", name: "double_bottom", tf: 900, score: 72, status: "forming", bias: 1, lines: [flat(60600, "support"), flat(60690, "neck")], zone: [60594, 60606], target: 60780, stop: 60585, dist: -0.05, why: ["double|a=60600;b=60603;neck=60690;h=90", "gap|bars=14", "vol|x=2.0"] },
+    ];
+    return JSON.stringify({ patterns: all.filter((p) => kinds.has(p.kind)), errors: [], at: Date.now() });
+  }
   if (cmd === "scan_open" || cmd === "scan_table" || cmd === "scan_refresh") {
     if (cmd === "scan_open") window.__scanQuote = args.quote;
     const q = window.__scanQuote ?? "USD";
     const tr = (a, d) => ({ a, d, c: a / 10, w: 1.2 });
     let ri = 0;
-    const row = (id, v, p) => ({ x: extRow(id, ri++), id, price: p, chg: -1.2, vol24: v, vol4h: v / 6, vol5m: v / 300, vol1m: v / 1500, max: [[5000, 12000], [50000, 100000], [80000, 120000], [150000, 400000]], span: 37,
+    const row = (id, v, p) => ({ x: extRow(id, ri++), cv: id.endsWith("-CDE") ? p * 0.01 : null, id, price: p, chg: -1.2, vol24: v, vol4h: v / 6, vol5m: v / 300, vol1m: v / 1500, max: [[5000, 12000], [50000, 100000], [80000, 120000], [150000, 400000]], span: 37,
       trends: [tr(-49.4, -1), tr(-12, -1), tr(4, 0), tr(22, 1), tr(31, 1), null], at: Date.now() });
     const rows = q === "FUT" ? [row("BIP-20DEC30-CDE", 9e8, 60010), row("ETP-20DEC30-CDE", 2.1e8, 1702), row("SLP-20DEC30-CDE", 4e7, 71.1)]
       : [row(`BTC-${q}`, 1.2e9, 60000), row(`ETH-${q}`, 4.4e8, 1700), row(`SOL-${q}`, 1.3e8, 71)];
     return JSON.stringify({ breadth: 35, quote: q, total: 3, done: 3, live: true, now: Date.now(), error: "", rows, filters: window.__scanFilters ?? [], pass: scanPass(rows, q) });
   }
   if (cmd === "scan_filters_save") { window.__scanFilters = JSON.parse(args.json); return invoke("scan_table", {}); }
+  if (cmd === "notify_get" || cmd === "notify_set" || cmd === "notify_test") {
+    const n = (window.__notify ??= { cfg: { toast: true, telegram: false, chat_id: "", cooldown_s: 300, tray_close: true }, token: null, sent: 0 });
+    if (cmd === "notify_set") { n.cfg = JSON.parse(args.config); if (args.token !== null && args.token !== undefined) n.token = args.token || null; }
+    if (cmd === "notify_test") return [n.cfg.toast ? "toast: ok" : "", n.cfg.telegram ? "telegram: ok" : ""].filter(Boolean).join(" · ");
+    return JSON.stringify({ config: n.cfg, has_token: !!n.token, sent: n.sent, failed: "" });
+  }
   if (cmd === "ai_models") return ["qwen3.8-flash-next"];
+  // AI autopilot
+  if (cmd === "ai_autopilot_get" || cmd === "ai_autopilot_set" || cmd === "ai_autopilot_now") {
+    const d = "[Автопилот] Проверь рынок…";
+    window.__auto = window.__auto ?? { on: false, every_min: 60, task: d, default_task: d, last: 0, next: 0 };
+    const a = window.__auto;
+    if (cmd === "ai_autopilot_set") { if (args.on && !a.on) a.last = Date.now(); a.on = args.on; if (args.everyMin) a.every_min = args.everyMin; if (args.task != null) a.task = args.task || d; }
+    if (cmd === "ai_autopilot_now") { a.last = Date.now(); window.__autoRuns = (window.__autoRuns ?? 0) + 1; return null; }
+    a.next = a.on ? a.last + a.every_min * 60000 : 0;
+    return JSON.stringify(a);
+  }
+  // Coinbase keys and the real account (M4 step 1)
+  if (cmd === "cb_keys") { const k = window.__cbKeys ?? {}; return JSON.stringify({ trade: !!k.trade, transfer: !!k.transfer }); }
+  if (cmd === "cb_key_set") { if (!args.secret.endsWith("==")) throw "bad_secret: the secret is not base64"; window.__cbKeys = { ...(window.__cbKeys ?? {}), [args.slot]: args.name }; return null; }
+  if (cmd === "cb_key_clear") { const k = { ...(window.__cbKeys ?? {}) }; delete k[args.slot]; window.__cbKeys = k; return null; }
+  if (cmd === "cb_limits_get" || cmd === "cb_limits_set") {
+    window.__cbLimits = window.__cbLimits ?? { max_order_usd: 100, orders_per_day: 100 };
+    if (cmd === "cb_limits_set") window.__cbLimits = { max_order_usd: args.maxOrderUsd, orders_per_day: args.ordersPerDay };
+    return JSON.stringify({ ...window.__cbLimits, today: (window.__cbOrders ?? []).length });
+  }
+  if (cmd === "cb_order") {
+    const v = Number(args.size) * Number(args.price) * (args.mult || 1);
+    const lim = (window.__cbLimits ?? { max_order_usd: 100 }).max_order_usd;
+    if (v > lim) throw `real_limit_order: the order is about ${v.toFixed(2)} $, your largest real order is ${lim} $`;
+    const id = "ord-" + ((window.__cbOrders ?? []).length + 1);
+    window.__cbOrders = [...(window.__cbOrders ?? []), { ...args, id }];
+    if (args.kind === "limit") window.__cbOpen = [...(window.__cbOpen ?? []), { id, product: args.product, side: args.side.toUpperCase(), kind: "limit_limit_gtc", size: args.size, price: args.price, filled: "0", status: "OPEN", created: "" }];
+    return id;
+  }
+  if (cmd === "cb_orders" && args.status === "closed") return JSON.stringify([{ id: "c1", product: "BTC-USD", side: "BUY", kind: "market_market_ioc", size: "0.0002", price: "", filled: "0.0002", status: "FILLED", created: "2026-11-26T10:00:00Z", avg: "60650.12", fees: "0.07", done: "2026-11-26T10:00:01Z", tag: "tickvane" }]);
+  if (cmd === "cb_orders") return JSON.stringify(window.__cbOpen ?? []);
+  if (cmd === "cb_audit") return JSON.stringify([{ at: 1795377000000, action: "order", product: "BTC-USD", side: "BUY", kind: "limit", size: "0.0001", price: "60600", value_usd: 6.06, ok: true, result: "ord-1" }]);
+  if (cmd === "cb_cancel") { const before = (window.__cbOpen ?? []).length; window.__cbOpen = (window.__cbOpen ?? []).filter((o) => !args.ids.includes(o.id)); return String(before - window.__cbOpen.length); }
+  if (cmd === "cb_sweep") { window.__cbSweep = args; return Number(args.usd).toFixed(2); }
+  if (cmd === "cb_account") {
+    const k = window.__cbKeys ?? {};
+    const keys = { trade: { set: !!k.trade, hint: k.trade ? String(k.trade).slice(-6) : "" }, transfer: { set: !!k.transfer, hint: k.transfer ? String(k.transfer).slice(-6) : "" } };
+    const perms = { trade: k.trade ? { view: true, trade: true, transfer: false, portfolio: "DEFAULT" } : null, transfer: k.transfer ? { view: true, trade: false, transfer: true, portfolio: "DEFAULT" } : null };
+    if (!k.trade) return JSON.stringify({ keys, perms });
+    return JSON.stringify({ keys, perms, spot: [{ currency: "USD", available: "1520.33", hold: "0", type: "ACCOUNT_TYPE_FIAT" }, { currency: "BTC", available: "0.0123", hold: "0.001", type: "ACCOUNT_TYPE_CRYPTO" }, { currency: "SOL", available: "0.5", hold: "0", type: "ACCOUNT_TYPE_CRYPTO" }], prices: { BTC: 60700, SOL: 150 }, spot_error: "",
+      futures: { total_usd_balance: "2020.33", cbi_usd_balance: "1520.33", cfm_usd_balance: "500", futures_buying_power: "1900", available_margin: "380", unrealized_pnl: "12.5" },
+      positions: [{ product: "BIP-20DEC30-CDE", side: "LONG", contracts: "2", entry: "60100", price: "60725", upnl: "12.5", daily_pnl: "0", expires: "" }], sweeps: [] });
+  }
   if (cmd === "strata_run") {
     window.__strata = [...(window.__strata ?? []), args];
     if (args.action === "launch") { window.__strataLog = "strata launch …\nServing at http://127.0.0.1:8080\n✓"; return "started"; }
@@ -156,10 +237,16 @@ export async function invoke(cmd, args) {
     if (cmd === "ai_config_set") { ai.cfg = JSON.parse(args.config); if (args.key !== null && args.key !== undefined) ai.key = args.key !== ""; }
     if (cmd === "ai_clear") ai.items = [];
     if (cmd === "ai_send") {
+      window.__aiImages = args.images ?? null;
       if (ai.busy) throw "ai_busy";
       ai.items.push({ role: "user", text: args.text, tool: "", args: "", ok: true, at: now });
       ai.busy = true;
       ai.sent = (ai.sent ?? 0) + 1;
+      if (/длинн|long report|largo/.test(args.text)) {
+        // the answer is cut at the length limit: a «cut» item, the window offers to continue
+        setTimeout(() => { ai.items.push({ role: "assistant", text: "Итог по стратегиям: 1) Зона 01 …", tool: "", args: "", ok: true, at: Date.now() }); ai.items.push({ role: "cut", text: String(ai.cfg.max_tokens), tool: "", args: "", ok: true, at: Date.now() }); ai.busy = false; }, 200);
+        return null;
+      }
       if (ai.sent === 2) {
         // a change: the AI waits for the owner (ai_approve)
         setTimeout(() => { ai.ask = 1; ai.items.push({ role: "ask", text: "", tool: "strategy_save", args: "{\"strategy\":{\"type\":\"drop\",\"name\":\"AI: drop 3%\"}}", ok: true, at: Date.now(), ask: 1 }); }, 200);
@@ -191,7 +278,7 @@ export async function invoke(cmd, args) {
   if (cmd === "ticks_configure" || cmd === "ticks_status") {
     if (cmd === "ticks_configure") window.__ticksOn = { ids: args.ids, algo: args.algo };
     const ids = (window.__ticksOn?.ids ?? []).filter((id) => (window.__strats ?? []).some((x) => x.id === id && x.kind === "tick"));
-    return JSON.stringify({ pairs: ids.length ? 2 : 0, slots: ids.map((id) => ({ id, name: (window.__strats ?? []).find((x) => x.id === id)?.name ?? id, type: "drop", role: "trade", last_trade: Date.now(), warm: true, product: "BTC-USD", waiting: "next_detect", note: "drop|pct=2.31;from=64000", note_at: 1795377000000, live: true })) });
+    return JSON.stringify({ pairs: ids.length ? 2 : 0, diag: Object.fromEntries(ids.map((id) => [id, { cand: 250, pass: 4, sig: 2, ord: 1, last_sig: 1795377000000 }])), slots: ids.map((id) => ({ id, name: (window.__strats ?? []).find((x) => x.id === id)?.name ?? id, type: "drop", role: "trade", last_trade: Date.now(), warm: true, product: "BTC-USD", waiting: "next_detect", note: "drop|pct=2.31;from=64000", note_at: 1795377000000, live: true })) });
   }
   if (cmd === "strategy_save") { const d = JSON.parse(args.text); if (!d.id) throw "id: 1–60 latin letters, digits, - or _"; window.__strats = [...(window.__strats ?? []).filter((x) => x.id !== d.id), d]; return JSON.stringify(d); }
   if (cmd === "strategy_delete") { window.__strats = (window.__strats ?? []).filter((x) => x.id !== args.id); return null; }
@@ -225,6 +312,7 @@ export async function invoke(cmd, args) {
       const bids = Array.from({ length: 20 }, (_, i) => [(p - 0.5 - i * 2).toFixed(2), (i === 7 ? 18 : 0.2 + rnd() * 2).toFixed(4), "0"]);
       const asks = Array.from({ length: 20 }, (_, i) => [(p + 0.5 + i * 2).toFixed(2), (i === 11 ? 14 : 0.2 + rnd() * 2).toFixed(4), "0"]);
       const depth = { step: "2", bids: Array.from({ length: 300 }, (_, i) => [(Math.floor(p / 2) * 2 - i * 2).toFixed(2), (i === 30 ? 40 : i === 9 ? 18 : 0.5 + rnd() * 4).toFixed(4)]), asks: Array.from({ length: 300 }, (_, i) => [(Math.ceil(p / 2) * 2 + i * 2).toFixed(2), (i === 22 ? 35 : 0.5 + rnd() * 4).toFixed(4)]) };
+      window.__mockTicks = ticks; window.__mockDemo = demo;
       extra = { chart_mode: mode, candles: [], bar_times: [], ticks, side_check: [930, 1000], tick_hist: [12000, 38000, false], book: { ...base.book, bids, asks }, depth };
     }
     if (mode.startsWith("candles:")) { const k = +mode.slice(8) / 60; extra = { chart_mode: mode, candles: base.candles.filter((_, i) => i % Math.min(k, 10) === 0), bar_times: [], ticks: [] }; }

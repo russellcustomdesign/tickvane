@@ -5,12 +5,13 @@
 // Wheel = zoom, drag = scroll back, double-click = back to live. Zoomed far out (history of 100k+ trades on screen)
 // each pixel column is one stroke from its low to its high price, and only trades above the 99th percentile stay circles.
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
+import { KIND_COLOR, lineAt as patAt, shortTag, tfLabel, type Pattern } from "./visual.ts";
 import type { WireLevel } from "./feed.ts";
 import type { Locale } from "../blocks/localization/index.ts";
 import { chartPrice, clock, scaleOf } from "./format.ts";
 import { buildSlots, compact, dotRadius, niceStep, quantile, walls, type Slot, type WireTick } from "./tape.ts";
 import type { Palette } from "./theme.ts";
-import type { ChartDrag, ChartHover, ChartLine, ChartLineClick, ChartMouse } from "./chartTrade.ts";
+import { DEFAULT_MARK_STYLE, type ChartDrag, type ChartHover, type ChartLine, type ChartLineClick, type ChartMouse, type MarkStyle, type TradeMark } from "./chartTrade.ts";
 
 export interface TapeLabels { buy: string; sell: string; trades: (n: number) => string; live: string; hint: string; chart: string; history: (n: number, since: string) => string; zoomIn: string; zoomOut: string }
 
@@ -27,6 +28,11 @@ interface Props {
   depth?: { step: string; bids: [string, string][]; asks: [string, string][] } | null;
   /** own orders / position lines */
   lines?: ChartLine[];
+  /** «Визуальные стратегии»: patterns to draw */
+  patterns?: Pattern[];
+  /** where own positions opened / closed, and how they look */
+  marks?: TradeMark[];
+  markStyle?: MarkStyle;
   onChartMouse?: ChartMouse;
   onHover?: ChartHover;
   onLineDrag?: ChartDrag;
@@ -280,6 +286,108 @@ export function TickTape(props: Props) {
       label(chartPrice(locale, +lastTick[2], digits), y, col);
     }
 
+    // «Визуальные стратегии»: pattern lines (levels dashed, trend lines solid), entry zones as bands, a label at the right
+    const pats = data.current.patterns ?? [];
+    if (pats.length && end > start) {
+      const step = Math.max(1, Math.floor(16 / v.px));
+      g.save(); g.beginPath(); g.rect(0, priceT, plotR, priceB - priceT); g.clip();
+      g.font = FONT; g.textBaseline = "middle";
+      const labels: { y: number; text: string; col: string }[] = [];
+      for (const p of pats) {
+        const col = KIND_COLOR[p.kind] ?? "#cfd8e3";
+        g.globalAlpha = p.status === "broken" ? 0.35 : 0.9;
+        if (p.zone) {
+          const [za, zb] = p.zone; const y1 = yOf(zb), y2 = yOf(za);
+          if (y2 >= priceT && y1 <= priceB) { g.globalAlpha *= 0.14; g.fillStyle = col; g.fillRect(0, y1, plotR, Math.max(1, y2 - y1)); g.globalAlpha = p.status === "broken" ? 0.35 : 0.9; }
+        }
+        for (const l of p.lines) {
+          const flat = l.p1 === l.p2;
+          g.strokeStyle = col; g.lineWidth = l.role === "neck" ? 2 : 1.5; g.setLineDash(flat ? [6, 4] : []);
+          g.beginPath();
+          let first = true;
+          for (let i = start; i < end; i += step) { const y = yOf(patAt(l, slots[i].ms / 1000)); if (first) { g.moveTo(xOf(i), y); first = false; } else g.lineTo(xOf(i), y); }
+          const ylast = yOf(patAt(l, slots[end - 1].ms / 1000));
+          g.lineTo(xOf(end - 1), ylast); g.stroke();
+          if (ylast >= priceT && ylast <= priceB) labels.push({ y: ylast, col, text: `${shortTag(p)} ${tfLabel(p.tf)} ${p.score}` });
+        }
+      }
+      g.setLineDash([]); g.globalAlpha = 1;
+      // labels at the right edge of the plot, pushed apart so they do not overlap
+      labels.sort((x, y) => x.y - y.y);
+      let prev = -Infinity;
+      for (const lb of labels) {
+        const y = Math.max(lb.y, prev + 13); prev = y;
+        const w = g.measureText(lb.text).width + 8;
+        g.fillStyle = P.panel; g.globalAlpha = 0.85; g.fillRect(plotR - gap - w - 4, y - 7, w, 14); g.globalAlpha = 1;
+        g.fillStyle = lb.col; g.textAlign = "left"; g.fillText(lb.text, plotR - gap - w, y);
+      }
+      g.restore();
+    }
+
+    // own trades (owner 2026-11-26, variants A + B): colours of their own (never the green / red of the trade dots),
+    // big marks with a white outline, and the position zone — a box from entry to exit, green on profit, red on loss,
+    // with the entry price line and dashed verticals at the entry and exit moments
+    const marks = data.current.marks ?? [];
+    const ms_ = data.current.markStyle ?? DEFAULT_MARK_STYLE;
+    if (marks.length && end > start) {
+      const k = ms_.size;
+      const left = 0, right = plotR, top = priceT, bottom = priceB;
+      const t0 = slots[start].ms, t1 = slots[end - 1].ms;
+      const slotAt = (ms: number) => { let a = start, z = end - 1; while (a < z) { const m = (a + z + 1) >> 1; if (slots[m].ms <= ms) a = m; else z = m - 1; } return a; };
+      /** x of a moment, clamped to the visible part (null when the moment is out of the loaded trades) */
+      const xAt = (ms: number) => (ms < slots[0].ms - 60_000 || ms > slots[slots.length - 1].ms + 60_000 ? null : ms <= t0 ? xOf(start) : ms >= t1 ? xOf(end - 1) : xOf(slotAt(ms)));
+      const inView = (ms: number) => ms >= t0 && ms <= t1 + 1_000;
+      const label = (text: string, x: number, y: number, bg: string, fg: string) => {
+        const w = g.measureText(text).width + 10 * k, h = 14 * k;
+        const lx = Math.max(left + 2, Math.min(x - w / 2, right - w - 2));
+        g.fillStyle = bg; g.beginPath(); g.roundRect(lx, y - h / 2, w, h, 3); g.fill();
+        g.fillStyle = fg; g.fillText(text, lx + 5 * k, y);
+      };
+      g.save();
+      g.beginPath(); g.rect(left, top, right - left, bottom - top); g.clip();
+      // zones and connectors first, marks above them
+      for (const mk of marks) {
+        if (mk.kind !== "out" || mk.entryMs === undefined || mk.entryPrice === undefined) continue;
+        if (mk.ms < t0 || mk.entryMs > t1) continue;
+        const xa = xAt(mk.entryMs), xz = xAt(mk.ms);
+        if (xa === null || xz === null) continue;
+        const ya = yOf(mk.entryPrice), yz = yOf(mk.price);
+        const col = mk.win ? P.up : P.down;
+        if (ms_.zone) {
+          g.globalAlpha = 0.16; g.fillStyle = col; g.fillRect(Math.min(xa, xz), Math.min(ya, yz), Math.max(2, Math.abs(xz - xa)), Math.max(2, Math.abs(yz - ya)));
+          g.globalAlpha = 0.9; g.strokeStyle = ms_.inColor; g.lineWidth = 1.5; g.setLineDash([]);
+          g.beginPath(); g.moveTo(xa, ya); g.lineTo(xz, ya); g.stroke();
+          g.globalAlpha = 0.55; g.lineWidth = 1; g.setLineDash([3, 3]);
+          if (inView(mk.entryMs)) { g.strokeStyle = ms_.inColor; g.beginPath(); g.moveTo(xa, top); g.lineTo(xa, bottom); g.stroke(); }
+          if (inView(mk.ms)) { g.strokeStyle = ms_.outColor; g.beginPath(); g.moveTo(xz, top); g.lineTo(xz, bottom); g.stroke(); }
+        }
+        g.globalAlpha = 0.9; g.strokeStyle = ms_.outColor; g.lineWidth = 1.5; g.setLineDash([6, 4]);
+        g.beginPath(); g.moveTo(xa, ya); g.lineTo(xz, yz); g.stroke();
+        g.setLineDash([]); g.globalAlpha = 1;
+      }
+      g.font = `600 ${Math.round(11 * Math.min(k, 1.6))}px Cascadia Mono, Consolas, ui-monospace, monospace`; g.textBaseline = "middle"; g.textAlign = "left";
+      for (const mk of marks) {
+        if (!inView(mk.ms)) continue;
+        const x = xAt(mk.ms);
+        if (x === null || mk.price < lo || mk.price > hi) continue;
+        const y = yOf(mk.price);
+        g.lineWidth = 2; g.strokeStyle = "#ffffff";
+        if (mk.kind === "in") {
+          const d = mk.short ? -1 : 1, r = 9 * k;
+          g.fillStyle = ms_.inColor;
+          g.beginPath(); g.moveTo(x, y); g.lineTo(x - r, y + 1.7 * r * d); g.lineTo(x + r, y + 1.7 * r * d); g.closePath(); g.fill(); g.stroke();
+          label(mk.label, x, y + (1.7 * r + 11 * k) * d, ms_.inColor, "#ffffff");
+        } else {
+          const r = 7 * k;
+          g.fillStyle = ms_.outColor;
+          g.beginPath(); g.roundRect(x - r, y - r, 2 * r, 2 * r, 3); g.fill(); g.stroke();
+          label(mk.label, x, y - r - 11 * k, mk.win ? P.up : P.down, "#ffffff");
+        }
+      }
+      g.restore();
+      g.font = FONT; g.lineWidth = 1;
+    }
+
     // own orders and position: lines across the tape and the book, label at the left of the book
     g.font = "600 " + FONT;
     for (const ln of lines) {
@@ -352,7 +460,7 @@ export function TickTape(props: Props) {
     setLive(v.offset === 0);
     schedule();
   }, [schedule]);
-  useEffect(schedule, [props.ticks, props.bids, props.asks, props.depth, props.lines, props.palette, props.locale, props.timeZone, schedule]);
+  useEffect(schedule, [props.ticks, props.bids, props.asks, props.depth, props.lines, props.marks, props.markStyle, props.patterns, props.palette, props.locale, props.timeZone, schedule]);
 
   useEffect(() => {
     const box = wrap.current, c = cv.current;

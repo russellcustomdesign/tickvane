@@ -1,0 +1,33 @@
+{
+ "kind": "tick",
+ "v": 1,
+ "id": "ai-strike-b",
+ "type": "strike",
+ "name": "ИИ (интрадей 15м–1ч): Прострел B — глубокие прострелы волатильных",
+ "description": "[интрадей 15м–1ч, стоп по времени 60 мин] На волатильных берём только очень глубокие проколы (7 %): прибыль до цели ≈4,2 %. Фильтр ai-strike-b: vol24 > 1 000 000; atr5m > 0,7; rv1h > 0,3. Цель 4.2 %, стоп 3 %: после комиссий (0,5 % лимитка, 0,9 % стоп по рынку) для нуля нужно ≥58 % прибыльных сделок. Тест: 10 $ на сделку, одна позиция. Работает, если за 1–3 дня ≥10 сделок и средний итог сделки после комиссий > 0. Лимиты убытка — общие, в настройках терминала.",
+ "p": {
+  "role": "trade",
+  "side": "long",
+  "pairs": "usd",
+  "order_size": 10,
+  "max_active": 1,
+  "one_per_pair": true,
+  "pair_busy": true,
+  "next_detect_s": 300,
+  "buy_type": "limit",
+  "price_down_s": 0,
+  "orders_count": 1,
+  "strike_depth": 7,
+  "strike_volume": 1500,
+  "strike_buy_relative": true,
+  "strike_buy_level": 15,
+  "strike_sell_level": 75,
+  "auto_cancel_s": 20,
+  "sell_pct": 4.2,
+  "use_target": true,
+  "stop_pct": 3,
+  "time_stop_s": 3600,
+  "flt_saved": "ai-strike-b",
+  "flt_cancel": true
+ }
+}

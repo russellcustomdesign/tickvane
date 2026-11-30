@@ -9,6 +9,8 @@ export interface ScanRow {
   /** trends on 1m, 5m, 15m, 1h, 4h, 1d (null = not enough candles yet) */
   trends: (ScanTrend | null)[];
   at: number;
+  /** futures: what one contract costs now (contract size × price) */
+  cv?: number | null;
   /** extra metrics in EXT_FIELDS order (null = not known yet) */
   x?: (number | null)[];
 }
@@ -36,26 +38,43 @@ export const FILTER_FIELDS = ["vol24", "vol4h", "vol5m", "vol1m", "chg24", "pric
  * dlt*, oi — quote currency; tps1m — trades per second; sprx, sqz, beta1h — ratios; corr1h — −1…1. */
 export const EXT_FIELDS = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m",
   "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h",
-  "fund", "basis", "oi", "oi1h"] as const;
+  "fund", "basis", "oi", "oi1h", "dep05b", "dep05a", "bimb1",
+  "zsup", "zres", "zsups", "zress", "zin", "pfig", "pbrk", "pcnt", "btc1h", "btc4h"] as const;
+/** Pattern fields (owner 2026-11-28): zones and figures from every pair's 15m / 1h / 4h candles. zsup, zres — %;
+ * zsups, zress, zin — zone score 0–100; pfig, pbrk — ±score; pcnt — a count. */
+export const PAT_FIELDS: readonly ExtField[] = ["zsup", "zsups", "zres", "zress", "zin", "pfig", "pbrk", "pcnt"];
 export type ExtField = typeof EXT_FIELDS[number];
 /** Column groups of the table (beyond pair, price, 24 h change and 24 h volume). */
 export const COL_GROUPS: Record<string, readonly ExtField[]> = {
   flow: ["dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m"],
   vol: ["chg1m", "chg5m", "chg1h", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc"],
-  link: ["corr1h", "beta1h", "rs1h", "chg1h"],
+  link: ["corr1h", "beta1h", "rs1h", "chg1h", "brd1h", "btc1h", "btc4h"],
   fut: ["fund", "basis", "oi", "oi1h", "dlt5m", "bsh5m"],
+  book: ["spr", "dep05b", "dep05a", "bimb1", "bsh5m", "abs5m"],
+  pat: ["zsup", "zsups", "zres", "zress", "zin", "pfig", "pbrk", "pcnt", "vwap", "poc"],
 };
 /** Every field a filter can test. */
 export const ALL_FILTER_FIELDS: readonly string[] = [...FILTER_FIELDS, ...EXT_FIELDS];
+/** The locale key of a field's detailed hint (base fields share the column hints). */
+export function hintKey(f: string): string {
+  if (f === "vol24" || f === "vol4h") return "scan.h.vol24";
+  if (f === "vol5m" || f === "vol1m") return "scan.h.vol5m";
+  if (/^(buy|sell)\d/.test(f)) return "scan.max_hint";
+  if (/^tr\d/.test(f)) return "scan.trend_col_hint";
+  return `scan.h.${f}`;
+}
 /** How an extra value is shown: money compact, % with 2 digits, ratios with 2. */
 export function extText(f: string, v: number | null | undefined, locale = "en-US"): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  if (f === "dep05b" || f === "dep05a") return compact(v, locale);
   if (f.startsWith("dlt") || f === "oi") return (v > 0 ? "+" : "") + compact(v, locale);
   if (f === "tps1m") return v.toFixed(1);
+  if (f === "zsups" || f === "zress" || f === "zin" || f === "pcnt") return String(Math.round(v));
+  if (f === "pfig" || f === "pbrk") return `${v > 0 ? "+" : ""}${Math.round(v)}`;
   if (f === "corr1h" || f === "beta1h" || f === "sprx" || f === "sqz") return v.toFixed(2);
   if (f === "fund") return `${v.toFixed(4)}%`;
   if (f === "spr") return `${v.toFixed(3)}%`;
-  return `${v > 0 && !["bsh1m", "bsh5m", "whl5m", "brd1h", "atr5m", "rv1h"].includes(f) ? "+" : ""}${v.toFixed(2)}%`;
+  return `${v > 0 && !["bsh1m", "bsh5m", "whl5m", "brd1h", "atr5m", "rv1h", "zsup", "zres"].includes(f) ? "+" : ""}${v.toFixed(2)}%`;
 }
 
 /** "5m" / "5M" → 5 000 000, "50k" → 50 000, "1.5b" → 1.5e9, "-30" → −30; NaN when it is not a number. */

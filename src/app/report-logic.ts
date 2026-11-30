@@ -38,6 +38,25 @@ export function summarize(r: Report, p: Period, now: number): Row[] {
 }
 summarize.inPeriod = inPeriod;
 
+/** One coin across every strategy: trades, winners, net, average MFE / MAE (how far the price went for / against). */
+export interface CoinRow { product: string; trades: number; wins: number; winRate: number; net: number; avg: number; mfe: number | null; mae: number | null; open: number }
+export function byCoin(r: Report, p: Period, now: number): CoinRow[] {
+  const by = new Map<string, CoinRow & { nm: number; sm: number; na: number; sa: number }>();
+  const row = (id: string) => { let x = by.get(id); if (!x) { x = { product: id, trades: 0, wins: 0, winRate: 0, net: 0, avg: 0, mfe: null, mae: null, open: 0, nm: 0, sm: 0, na: 0, sa: 0 }; by.set(id, x); } return x; };
+  for (const t of r.trades) {
+    if (!inPeriod(t.closed, p, now)) continue;
+    const v = +t.pnl;
+    if (!Number.isFinite(v)) continue;
+    const x = row(t.product);
+    x.trades++; x.net += v; if (v > 0) x.wins++;
+    if (typeof t.mfe === "number") { x.nm++; x.sm += t.mfe; }
+    if (typeof t.mae === "number") { x.na++; x.sa += t.mae; }
+  }
+  for (const o of r.open) row(o.product).open++;
+  return [...by.values()].map(({ nm, sm, na, sa, ...x }) => ({ ...x, winRate: x.trades ? (x.wins / x.trades) * 100 : 0, avg: x.trades ? x.net / x.trades : 0, mfe: nm ? sm / nm : null, mae: na ? sa / na : null }))
+    .sort((a, b) => b.trades - a.trades || b.net - a.net);
+}
+
 /** Why a position closed, from the engine's reason: target, stop, the strategy's rule (time stop, formula, exit
  * conditions), panic, or by hand. */
 export function exitKind(reason: string): "tp" | "sl" | "time_stop" | "sell_ema" | "grid_tp" | "rule" | "panic" | "manual" {

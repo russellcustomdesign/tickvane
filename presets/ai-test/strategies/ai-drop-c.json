@@ -1,0 +1,32 @@
+{
+ "kind": "tick",
+ "v": 1,
+ "id": "ai-drop-c",
+ "type": "drop",
+ "name": "ИИ (интрадей 15м–1ч): Падение C — ниже VWAP, но сильнее BTC",
+ "description": "[интрадей 15м–1ч, стоп по времени 60 мин] Цена ниже средней за сутки (дёшево), но за час монета сильнее BTC и рынок не в панике — пролив скорее будет выкуплен к VWAP. Фильтр ai-drop-c: vol24 > 3 000 000; vwap < -1,5; rs1h > 0; brd1h > 25. Цель 4 %, стоп 2.8 %: после комиссий (0,5 % лимитка, 0,9 % стоп по рынку) для нуля нужно ≥58 % прибыльных сделок. Тест: 10 $ на сделку, одна позиция. Работает, если за 1–3 дня ≥10 сделок и средний итог сделки после комиссий > 0. Лимиты убытка — общие, в настройках терминала.",
+ "p": {
+  "role": "trade",
+  "side": "long",
+  "pairs": "usd",
+  "order_size": 10,
+  "max_active": 1,
+  "one_per_pair": true,
+  "pair_busy": true,
+  "next_detect_s": 300,
+  "buy_type": "limit",
+  "price_down_s": 0,
+  "orders_count": 1,
+  "drop_time_s": 180,
+  "drop_ma_s": 15,
+  "drop_pct": 4.5,
+  "buy_offset": -0.3,
+  "auto_cancel_s": 60,
+  "sell_pct": 4,
+  "use_target": false,
+  "stop_pct": 2.8,
+  "time_stop_s": 3600,
+  "flt_saved": "ai-drop-c",
+  "flt_cancel": true
+ }
+}

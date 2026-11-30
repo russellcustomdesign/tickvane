@@ -38,6 +38,11 @@ export function clock(locale: Locale, ms: number, timeZone: string, withMs = fal
   return f.format(ms);
 }
 
+/** A short local date: 28.11.2026 / 11/28/2026. */
+export function dateShort(locale: Locale, ms: number, timeZone: string): string {
+  return new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).format(ms);
+}
+
 export function zoneName(locale: Locale, timeZone: string): string {
   const parts = new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: "short" }).formatToParts(Date.now());
   return `${timeZone} (${parts.find((p) => p.type === "timeZoneName")?.value ?? ""})`;

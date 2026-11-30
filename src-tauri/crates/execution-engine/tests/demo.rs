@@ -444,3 +444,34 @@ fn day_results_per_source_with_losing_streak() {
     assert_eq!(n, 3);
     assert!(!days.contains_key("manual"));
 }
+
+#[test]
+fn grid_orders_are_tagged_and_still_risk_checked() {
+    let mut e = Engine::default_demo();
+    e.risk.dup_ms = 0;
+    let (a, b) = book();
+    e.risk.max_order_quote = Some(d("150"));
+    let mut big = req(OrderSide::Buy, OrderKind::Market, "2");
+    big.reason = "grid:1:abc".into();
+    assert_eq!(e.place(&big, &a, &b, 1_000), Err(Reject::RiskOrderSize), "a grid order is a manual order: limits apply");
+    let mut one = req(OrderSide::Buy, OrderKind::Market, "1");
+    one.reason = "grid:1:abc".into();
+    e.place(&one, &a, &b, 2_000).unwrap();
+    assert_eq!(e.positions().last().unwrap().source, "grid:1:abc");
+    assert_eq!(source_of("grid:2:x"), "grid:2:x");
+    assert_eq!(source_of("tp"), "manual");
+}
+
+#[test]
+fn a_resting_orders_tp_and_sl_can_be_changed_before_it_fills() {
+    let mut e = demo();
+    let (a, b) = book();
+    let mut r = req(OrderSide::Buy, OrderKind::Limit(d("90")), "1");
+    r.tp_pct = Some(d("0.05")); r.sl_pct = Some(d("0.02"));
+    let id = e.place(&r, &a, &b, 1).unwrap();
+    e.set_order_tp_sl(id, Some(Some(d("0.03"))), Some(None)).unwrap();
+    let o = e.open_orders().iter().find(|o| o.id == id).unwrap();
+    assert_eq!((o.tp_pct, o.sl_pct), (Some(d("0.03")), None));
+    assert_eq!(e.set_order_tp_sl(id, None, Some(Some(d("0")))), Err(Reject::BadPrice));
+    assert_eq!(e.set_order_tp_sl(999, None, None), Err(Reject::UnknownOrder));
+}

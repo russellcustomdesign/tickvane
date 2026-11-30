@@ -457,7 +457,7 @@ test("strategy tree: folders, order, moves, numbers, delete keeps the strategies
 
 test("tick strategies: defaults, limits, multi-edit, change log, checks", async () => {
   const L = await import("../tick-logic.ts");
-  assert.equal(L.TICK_TYPES.length, 16);
+  assert.equal(L.TICK_TYPES.length, 17);
   assert.ok(!L.TICK_TYPES.includes("ema"), "the EMA strategy was removed (owner)");
   assert.ok(!L.TICK_TYPES.includes("liquidations"), "liquidations: no data on Coinbase (owner: skip)");
   const d = L.newTick("drop", "d1", "Drop 1");
@@ -601,4 +601,96 @@ test("book metrics: depth, slippage, pulled wall, iceberg", async () => {
   v.update(small, lv, 100, [], 0);
   v.update(small, lv, 100, [[1, 1, "100.5", "35", "b"], [2, 2, "100.5", "35", "b"]], 3_000);
   assert.equal(v.events[0]?.kind, "iceberg");
+});
+
+import { tradeMarks } from "../chartTrade.ts";
+test("tradeMarks: entry of open positions, entry + exit of closed ones with P&L, only this pair, oldest first", () => {
+  const open = [{ id: 3, product: "BTC-USD", entry: "100", opened: 5_000 }, { id: 4, product: "ETH-USD", entry: "10", opened: 6_000 }];
+  const closed = [{ id: 1, product: "BTC-USD", entry: "90", exit: "95", realized: "0.5", opened: 1_000, closed: 2_000 },
+    { id: 2, product: "BTC-USD", entry: "99", exit: "97", realized: "-0.2", opened: 3_000, closed: 4_000, short: false },
+    { id: 0, product: "BTC-USD", entry: "1", exit: "2", realized: "1", opened: 10, closed: 20 }];
+  const m = tradeMarks("BTC-USD", open, closed, 1_000, (v) => v.toFixed(2));
+  assert.deepEqual(m.map((x) => x.key), ["in1", "out1", "in2", "out2", "in3"]);
+  assert.equal(m[1].win, true); assert.equal(m[1].label, "+0.50 $ +5.6%"); assert.equal(m[1].entryPrice, 90); assert.equal(m[1].entryMs, 1_000);
+  assert.equal(m[3].win, false); assert.equal(m[3].label, "-0.20 $ -2.0%");
+  assert.equal(m[4].kind, "in"); assert.equal(m[4].price, 100); assert.equal(m[4].label, "B #3");
+  // whose trades: strategies only / manual only
+  const src = [{ id: 9, product: "BTC-USD", entry: "1", exit: "2", realized: "1", opened: 5_000, closed: 6_000, source: "strategy:x" }];
+  assert.equal(tradeMarks("BTC-USD", [], src, 0, String, "manual").length, 0);
+  assert.equal(tradeMarks("BTC-USD", [], src, 0, String, "strategies").length, 2);
+});
+
+import { gridSource, gridTrail, type Grid } from "../trading.ts";
+test("grid trailing: TP dropped and stop follows the best price; trailing SL keeps TP; shorts mirrored; stops never loosen", () => {
+  const g: Grid = { name: "", type: "equal", count: 3, step: 1, steps: "", first: null, grow: 1, ttpOn: true, ttpAct: 2, ttpDist: 0.5 };
+  assert.deepEqual(gridTrail(g, { entry: 100, tp: 102, sl: 99, short: false }, 101.5), {}, "below activation: nothing");
+  const a = gridTrail(g, { entry: 100, tp: 102, sl: 99, short: false }, 103);
+  assert.equal(a.tp, null); assert.ok(Math.abs((a.sl ?? 0) - 102.485) < 1e-9);
+  assert.deepEqual(gridTrail(g, { entry: 100, tp: null, sl: 102.6, short: false }, 103), {}, "the stop is already tighter");
+  const s: Grid = { ...g, ttpOn: false, tslOn: true, tslAct: 1, tslDist: 1 };
+  const b = gridTrail(s, { entry: 100, tp: 105, sl: 98, short: false }, 102);
+  assert.equal(b.tp, undefined); assert.ok(Math.abs((b.sl ?? 0) - 100.98) < 1e-9);
+  const c = gridTrail(s, { entry: 100, tp: 95, sl: 102, short: true }, 98);
+  assert.ok(Math.abs((c.sl ?? 0) - 98.98) < 1e-9, "short: the stop comes down");
+  assert.deepEqual(gridSource("grid:2:abc"), { n: 2, batch: "abc" });
+  assert.equal(gridSource("manual"), null);
+});
+
+test("strategy tree: the AI set goes into folders by market regime and horizon", async () => {
+  const T = await import("../strategy-tree.ts");
+  // an older set already in horizon folders
+  const old = T.aiFolders(T.normLayout({}, ["ai-zone-01", "mine"]), { "ai-zone-01": "ИИ (скальп 1–15м): Зона 01" });
+  assert.equal(old.folders.length, 2);
+  const ids = ["ai-up-zone-01", "ai-up-zone-02", "ai-flat-hook-b", "ai-sh-zone-01", "mine"];
+  const l0 = T.normLayout(old, ids);
+  const names = { "ai-up-zone-01": "ИИ ↑ (скальп 1–15м): Зона 01", "ai-up-zone-02": "ИИ ↑ (свинг 1–24ч): Зона 02", "ai-flat-hook-b": "ИИ = (интрадей 15м–1ч): Крюк B", "ai-sh-zone-01": "ИИ ↓ шорт (скальп 1–15м): Зона 01", mine: "Моя" };
+  const l = T.aiFolders(l0, names);
+  const fold = (n: string, parent: string) => l.folders.find((f) => f.name === n && f.parent === parent)!;
+  const root = fold("ИИ тест", T.ROOT);
+  const up = fold("↑ Рынок растёт", root.id), flat = fold("= Рынок спокойный", root.id), sh = fold("↓ Рынок падает — шорты (только фьючерсы)", root.id);
+  assert.equal(l.items["ai-up-zone-01"].folder, fold("ИИ — скальп 1–15м", up.id).id);
+  assert.equal(l.items["ai-up-zone-02"].folder, fold("ИИ — свинг 1–24ч", up.id).id);
+  assert.equal(l.items["ai-flat-hook-b"].folder, fold("ИИ — интрадей 15м–1ч", flat.id).id);
+  assert.equal(l.items["ai-sh-zone-01"].folder, fold("ИИ — скальп 1–15м", sh.id).id);
+  assert.equal(l.items.mine.folder, T.ROOT, "the owner's own strategy stays");
+  assert.ok(!l.folders.some((f) => f.parent === root.id && f.name === "ИИ — скальп 1–15м"), "the old empty horizon folder is gone");
+  // a second run reuses the folders
+  assert.equal(T.aiFolders(l, names).folders.length, l.folders.length);
+});
+
+test("reports: every trade's values, filters, sorting and totals", async () => {
+  const D = await import("../deals-logic.ts");
+  const names = { z: { name: "ИИ (свинг 1–24ч): Зона 03", type: "zones" } };
+  const day = new Date(2026, 10, 28, 12).getTime();
+  const tr = (id: number, o: Partial<import("../strategies.ts").ReportTrade>) => ({ id, strategy: "", product: "X-USD", qty: "1", entry: "10", exit: "10", pnl: "0", opened: day - 600_000, closed: day, exit_reason: "tp", entry_reason: "", ...o });
+  const a = tr(1, { strategy: "z", product: "ETH-USD", pnl: "0.5", mfe: 2, in: { bsh5m: 60 } });
+  const b = tr(2, { source: "grid:1:x", pnl: "-0.3", exit_reason: "sl", closed: day - 86_400_000, opened: day - 86_400_000 - 120_000, short: true });
+  const c = tr(3, { pnl: "0.1", exit_reason: "", in: {} });
+  assert.equal(D.dealValue(a, "horizon", names), "swing");
+  assert.equal(D.dealValue(a, "type", names), "zones");
+  assert.equal(D.dealValue(b, "type", names), "grid");
+  assert.equal(D.dealValue(c, "type", names), "manual");
+  assert.equal(D.dealValue(a, "pnlp", names), 5);
+  assert.equal(D.dealValue(b, "dur", names), 2);
+  assert.equal(D.dealValue(b, "side", names), "short");
+  assert.equal(D.dealValue(b, "exit", names), "sl");
+  assert.equal(D.dealValue(a, "in.bsh5m", names), 60);
+  assert.equal(D.dealValue(c, "in.bsh5m", names), null);
+  const pass = (k: string, op: import("../deals-logic.ts").Op, v: string) => [a, b, c].filter((x) => D.passOne(x, { k, op, v }, names)).map((x) => x.id);
+  assert.deepEqual(pass("pnl", ">", "0"), [1, 3]);
+  assert.deepEqual(pass("pnl", "<", "-0,2"), [2]);
+  assert.deepEqual(pass("in.bsh5m", ">", "50"), [1], "no number → filtered out");
+  assert.deepEqual(pass("closed", "=", "28.11.2026"), [1, 3]);
+  assert.deepEqual(pass("closed", "<", "2026-11-28"), [2]);
+  assert.deepEqual(pass("pair", "has", "eth"), [1]);
+  assert.deepEqual(pass("horizon", "=", "swing"), [1]);
+  assert.deepEqual(pass("strategy", "has", "зона"), [1]);
+  assert.deepEqual(pass("pnl", ">", ""), [1, 2, 3], "an empty value passes");
+  assert.deepEqual(D.sortDeals([a, b, c], "pnl", "desc", names).map((x) => x.id), [1, 3, 2]);
+  assert.deepEqual(D.sortDeals([a, b, c], "pnl", "asc", names).map((x) => x.id), [2, 3, 1]);
+  assert.deepEqual(D.sortDeals([a, b, c], "mfe", "asc", names).map((x) => x.id)[0], 1, "unknown values last");
+  assert.deepEqual(D.sortDeals([a, b, c], "pair", "asc", names).map((x) => x.id), [1, 3, 2]);
+  const s = D.dealStats([a, b, c]);
+  assert.equal(s.n, 3); assert.ok(Math.abs(s.net - 0.3) < 1e-9); assert.equal(Math.round(s.winRate), 67); assert.equal(s.pf, 2);
+  assert.equal(D.dealKey(a), `1-${day}`);
 });

@@ -85,7 +85,7 @@ fn tools_have_valid_schemas_and_clip() {
 #[test]
 fn guide_has_every_section_of_the_tool() {
     let ids: Vec<&str> = ai_core::guide_sections().iter().map(|x| x.0).collect();
-    for id in ["rules", "about", "screens", "trading", "strategies", "candle", "filters", "ai", "stubs", "files", "workflow", "local"] {
+    for id in ["rules", "about", "screens", "trading", "strategies", "candle", "filters", "ai", "learning", "stubs", "files", "workflow", "local"] {
         assert!(ids.contains(&id), "{id}");
         assert!(ai_core::guide(id).starts_with(&format!("## {id} ")), "{id}");
     }
@@ -94,4 +94,35 @@ fn guide_has_every_section_of_the_tool() {
     let idx = ai_core::guide("");
     assert!(idx.contains("Sections:") && idx.contains("## rules") && idx.contains("- workflow:"));
     assert!(ai_core::guide("nope").starts_with("No section"));
+}
+
+#[test]
+fn images_go_to_both_kinds() {
+    use ai_core::{request_body, Config, Kind, Msg, Part, Role};
+    let m = Msg { role: Role::User, parts: vec![Part::Text("what is this".into()), Part::Image { media: "image/png".into(), data: "iVBOR".into() }] };
+    let a = request_body(&Config { kind: Kind::Anthropic, ..Config::default() }, "s", std::slice::from_ref(&m), &[]);
+    assert!(a.contains(r#""type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBOR"}"#), "{a}");
+    let o = request_body(&Config { kind: Kind::OpenAi, ..Config::default() }, "s", &[m], &[]);
+    assert!(o.contains(r#""content":[{"type":"text","text":"what is this"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBOR"}}]"#), "{o}");
+}
+
+#[test]
+fn bars_from_recorded_trades() {
+    let csv = "ts_ms,trade_id,price,size,side\n60000,1,100,1,buy\n61000,2,101,2,buy\n62000,3,99,1,sell\n120000,4,98,10,\n";
+    let j = ai_core::bars_from_csv(csv, 1, 0, 10);
+    assert!(j.contains("[60000,100,101,99,99,302,99,203,3,202]"), "{j}");
+    assert!(j.contains("[120000,98,98,98,98,0,980,-980,1,980]"), "tick rule: lower price = a sell: {j}");
+    assert!(ai_core::bars_from_csv(csv, 1, 100_000, 10).contains("\"bars\":[[120000"), "from");
+}
+
+#[test]
+fn a_reply_cut_at_the_length_limit_is_marked() {
+    let a = parse_reply(Kind::Anthropic, 200, r#"{"content":[{"type":"text","text":"Итог: по"}],"stop_reason":"max_tokens","usage":{"input_tokens":10,"output_tokens":4096}}"#).unwrap();
+    assert!(a.truncated);
+    let a = parse_reply(Kind::Anthropic, 200, r#"{"content":[{"type":"text","text":"Готово"}],"stop_reason":"end_turn"}"#).unwrap();
+    assert!(!a.truncated);
+    let o = parse_reply(Kind::OpenAi, 200, r#"{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"Итог: по"}}]}"#).unwrap();
+    assert!(o.truncated);
+    let o = parse_reply(Kind::OpenAi, 200, r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Готово"}}]}"#).unwrap();
+    assert!(!o.truncated);
 }

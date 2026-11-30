@@ -137,11 +137,13 @@ fn order_flow_delta_share_absorption_whales() {
     let one: Vec<C> = (0..10).map(|i| C { t: t0 - 60_000 * 4 + i * 60_000, o: 100.0, h: 100.01, l: 100.0, c: 100.0, v: 400.0 }).collect();
     ls.seed(0, &one);
     ls.last_px = 100.0;
-    let e = ext(&ls, Some(&f), &Around { btc: None, breadth: Some(60.0), spread: None, fut: None, spot_px: None }, now);
+    let e = ext(&ls, Some(&f), &Around { btc: None, breadth: Some(60.0), spread: None, fut: None, spot_px: None, fut_px: None, depth: Some([1000.0, 500.0, 3000.0, 1000.0]), pats: None }, now);
     assert!((e.get("bsh5m").unwrap() - 75.0).abs() < 0.5);
     assert!((e.get("abs5m").unwrap() - 50.0).abs() < 1.0, "price still, 75 % buys → absorption +50");
     assert_eq!(e.get("whl5m").map(|x| x.round()), Some(100.0), "every trade here is 10 000 or more");
     assert_eq!(e.get("brd1h"), Some(60.0));
+    assert_eq!(e.get("bimb1"), Some(50.0), "(3000 − 1000) ÷ 4000");
+    assert_eq!(e.get("dep05a"), Some(500.0));
 }
 
 #[test]
@@ -171,4 +173,40 @@ fn extra_fields_in_filters_and_futures_oi() {
     assert!((fi.oi_1h(3_600_000).unwrap() - 10.0).abs() < 1e-9);
     e.set("oi1h", fi.oi_1h(3_600_000));
     assert!(passes_x(&fs[0], &Stats::default(), None, &e, 0));
+}
+
+#[test]
+fn flow_side_from_the_book_wins_over_the_tick_rule() {
+    use strategy_core::scan::Flow;
+    let mut f = Flow::default();
+    f.on_trade_side(1_000, 100.0, 1.0, Some(true));
+    f.on_trade_side(1_001, 99.0, 1.0, Some(true)); // a lower price but at the ask: still a buy
+    let (b, s, _, _) = f.window(61_000, 60_000).unwrap();
+    assert!(b > 190.0 && s == 0.0);
+}
+
+#[test]
+fn stablecoins_are_known() {
+    use strategy_core::scan::is_stable;
+    assert!(is_stable("USDT-USD") && is_stable("usdc-eur") && is_stable("PYUSD-USD") && is_stable("EURC-USDC"));
+    assert!(!is_stable("BTC-USD") && !is_stable("USUAL-USD") && !is_stable("ETH-USDC"));
+}
+
+#[test]
+fn market_regime_and_futures_of_a_spot_coin() {
+    use strategy_core::scan::{ext, Around, FutInfo, LiveSeries, C};
+    let t0 = 1_000_000_000_000i64;
+    // BTC: 100 → 104 over 5 hours of 1-minute candles (+0.8 % an hour)
+    let bars: Vec<C> = (0..300).map(|i| { let c = 100.0 * (1.0 + 0.04 * i as f64 / 300.0); C { t: t0 + i * 60_000, o: c, h: c, l: c, c, v: 1.0 } }).collect();
+    let mut btc = LiveSeries::default();
+    btc.seed(0, &bars);
+    btc.last_px = 104.0;
+    let now = t0 + 300 * 60_000;
+    let mut fut = FutInfo::default();
+    fut.on_list(now, Some(0.0001), Some(10.0), 1.0, 105.0);
+    let e = ext(&btc, None, &Around { btc: Some(&btc), breadth: None, spread: None, fut: Some(&fut), spot_px: None, fut_px: Some(105.04), depth: None, pats: None }, now);
+    let (h1, h4) = (e.get("btc1h").unwrap(), e.get("btc4h").unwrap());
+    assert!((h1 - 0.8).abs() < 0.1 && (h4 - 3.2).abs() < 0.2, "btc1h {h1} btc4h {h4}");
+    assert!((e.get("basis").unwrap() - 1.0).abs() < 0.05, "futures 105.04 over spot 104 = +1 %");
+    assert!((e.get("fund").unwrap() - 0.01).abs() < 1e-9);
 }

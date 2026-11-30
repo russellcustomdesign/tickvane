@@ -40,7 +40,7 @@ def set_theme(pg, v):
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome")
-    for loc, label in [("en-US", "English"), ("ru-RU", "Русский"), ("es-US", "Español")]:
+    for loc, label in [x for x in [("en-US", "English"), ("ru-RU", "Русский"), ("es-US", "Español")] if not os.environ.get("SMOKE_LOC") or x[0] == os.environ["SMOKE_LOC"]]:
         pg = b.new_page(viewport={"width": 1366, "height": 768})
         errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -130,6 +130,26 @@ with sync_playwright() as p:
         if not book_ok: print("book stats debug", loc, pg.locator(".book-stats").count(), file=sys.stderr)
         pg.locator(".bids").hover(); pg.mouse.wheel(0, 600); pg.wait_for_timeout(60)
         book_ok = book_ok and pg.evaluate("document.querySelector('.bids').scrollTop") > 0
+        # a size button changed by double-click (no Settings), then put back
+        pg.dblclick(".tradebar .presets button >> nth=3"); pg.wait_for_timeout(50)
+        pg.fill(".tradebar .preset-edit", "75"); pg.keyboard.press("Enter"); pg.wait_for_timeout(80)
+        grid_ok = pg.locator(".tradebar .presets button >> nth=3").inner_text() == "75"
+        pg.dblclick(".tradebar .presets button >> nth=3"); pg.fill(".tradebar .preset-edit", "100"); pg.keyboard.press("Enter"); pg.wait_for_timeout(50)
+        pg.click(".tradebar .presets button >> nth=1"); pg.wait_for_timeout(50)
+        # grid switch: on — a click places the grid with its own TP (1 %) and a grid tag; off — single orders again
+        pg.select_option(".grid-select", "0"); pg.wait_for_timeout(80)
+        n0 = len(pg.evaluate("window.__placed || []"))
+        pg.locator(".bids .book-row").nth(6).dblclick(modifiers=["Control"]); pg.wait_for_timeout(400)
+        placed = pg.evaluate("window.__placed || []")[n0:]
+        grid_ok = grid_ok and len(placed) >= 2 and all(str(p.get("reason", "")).startswith("grid:1:") for p in placed) and placed[0].get("tpPct") == "0.01"
+        pg.select_option(".grid-select", "-1"); pg.wait_for_timeout(80)
+        n1 = len(pg.evaluate("window.__placed || []"))
+        pg.locator(".bids .book-row").nth(6).dblclick(modifiers=["Control"]); pg.wait_for_timeout(250)
+        single = pg.evaluate("window.__placed || []")[n1:]
+        grid_ok = grid_ok and len(single) == 1 and not single[0].get("reason")
+        pg.keyboard.press("Alt+KeyC"); pg.wait_for_timeout(150)
+        if not grid_ok: print("grid debug", loc, placed[:2], single, file=sys.stderr)
+        book_ok = book_ok and grid_ok
         # chart / book trading with hotkeys
         pos_ok = False
         tab = lambda name: pg.click(f".tabbar button >> nth={['balance','positions','orders','closed','alerts','reports','log','trades'].index(name)}")
@@ -164,6 +184,36 @@ with sync_playwright() as p:
         pos_ok = pos_ok and pg.input_value(".tbl.positions tbody tr >> nth=0 >> input.stop.sl") == "60000"
         pos_ok = pos_ok and pg.evaluate("(window.__priceLines || []).some((l) => String(l.title).startsWith('SL #'))")
         if screens: pg.screenshot(path=f"{screens}/positions-{loc}.png")
+        # where the positions opened: series markers on the candle chart, marks on the tick chart (no crash)
+        mk = pg.evaluate("(window.__markers || []).length")
+        pg.select_option(".chart-head select", "ticks"); pg.wait_for_timeout(300)
+        pos_ok = pos_ok and pg.locator(".crash").count() == 0
+        pg.mouse.move(500, 300)
+        for _ in range(10): pg.mouse.wheel(0, 120); pg.wait_for_timeout(20)
+        if screens: pg.screenshot(path=f"{screens}/ticks-marks-{loc}.png")
+        # «Визуальные стратегии»: pick groups (at most 8), the found patterns listed with reasons, drawn on the chart
+        pg.click(".visual-btn"); pg.wait_for_timeout(100)
+        for k in ["sr", "volume", "trend", "double"]: pg.check(f".visual-pop input[name=visual-{k}]")
+        pg.wait_for_timeout(800)
+        vis_ok = pg.locator(".visual-list tbody tr").count() == 5
+        req = pg.evaluate("window.__patReq || []")
+        # each strategy its own timeframes and candle count: sr 15m+4h × 300, trend 15m+1h × 150
+        vis_ok = vis_ok and [900, 300, ["sr", "volume"]] in req and [14400, 300, ["sr", "volume"]] in req and [3600, 150, ["trend"]] in req
+        pg.click(".visual-pop button[name=visual-tf-trend-14400]"); pg.fill(".visual-pop input[name=visual-bars-trend]", "400"); pg.keyboard.press("Enter"); pg.wait_for_timeout(600)
+        req2 = pg.evaluate("window.__patReq || []")
+        vis_ok = vis_ok and [14400, 400, ["trend"]] in req2 and [900, 400, ["trend"]] in req2
+        pg.click(".visual-list tbody tr >> nth=0"); pg.wait_for_timeout(50)
+        vis_ok = vis_ok and pg.locator(".visual-why li").count() >= 3
+        for k in ["level", "channel", "pivots", "triangle"]: pg.check(f".visual-pop input[name=visual-{k}]")
+        vis_ok = vis_ok and pg.locator(".visual-pop input[name=visual-hs]").is_disabled()
+        if screens: pg.screenshot(path=f"{screens}/visual-picker-{loc}.png")
+        for k in ["level", "channel", "pivots", "triangle"]: pg.uncheck(f".visual-pop input[name=visual-{k}]")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+        vis_ok = vis_ok and pg.locator(".visual-pop").count() == 0 and pg.locator(".crash").count() == 0
+        if screens: pg.screenshot(path=f"{screens}/visual-ticks-{loc}.png")
+        if not vis_ok: print("visual debug", loc, pg.locator(".visual-list tbody tr").count(), req, file=sys.stderr)
+        pos_ok = pos_ok and vis_ok
+        pg.select_option(".chart-head select", "candles"); pg.wait_for_timeout(150)
         # split position #1 into 3 parts from the table, then by clicking its entry line on the chart
         pg.click(".tbl.positions tbody tr >> nth=0 >> button.split-btn"); pg.wait_for_timeout(60)
         if screens: pg.screenshot(path=f"{screens}/split-{loc}.png")
@@ -267,10 +317,37 @@ with sync_playwright() as p:
         demo_ok = demo_ok and key_ok and mode_ok
         # risk: max order 10 USD → a 25 USD buy is refused with the reason; the log shows it; recording toggle
         pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=2"); pg.wait_for_timeout(40)
+        # algorithm limits: common to all strategies (owner 2026-11-28), saved apart from the manual risk limits
+        pg.fill(".modal input[name=algo-all_day_loss]", "20"); pg.fill(".modal input[name=algo-strat_streak]", "4"); pg.fill(".modal input[name=algo-per_strategy]", "10"); pg.click(".algo-limits-save"); pg.wait_for_timeout(150)
+        al = pg.evaluate("window.__algoLimits || {}")
+        algo_ok = al.get("all_day_loss") == 20 and al.get("strat_streak") == 4 and al.get("per_strategy") == 10 and al.get("max_positions") == 0
+        if not algo_ok: print("algo limits debug", loc, al, file=sys.stderr)
+        demo_ok = demo_ok and algo_ok
         pg.fill(".modal input[name=max-order]", "10"); pg.click(".modal button.primary"); pg.wait_for_timeout(100)
-        pg.click(".modal-tabs button >> nth=4"); pg.check(".modal label.check input"); pg.wait_for_timeout(80)
+        # notifications: Telegram on with a chat id, saved; the test reports each channel
+        pg.click(".modal-tabs button >> nth=4"); pg.wait_for_selector(".notify-pane", timeout=2000)
+        pg.check(".notify-pane input[name=notify-telegram]"); pg.fill(".notify-pane input[name=notify-chat]", "12345"); pg.fill(".notify-pane input[name=notify-token]", "1:AA")
+        pg.click(".notify-save"); pg.wait_for_timeout(150); pg.click(".notify-test"); pg.wait_for_timeout(150)
+        nf = pg.evaluate("window.__notify || {}")
+        nt_ok = nf.get("cfg", {}).get("telegram") is True and nf.get("cfg", {}).get("chat_id") == "12345" and nf.get("token") == "1:AA" and "telegram: ok" in pg.inner_text(".notify-pane")
+        if screens: pg.screenshot(path=f"{screens}/settings-notify-{loc}.png")
+        if not nt_ok: print("notify debug", loc, nf, file=sys.stderr)
+        # exchanges: a Coinbase trade key is saved → its rights and the real balances show; a transfer key → the sweep form
+        pg.click(".modal-tabs button >> nth=8"); pg.wait_for_selector(".exchange-pane", timeout=2000)
+        pg.fill(".exchange-pane input[name=cb-trade-name]", "organizations/x/apiKeys/abc123"); pg.fill(".exchange-pane input[name=cb-trade-secret]", "QUJD==")
+        pg.click(".cb-key-trade .cb-save"); pg.wait_for_timeout(300)
+        pg.fill(".exchange-pane input[name=cb-transfer-name]", "organizations/x/apiKeys/tr9999"); pg.fill(".exchange-pane input[name=cb-transfer-secret]", "REVG==")
+        pg.click(".cb-key-transfer .cb-save"); pg.wait_for_timeout(300)
+        pg.fill(".real-sweep input[name=sweep-amount]", "50"); pg.fill(".real-sweep input[name=sweep-confirm]", "50"); pg.click(".real-sweep-go"); pg.wait_for_timeout(300)
+        ex_txt = pg.inner_text(".exchange-pane")
+        ex_ok = "abc123" in ex_txt and "1 520" in ex_txt.replace("\u202f", " ").replace("\xa0", " ") or "1,520" in ex_txt or "1.520" in ex_txt
+        ex_ok = ex_ok and "BIP-20DEC30-CDE" in ex_txt and (pg.evaluate("window.__cbSweep") or {}).get("usd") == "50"
+        if screens: pg.screenshot(path=f"{screens}/settings-exchange-{loc}.png")
+        if not ex_ok: print("exchange debug", loc, ex_txt[:400], file=sys.stderr)
+        nt_ok = nt_ok and ex_ok
+        pg.click(".modal-tabs button >> nth=5"); pg.check(".modal label.check input"); pg.wait_for_timeout(80)
         if screens: pg.screenshot(path=f"{screens}/settings-data-{loc}.png")
-        rec_ok = pg.evaluate("!!window.__recordOn") and ("МБ" in pg.inner_text(".modal") or "MB" in pg.inner_text(".modal")) and pg.locator(".modal .journal-info").count() == 1
+        rec_ok = nt_ok and pg.evaluate("!!window.__recordOn") and ("МБ" in pg.inner_text(".modal") or "MB" in pg.inner_text(".modal")) and pg.locator(".modal .journal-info").count() == 1
         pg.click(".modal-tabs button >> nth=2"); pg.fill(".modal input[name=max-order]", ""); pg.keyboard.press("Escape"); pg.wait_for_timeout(60)
         pg.wait_for_timeout(100)
         pg.locator(".asks .book-row").nth(3).dblclick(modifiers=["Control"])
@@ -294,7 +371,7 @@ with sync_playwright() as p:
         demo_ok = demo_ok and risk_ok and rec_ok
         # header: market / account / trading type selectors (only spot, demo, manual available yet)
         sel_ok = pg.locator(".topbar select.mode-select").count() == 2 and pg.locator(".topbar select.mode-trading").count() == 0 \
-            and pg.locator(".topbar select.mode-select option:disabled").count() == 1 and pg.locator(".topbar .strategies-open .mode-badge").count() >= 1
+            and pg.locator(".topbar select.mode-select option:disabled").count() <= 1 and pg.locator(".topbar .strategies-open .mode-badge").count() >= 1
         # futures: the busiest perp opens, tab and title say "ETH PERP", contract chip, leverage slider; orders carry leverage;
         # back to spot → BTC-USD
         pg.select_option(".topbar select.mode-market", "futures"); pg.wait_for_timeout(400)
@@ -338,7 +415,41 @@ with sync_playwright() as p:
         except Exception as ex:
             replay_ok = False; print("replay debug", loc, ex, flush=True)
         # settings → storage: sizes, two-step "delete all" for recordings
-        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=5"); pg.wait_for_selector(".storage-area", timeout=2000)
+        # Demo / Real: with a trade key the real account shows under the chart; chart orders are blocked there
+        pg.select_option(".mode-account", "real"); pg.wait_for_timeout(400)
+        # the real tabs: balance shows the account; positions list the futures position
+        pg.click(".real-tabs .tabbar button >> nth=0"); pg.wait_for_timeout(100)
+        real_ok = pg.locator(".real-tabs .real-account").count() == 1
+        pg.click(".real-tabs .tabbar button >> nth=1"); pg.wait_for_timeout(100)
+        real_ok = real_ok and "BIP-20DEC30-CDE" in pg.inner_text(".real-tabs")
+        # «sell all»: the balance is read again, the size rounded down; above the limit → the reason in words, the link to «Exchanges»
+        pg.click(".real-tabs .real-sell"); pg.wait_for_timeout(500)
+        last = (pg.evaluate("window.__cbOrders || []") or [None])[-1]
+        refusal = pg.locator(".tb-refusal").inner_text() if pg.locator(".tb-refusal").count() else ""
+        real_ok = real_ok and last is None and ("лимит" in refusal.lower() or "limit" in refusal.lower() or "límite" in refusal.lower()) and "real_limit_order" in refusal
+        if not real_ok: print("sell debug", loc, last, refusal[:200], file=sys.stderr)
+        if pg.locator(".tb-refusal .x").count(): pg.click(".tb-refusal .x")
+        pg.click(".real-tabs .tabbar button >> nth=2"); pg.wait_for_timeout(100)
+        # a real limit buy from the book goes out at once (no confirmation window) → the open real order → cancel all of the pair
+        pg.locator(".bids .book-row").nth(5).dblclick(modifiers=["Control"]); pg.wait_for_timeout(600)
+        real_ok = real_ok and pg.locator(".modal-back").count() == 0
+        sent = pg.evaluate("window.__cbOrders || []")
+        real_ok = real_ok and len(sent) == 1 and sent[0].get("side") == "buy" and sent[0].get("kind") == "limit" and pg.locator(".real-orders tbody tr").count() == 1
+        # the order's price is marked in the book (own orders), the tabs like the demo: closed orders, journal
+        real_ok = real_ok and pg.locator(".book-row.mine").count() >= 1
+        if screens: pg.screenshot(path=f"{screens}/real-orders-{loc}.png")
+        pg.click(".real-tabs .tabbar button >> nth=3"); pg.wait_for_timeout(200)
+        real_ok = real_ok and pg.locator(".real-closed tbody tr").count() == 1
+        pg.click(".real-tabs .tabbar button >> nth=4"); pg.wait_for_timeout(200)
+        real_ok = real_ok and pg.locator(".real-log tbody tr").count() == 1
+        pg.click(".real-tabs .tabbar button >> nth=2"); pg.wait_for_timeout(100)
+        pg.click(".real-cancel-all"); pg.wait_for_timeout(500)
+        real_ok = real_ok and pg.locator(".real-orders tbody tr").count() == 0
+        pg.select_option(".mode-account", "demo"); pg.wait_for_timeout(200)
+        real_ok = real_ok and pg.locator(".real-tabs").count() == 0
+        if not real_ok: print("real debug", loc, pg.locator(".real-tabs").count(), pg.evaluate("JSON.stringify(window.__cbOrders || [])"), pg.locator(".tradebar [role=status]").all_inner_texts(), file=sys.stderr)
+        rec_ok = rec_ok and real_ok
+        pg.click(".menu-btn"); pg.click(".modal-tabs button >> nth=6"); pg.wait_for_selector(".storage-area", timeout=2000)
         st_ok = pg.locator(".storage-area").count() == 4 and ("5,03" in pg.inner_text(".modal") or "5.03" in pg.inner_text(".modal")) and "51" in pg.inner_text(".storage-area[data-area=journal]")
         if screens: pg.screenshot(path=f"{screens}/settings-storage-{loc}.png")
         btn = pg.locator(".storage-area[data-area=recordings] button >> nth=1")
@@ -362,7 +473,7 @@ with sync_playwright() as p:
         if not mk_ok: print("market filter debug", loc, pg.locator(".scan-table tbody tr").count(), file=sys.stderr)
         # futures: the table of US futures, and a futures filter (market «Фьючерсы») shows the futures table
         pg.click(".market-analysis .q-FUT"); pg.wait_for_timeout(300)
-        fut_ok = "BIP-20DEC30-CDE" in pg.locator(".scan-table").inner_text()
+        fut_ok = "BIP-20DEC30-CDE" in pg.locator(".scan-table").inner_text() and pg.locator(".scan-table td.scan-cv").first.inner_text().startswith("600")
         pg.click(".market-analysis .q-USD"); pg.wait_for_timeout(300)
         pg.select_option(".market-analysis select[name=scan-filter]", "+"); pg.wait_for_timeout(100)
         pg.select_option(".scan-filter-editor select[name=scan-filter-market]", "futures")
@@ -447,20 +558,32 @@ with sync_playwright() as p:
         if screens: pg.screenshot(path=f"{screens}/strategies-run-{loc}.png")
         # tick strategy: + Add → Drop; 7 settings tabs; a change is marked ** until saved; the hint line explains it
         pg.click(".tree-manage .tm-add"); pg.click(".tree-types .tt-drop"); pg.wait_for_selector(".tick-editor", timeout=1000)
-        sg_ok = sg_ok and pg.locator(".tick-tabs button").count() == 5 and pg.locator(".tree-title").inner_text().endswith(")")
+        sg_ok = sg_ok and pg.locator(".tick-tabs button").count() == 6 and pg.locator(".tree-title").inner_text().endswith(")")
         pg.click(".tick-tabs button >> nth=4"); pg.wait_for_timeout(30)
         pg.hover("label[for=tp-drop_pct]"); pg.wait_for_timeout(30)
         sg_ok = sg_ok and pg.locator(".tree-hint").inner_text() != hint0
         pg.fill("#tp-drop_pct", "3"); pg.locator("#tp-drop_pct").blur(); pg.wait_for_timeout(50)
         sg_ok = sg_ok and "**" in pg.locator(".tree-row.strategy.sel").inner_text() and "**" in pg.locator(".tree-manage .tm-save").inner_text()
         if screens: pg.screenshot(path=f"{screens}/strategies-tick-{loc}.png")
+        # «Фильтры»: an own condition (24h volume above 5m) and a saved market-analysis filter
+        pg.click(".tick-tabs button >> nth=5"); pg.wait_for_timeout(50)
+        pg.fill(".gate input[name=gate-v-vol24]", "5m"); pg.check(".gate input[name=gate-vol24]"); pg.wait_for_timeout(50)
+        pg.select_option(".gate select[name=gate-add]", index=1); pg.wait_for_timeout(50)
+        if screens: pg.screenshot(path=f"{screens}/strategies-tick-filters-{loc}.png")
         pg.click(".tree-manage .tm-save"); pg.wait_for_timeout(250)
+        gp = ([x for x in pg.evaluate("window.__strats") if x.get("kind") == "tick"] or [{"p": {}}])[0]["p"]
+        gate_ok = '"vol24"' in gp.get("flt_conds", "") and "5000000" in gp.get("flt_conds", "") and gp.get("flt_saved", "") != ""
+        if not gate_ok: print("gate debug", loc, gp.get("flt_conds"), gp.get("flt_saved"), file=sys.stderr)
+        sg_ok = sg_ok and gate_ok
         ticks = [x for x in pg.evaluate("window.__strats") if x.get("kind") == "tick"]
         tick_ok = len(ticks) == 1 and ticks[0]["type"] == "drop" and ticks[0]["p"]["drop_pct"] == 3 and len(pg.evaluate("window.__changes || []")) >= 1
         tid = ticks[0]["id"] if ticks else ""
         # enable it: the app gets it; the editor shows what it waits for on its pairs
         pg.check(f"input[name=on-{tid}]"); pg.wait_for_timeout(2300)
         tick_ok = tick_ok and (pg.evaluate("window.__ticksOn") or {}).get("ids") == [tid] and pg.locator(".tick-live li").count() >= 1
+        # live counters next to a running strategy: pairs passing its filters, signals, orders
+        try: pg.wait_for_selector(f".tree-row.strategy .diag-badge", timeout=3000)
+        except Exception: tick_ok = False; print("diag badge missing", loc, file=sys.stderr)
         # folders: right click on the tree → new folder «Longs»; move the tick strategy into it
         box = pg.locator(".tree-pane").bounding_box()
         pg.mouse.click(box["x"] + 60, box["y"] + box["height"] - 20, button="right"); pg.wait_for_timeout(50)
@@ -492,13 +615,64 @@ with sync_playwright() as p:
         tick_ok = tick_ok and "(drop)" in pg.locator(".changes-log pre").inner_text()
         pg.click(".changes-log .modal-head button"); pg.wait_for_timeout(30)
         if screens: pg.screenshot(path=f"{screens}/strategies-tree-{loc}.png")
-        # reports: one row per strategy, its trades with the entry reason
-        pg.click(".modal.strategies .strat-tabs button >> nth=3"); pg.wait_for_selector(".report-sum tbody tr", timeout=2000)
+        # reports: no tab in the strategies window any more; their own window next to «Анализ рынка»
+        tick_ok = tick_ok and pg.locator(".modal.strategies .strat-tabs button").count() == 4
+        pg.locator(".modal.strategies .modal-head button", has_text="×").click(); pg.wait_for_timeout(50)
+        pg.click(".reports-open"); pg.wait_for_selector(".reports-window .deals-table tbody tr", timeout=2000)
+        # «Сделки»: every closed trade (strategy and manual), sort by a column, filter, delete what the filter shows
+        rep_ok = pg.locator(".deals-table tbody tr").count() == 2
+        pg.locator(".deals-table th", has_text=("P&L" if True else "")).first.click(); pg.wait_for_timeout(30)
+        rep_ok = rep_ok and "ETH-USD" in pg.locator(".deals-table tbody tr >> nth=0").inner_text()
+        pg.locator(".deals-table th", has_text="P&L").first.click(); pg.wait_for_timeout(30)
+        rep_ok = rep_ok and "BTC-USD" in pg.locator(".deals-table tbody tr >> nth=0").inner_text()
+        # «Все колонки»: every field of the list in one row; a column can be hidden and shown again
+        n_all = pg.locator(".deals-table thead th").count()
+        rep_ok = rep_ok and n_all == 20 + 2 * 60
+        pg.click(".deals-table thead th >> nth=1 >> .col-hide"); pg.wait_for_timeout(30)
+        rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == n_all - 1 and pg.locator(".deals-hidden").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/reports-all-{loc}.png")
+        pg.locator(".deals-hidden button >> nth=1").click(); pg.wait_for_timeout(30)
+        rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == n_all
+        pg.select_option("select[name=deals-cols]", "flow"); pg.wait_for_timeout(30)
+        rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == 6 + 9
+        pg.select_option("select[name=deals-cols]", "trade"); pg.wait_for_timeout(30)
+        pg.click(".deals-table tbody tr >> nth=0"); pg.wait_for_timeout(30)
+        rep_ok = rep_ok and pg.locator(".deals-detail").count() == 1
+        # the AI review's decisions about the ETH trade show in its details
+        pg.click(".deals-table tbody tr.report-row >> nth=0"); pg.locator(".deals-table tbody tr.report-row", has_text="ETH-USD").click()
+        try: pg.wait_for_selector(".deals-reviews tbody tr", timeout=3000)
+        except Exception: rep_ok = False; print("review rows missing", loc, file=sys.stderr)
+        pg.locator(".deals-table tbody tr.report-row", has_text="ETH-USD").click(); pg.click(".deals-table tbody tr.report-row >> nth=0"); pg.wait_for_timeout(30)
+        pg.click(".deals-add-cond"); pg.select_option(".deals-cond select >> nth=0", "pair"); pg.select_option(".deals-cond select >> nth=1", "has"); pg.fill(".deals-cond-v", "eth"); pg.wait_for_timeout(50)
+        rep_ok = rep_ok and pg.locator(".deals-table tbody tr.report-row").count() == 1
+        if screens: pg.screenshot(path=f"{screens}/reports-deals-{loc}.png")
+        pg.click(".deals-delete"); pg.wait_for_timeout(30); pg.click(".deals-delete"); pg.wait_for_timeout(400)
+        rep_ok = rep_ok and pg.evaluate("window.__repDeleted || []") == ["1-1795377000000"] and pg.locator(".deals-table tbody tr.report-row").count() == 0
+        pg.fill(".deals-cond-v", ""); pg.wait_for_timeout(50)
+        rep_ok = rep_ok and pg.locator(".deals-table tbody tr.report-row").count() == 1
+        pg.evaluate("window.__repDeleted = []")
+        # reopened: everything is read again
+        pg.locator(".reports-window .modal-head button", has_text="×").click(); pg.wait_for_timeout(50)
+        pg.click(".reports-open"); pg.wait_for_selector(".reports-window .deals-table tbody tr", timeout=2000)
+        # by strategy / by coin, as before
+        pg.click(".reports-tab-strategies"); pg.wait_for_selector(".report-sum tbody tr", timeout=2000)
         pg.click(".report-sum tbody tr >> nth=0"); pg.wait_for_timeout(50)
-        tick_ok = tick_ok and pg.locator(".report-trades tbody tr").count() == 1 and "2.31" in pg.locator(".report-trades .report-why").inner_text()
-        if screens: pg.screenshot(path=f"{screens}/strategies-report-{loc}.png")
+        rep_ok = rep_ok and pg.locator(".report-trades tbody tr").count() == 1 and "2.31" in pg.locator(".report-trades .report-why").inner_text()
+        pg.click(".reports-tab-coins"); pg.wait_for_selector(".report-coins tbody tr", timeout=2000)
+        pg.locator(".report-coins tbody tr", has_text="ETH-USD").click(); pg.wait_for_timeout(50)
+        pg.click(".report-detail .report-trades tbody tr >> nth=0"); pg.wait_for_timeout(50)
+        rep_ok = rep_ok and pg.locator(".report-snap tbody tr").count() == 6
+        if screens: pg.screenshot(path=f"{screens}/reports-coins-{loc}.png")
+        pg.click(".report-clear"); pg.wait_for_timeout(30); pg.click(".report-clear"); pg.wait_for_timeout(400)
+        rep_ok = rep_ok and pg.locator(".report-coins").count() == 0 and "2026-11-26_01-00-00" in pg.locator(".report-pane").inner_text()
+        if not rep_ok: print("report debug", loc, pg.locator(".reports-window").inner_text()[:400], file=sys.stderr)
+        tick_ok = tick_ok and rep_ok
+        pg.evaluate("window.__repCleared = false")
+        pg.click(".reports-tab-deals"); pg.wait_for_timeout(30)
+        pg.locator(".reports-window .modal-head button", has_text="×").click(); pg.wait_for_timeout(50)
+        pg.click(".topbar .strategies-open"); pg.wait_for_selector(".modal.strategies .tree-pane", timeout=2000)
         # AI: without a key the settings open; save a key, send an example task → a tool line and an answer
-        pg.click(".modal.strategies .strat-tabs button >> nth=4"); pg.wait_for_selector(".ai-settings", timeout=2000)
+        pg.click(".modal.strategies .strat-tabs button >> nth=3"); pg.wait_for_selector(".ai-settings", timeout=2000)
         # Strata: preset, start (local server) → address set and the model taken from /v1/models
         pg.locator(".ai-settings .row >> nth=0").locator("button", has_text="Strata").click(); pg.wait_for_timeout(80)
         pg.click(".strata-launch"); pg.wait_for_timeout(2200)
@@ -520,6 +694,47 @@ with sync_playwright() as p:
         ask_ok = ask_ok and pg.locator(".ai-ask.open").count() == 0 and pg.locator(".ai-tool").count() == 2 and pg.locator(".ai-assistant").count() == 2
         if not ask_ok: print("ai ask debug", loc, pg.locator(".ai-ask.open").count(), pg.locator(".ai-tool").count(), pg.locator(".ai-assistant").count(), pg.locator(".ai-list").inner_text()[-300:], file=sys.stderr)
         ai_ok = ai_ok and ask_ok
+        # a screenshot for the AI: 📎 → the picture shows above the input and goes with the message
+        import base64, tempfile
+        png = os.path.join(tempfile.gettempdir(), "tv-shot.png")
+        open(png, "wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+        pg.set_input_files(".ai-input input[name=ai-file]", png); pg.wait_for_timeout(300)
+        img_ok = pg.locator(".ai-imgs .ai-img").count() == 1
+        pg.fill(".ai-input textarea[name=ai-text]", "what is on the picture"); pg.click(".ai-send"); pg.wait_for_timeout(1500)
+        sent = pg.evaluate("window.__aiImages") or []
+        img_ok = img_ok and len(sent) == 1 and sent[0].startswith("data:image/png;base64,") and pg.locator(".ai-imgs").count() == 0
+        if not img_ok: print("ai image debug", loc, len(sent), file=sys.stderr)
+        ai_ok = ai_ok and img_ok
+        # a cut answer: the notice with «Продолжить» sends «go on»; the length limit is a setting
+        pg.fill(".ai-input textarea[name=ai-text]", "длинный отчёт")
+        pg.wait_for_selector(".ai-send:not([disabled])", timeout=5000); pg.click(".ai-send")
+        try: pg.wait_for_selector(".ai-continue", timeout=5000)
+        except Exception: pass
+        cut_ok = pg.locator(".ai-cut").count() == 1 and "4096" in pg.locator(".ai-cut").inner_text() and pg.locator(".ai-continue").count() == 1
+        pg.click(".ai-continue"); pg.wait_for_timeout(1000)
+        cut_ok = cut_ok and pg.locator(".ai-user").last.inner_text().strip() != "" and pg.locator(".ai-continue").count() == 0
+        if not cut_ok: print("ai cut debug", loc, pg.locator(".ai-list").inner_text()[-300:], file=sys.stderr)
+        ai_ok = ai_ok and cut_ok
+        # autopilot: on, every 30 min, a run now; the «ИИ» switch of the window follows it
+        pg.check(".ai-auto input[name=ai-auto]"); pg.wait_for_timeout(150)
+        pg.select_option(".ai-auto select[name=ai-auto-every]", "30"); pg.wait_for_timeout(150)
+        pg.wait_for_selector(".ai-auto-now:not([disabled])", timeout=5000); pg.click(".ai-auto-now"); pg.wait_for_timeout(200)
+        # AI order review: mode «acts», every 5 min
+        pg.select_option("select[name=ai-review-mode]", "act"); pg.wait_for_timeout(100)
+        pg.select_option("select[name=ai-review-every]", "300"); pg.wait_for_timeout(100)
+        rv = pg.evaluate("window.__review || {}")
+        if not (rv.get("mode") == "act" and rv.get("every_s") == 300 and pg.locator(".ai-review.on").count() == 1): print("review fail", loc, rv, file=sys.stderr); ai_ok = False
+        au = pg.evaluate("window.__auto || {}")
+        auto_ok = au.get("on") is True and au.get("every_min") == 30 and pg.evaluate("window.__autoRuns || 0") == 1
+        pg.click(".strat-tabs button >> nth=0")
+        try: pg.wait_for_selector(".strat-switches input[name=sw-ai]:checked", timeout=3000)
+        except Exception: auto_ok = False
+        pg.wait_for_timeout(100)
+        pg.uncheck(".strat-switches input[name=sw-ai]"); pg.wait_for_timeout(200)
+        auto_ok = auto_ok and (pg.evaluate("window.__auto || {}")).get("on") is False
+        pg.click(".strat-tabs button >> nth=3"); pg.wait_for_timeout(200)
+        if not auto_ok: print("autopilot debug", loc, au, pg.evaluate("window.__autoRuns || 0"), pg.evaluate("window.__auto || {}").get("on"), file=sys.stderr)
+        ai_ok = ai_ok and auto_ok
         if not ai_ok: print("ai debug", loc, pg.locator(".ai-pane").inner_text()[:400], file=sys.stderr)
         tick_ok = tick_ok and ai_ok and strata_ok
         pg.click(".modal.strategies .strat-tabs button >> nth=1"); pg.wait_for_timeout(50)

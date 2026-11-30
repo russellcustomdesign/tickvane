@@ -91,6 +91,38 @@ export interface Grid {
   cloud?: boolean; trigger?: number;
   /** minutes until unfilled orders are cancelled (0 / missing = never) */
   ttl?: number;
+  /** the grid's own TP / SL (% from each order's fill), not the trading bar's (owner 2026-11-26) */
+  tpOn?: boolean; tp?: number; slOn?: boolean; sl?: number;
+  /** when every order of one grid has filled (a strong spike took them all): merge them into one position with TP / SL from the average */
+  merge?: boolean;
+  /** trailing TP: from `ttpAct` % profit the fixed TP is dropped and the stop follows the best price at `ttpDist` % */
+  ttpOn?: boolean; ttpAct?: number; ttpDist?: number;
+  /** trailing SL: from `tslAct` % profit the stop follows the best price at `tslDist` % (the fixed TP stays) */
+  tslOn?: boolean; tslAct?: number; tslDist?: number;
+}
+/** The grid's stops with their defaults (TP 1 % on, SL off). */
+export function gridStops(g: Grid): TpSl { return { tpOn: g.tpOn ?? true, tp: g.tp ?? 1, slOn: g.slOn ?? false, sl: g.sl ?? 1 }; }
+
+/** What a grid position's stops should become now (undefined = leave as is). `best`: the best price since it opened
+ * (highest for a long, lowest for a short). Stops only ever move in the position's favour. */
+export function gridTrail(g: Grid, p: { entry: number; tp: number | null; sl: number | null; short: boolean }, best: number): { tp?: null; sl?: number } {
+  if (!(p.entry > 0) || !(best > 0)) return {};
+  const profit = p.short ? (p.entry / best - 1) * 100 : (best / p.entry - 1) * 100;
+  const out: { tp?: null; sl?: number } = {};
+  let sl: number | null = p.sl;
+  const follow = (dist: number) => {
+    const s = p.short ? best * (1 + dist / 100) : best * (1 - dist / 100);
+    if (sl === null || (p.short ? s < sl : s > sl)) sl = s;
+  };
+  if (g.ttpOn && profit >= (g.ttpAct ?? g.tp ?? 1)) { if (p.tp !== null) out.tp = null; follow(g.ttpDist ?? 0.3); }
+  if (g.tslOn && profit >= (g.tslAct ?? 1)) follow(g.tslDist ?? 1);
+  if (sl !== null && sl !== p.sl && (p.sl === null || Math.abs(sl - p.sl) / p.sl > 0.0002)) out.sl = sl;
+  return out;
+}
+/** "grid:<n>:<batch>" → the grid's number (1-based) and the batch, or null. */
+export function gridSource(src: string | undefined): { n: number; batch: string } | null {
+  const m = /^grid:(\d+):([A-Za-z0-9_-]+)$/.exec(src ?? "");
+  return m ? { n: +m[1], batch: m[2] } : null;
 }
 /** Trigger price of a cloud order `pct` % nearer to the market than its price (buy: above, sell: below). */
 export const cloudTrigger = (side: "buy" | "sell", price: number, pct: number) => price * (side === "buy" ? 1 + pct / 100 : 1 - pct / 100);

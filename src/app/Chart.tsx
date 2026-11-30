@@ -1,15 +1,16 @@
 // Block `candle-chart` (M1 scope): live 1-minute candles + volume, time zone aware, incomplete-bar label.
 // Library: TradingView Lightweight Charts v5 (ADR 0001). The attribution logo stays on (licence).
 import { useEffect, useRef, type ReactNode } from "react";
+import { KIND_COLOR, lineAt as patAt, shortTag, tfLabel, type Pattern } from "./visual.ts";
 import {
-  createChart, CandlestickSeries, HistogramSeries, LineSeries, ColorType,
+  createChart, createSeriesMarkers, CandlestickSeries, HistogramSeries, LineSeries, ColorType,
   type IChartApi, type ISeriesApi, type UTCTimestamp, type Time,
 } from "lightweight-charts";
 import { planChartUpdate, type WireCandle } from "./candles.ts";
 import { chartPrice, scaleOf } from "./format.ts";
 import type { Locale } from "../blocks/localization/index.ts";
 import { PALETTES, type Palette } from "./theme.ts";
-import type { ChartDrag, ChartHover, ChartLine, ChartLineClick, ChartMouse } from "./chartTrade.ts";
+import { DEFAULT_MARK_STYLE, type ChartDrag, type ChartHover, type ChartLine, type ChartLineClick, type ChartMouse, type MarkStyle, type TradeMark } from "./chartTrade.ts";
 import type { IPriceLine } from "lightweight-charts";
 
 interface Props {
@@ -31,6 +32,11 @@ interface Props {
   studies?: Study[];
   /** drawn over the chart's top-left corner (strategy panel) */
   extra?: ReactNode;
+  /** where own positions opened / closed (time bars only), and how they look */
+  marks?: TradeMark[];
+  markStyle?: MarkStyle;
+  /** «Визуальные стратегии»: patterns to draw */
+  patterns?: Pattern[];
 }
 export interface Study { key: string; color: string; label: string; points: [number, number][] }
 
@@ -44,7 +50,7 @@ function toVol(c: WireCandle) {
   return { time: c[0] as UTCTimestamp, value: Number(c[5]), color: Number(c[4]) >= Number(c[1]) ? "rgba(46,189,133,0.45)" : "rgba(232,84,84,0.45)" };
 }
 
-export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse, onHover, onLineDrag, onLineClick, studies = [], extra }: Props) {
+export function Chart({ candles, version, locale, timeZone, overlay, incompleteLabel, barTimes, palette = PALETTES.dark, lines = [], onChartMouse, onHover, onLineDrag, onLineClick, studies = [], extra, marks = [], markStyle, patterns = [] }: Props) {
   const mouseRef = useRef<ChartMouse | undefined>(onChartMouse);
   mouseRef.current = onChartMouse;
   const cb = useRef({ onHover, onLineDrag, onLineClick, lines });
@@ -206,6 +212,69 @@ export function Chart({ candles, version, locale, timeZone, overlay, incompleteL
     el.addEventListener("dblclick", dbl, true); el.addEventListener("click", clk, true); el.addEventListener("contextmenu", ctx, true);
     return () => { el.removeEventListener("dblclick", dbl, true); el.removeEventListener("click", clk, true); el.removeEventListener("contextmenu", ctx, true); };
   }, []);
+
+  // where own positions opened / closed: series markers on the bar of that moment, at the trade price
+  const markApi = useRef<{ setMarkers(m: unknown[]): void } | null>(null);
+  const tradeLines = useRef<ISeriesApi<"Line">[]>([]);
+  const ms_ = markStyle ?? DEFAULT_MARK_STYLE;
+  const markKey = barTimes ? "" : `${marks.map((m) => m.key + m.label).join("|")}:${candles.length ? candles[0][0] : 0}:${JSON.stringify(ms_)}`;
+  useEffect(() => {
+    const b = bars.current, c = chart.current;
+    if (!b || !c) return;
+    const times = candles.map((x) => x[0]);
+    const barOf = (ms: number) => { const t = Math.floor(ms / 1000); let a = 0, z = times.length - 1; if (z < 0 || t < times[0]) return null; while (a < z) { const m = (a + z + 1) >> 1; if (times[m] <= t) a = m; else z = m - 1; } return times[a]; };
+    // own colours (never the candles' green / red), size from the settings, P&L label coloured by the result
+    const list = barTimes ? [] : marks.flatMap((m) => {
+      const time = barOf(m.ms);
+      if (time === null) return [];
+      return [{ time: time as UTCTimestamp, position: "atPriceMiddle", price: m.price, size: ms_.size,
+        color: m.kind === "in" ? ms_.inColor : ms_.outColor, shape: m.kind === "in" ? (m.short ? "arrowDown" : "arrowUp") : "square", text: m.label }];
+    }).sort((a, z) => a.time - z.time);
+    try {
+      if (!markApi.current) markApi.current = createSeriesMarkers(b, list);
+      else markApi.current.setMarkers(list);
+      // the position line from entry to exit (green on profit, red on loss); the zone box needs the tick chart
+      for (const l of tradeLines.current) c.removeSeries(l);
+      tradeLines.current = [];
+      if (!barTimes && ms_.zone) {
+        for (const m of marks.slice(-40)) {
+          if (m.kind !== "out" || m.entryMs === undefined || m.entryPrice === undefined) continue;
+          const ta = barOf(m.entryMs), tz = barOf(m.ms);
+          if (ta === null || tz === null || ta >= tz) continue;
+          const l = c.addSeries(LineSeries, { color: m.win ? UP : DOWN, lineWidth: 3, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+          l.setData([{ time: ta as UTCTimestamp, value: m.entryPrice }, { time: tz as UTCTimestamp, value: m.price }]);
+          tradeLines.current.push(l);
+        }
+      }
+    } catch { /* chart gone */ }
+  }, [markKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // «Визуальные стратегии»: each pattern line as a two-point line series from its start (clamped to the loaded bars)
+  // to the last bar, in the group's colour; levels dashed, trend lines solid; the tag on the price scale
+  const patSeries = useRef<ISeriesApi<"Line">[]>([]);
+  const patKey = barTimes ? "" : `${patterns.map((p) => `${p.kind}${p.name}${p.tf}${p.score}${p.status}${p.lines.map((l) => `${l.p1}:${l.p2}`).join(",")}`).join("|")}:${candles.length ? candles[0][0] : 0}:${candles.length ? candles[candles.length - 1][0] : 0}`;
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    for (const l of patSeries.current) { try { c.removeSeries(l); } catch { /* gone */ } }
+    patSeries.current = [];
+    if (barTimes || candles.length < 2) return;
+    const t0 = candles[0][0], t1 = candles[candles.length - 1][0];
+    // snap to a loaded bar's time, so no new points appear on the time scale
+    const snap = (t: number) => { if (t <= t0) return t0; let a = 0, z = candles.length - 1; while (a < z) { const m = (a + z + 1) >> 1; if (candles[m][0] <= t) a = m; else z = m - 1; } return candles[a][0]; };
+    try {
+      for (const p of patterns) {
+        for (const l of p.lines) {
+          const a = snap(l.t1), z = t1;
+          if (a >= z) continue;
+          const ser = c.addSeries(LineSeries, { color: KIND_COLOR[p.kind] ?? "#cfd8e3", lineWidth: l.role === "neck" ? 2 : 1, lineStyle: l.p1 === l.p2 ? 2 : 0,
+            priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, title: `${shortTag(p)} ${tfLabel(p.tf)}` });
+          ser.setData([{ time: a as UTCTimestamp, value: patAt(l, a) }, { time: z as UTCTimestamp, value: patAt(l, z) }]);
+          patSeries.current.push(ser);
+        }
+      }
+    } catch { /* chart gone */ }
+  }, [patKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // strategy indicator lines: one line series each, replaced when the data changes
   const studySeries = useRef(new Map<string, ISeriesApi<"Line">>());

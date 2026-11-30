@@ -10,7 +10,7 @@ use crate::json::{self, Json};
 use std::collections::BTreeMap;
 
 /// Strategy types. Ideas follow well-known tick bots; names and code are ours.
-pub const TYPES: &[&str] = &["drop", "walls", "pump", "corridor", "strike", "volumes", "waves", "delta", "manual", "combo", "listing", "top", "spread", "hook", "activity", "alerts"];
+pub const TYPES: &[&str] = &["drop", "walls", "pump", "corridor", "strike", "volumes", "waves", "delta", "manual", "combo", "listing", "top", "spread", "hook", "activity", "alerts", "zones"];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind { Num { min: f64, max: f64, def: f64 }, Bool(bool), Choice(&'static [&'static str], &'static str), Text(&'static str), Strat }
@@ -29,7 +29,7 @@ const ALL: &[&str] = &[];
 const BIG: f64 = 1e12;
 
 /// Settings tabs in display order.
-pub const TABS: &[&str] = &["main", "buy", "sell", "stops", "strategy"];
+pub const TABS: &[&str] = &["main", "buy", "sell", "stops", "strategy", "filters"];
 
 pub const PARAMS: &[Param] = &[
     // main
@@ -63,8 +63,7 @@ pub const PARAMS: &[Param] = &[
     n("stops", "stop_pct", 0.0, 99.0, 2.0, ALL),
     n("stops", "time_stop_s", 0.0, 86_400.0, 0.0, ALL),
     n("stops", "trailing_pct", 0.0, 50.0, 0.0, ALL),
-    n("stops", "loss_limit_usd", 0.0, 1e9, 0.0, ALL),
-    n("stops", "loss_streak", 0.0, 100.0, 0.0, ALL),
+    // loss limits moved to the terminal (AlgoLimits, owner 2026-11-28); old files' loss_limit_usd / loss_streak are ignored
     n("stops", "trailing_from", 0.0, 1000.0, 0.5, ALL),
     // strategy: Падение (drop)
     n("strategy", "drop_time_s", 4.0, 3_600.0, 100.0, &["drop"]),
@@ -94,6 +93,10 @@ pub const PARAMS: &[Param] = &[
     n("strategy", "cor_price", 0.01, 90.0, 3.0, &["corridor"]),
     n("strategy", "cor_price_min", 0.005, 90.0, 2.0, &["corridor"]),
     c("strategy", "cor_use_price", &["bid", "ask", "trade"], "trade", &["corridor"]),
+    // owner 2026-11-26: the corridor chases the price — its order is re-placed at the same distance whenever the
+    // price moves by more than `cor_step` % (either way); off = the old band (moves only outside min … far)
+    b("strategy", "cor_follow", true, &["corridor"]),
+    n("strategy", "cor_step", 0.01, 5.0, 0.05, &["corridor"]),
     n("strategy", "cor_replace_delay_s", 0.0, 60.0, 0.5, &["corridor"]),
     n("strategy", "cor_raise_wait_s", 0.0, 60.0, 0.2, &["corridor"]),
     n("strategy", "cor_add_1h", -10.0, 10.0, 0.0, &["corridor"]),
@@ -224,6 +227,32 @@ pub const PARAMS: &[Param] = &[
     n("strategy", "act_order_step", 0.01, 1e6, 1.0, &["activity"]),
     n("strategy", "act_e_min", 1.0, 100.0, 25.0, &["activity"]),
     n("strategy", "act_count_min", 3.0, 10_000.0, 10.0, &["activity"]),
+    // Отложенные от зон (zones, owner 2026-11-28): a resting limit order placed in advance inside a strong zone of the
+    // pair (support for a long, resistance for a short) found on its 15 m / 1 h / 4 h candles; stop beyond the zone,
+    // target at the next zone on the other side (or the pattern's target, or «Цель %»); placed only when the reward
+    // after fees is at least `zn_rr` times the loss; cancelled when the zone breaks, disappears or the flow turns.
+    c("strategy", "zn_mode", &["bounce", "breakout"], "bounce", &["zones"]),
+    c("strategy", "zn_src", &["any", "levels", "volume", "fib", "figures"], "any", &["zones"]),
+    c("strategy", "zn_tf", &["any", "15m", "1h", "4h"], "any", &["zones"]),
+    n("strategy", "zn_score", 30.0, 100.0, 65.0, &["zones"]),
+    n("strategy", "zn_confl", 1.0, 6.0, 1.0, &["zones"]),
+    n("strategy", "zn_dist_min", 0.0, 20.0, 0.1, &["zones"]),
+    n("strategy", "zn_dist_max", 0.05, 30.0, 1.5, &["zones"]),
+    n("strategy", "zn_entry", 0.0, 100.0, 30.0, &["zones"]),
+    c("strategy", "zn_stop", &["zone", "pct"], "zone", &["zones"]),
+    n("strategy", "zn_stop_pad", 0.0, 10.0, 0.3, &["zones"]),
+    c("strategy", "zn_target", &["zone", "pattern", "pct"], "zone", &["zones"]),
+    n("strategy", "zn_tp_pad", 0.0, 5.0, 0.15, &["zones"]),
+    n("strategy", "zn_rr", 0.0, 10.0, 1.5, &["zones"]),
+    n("strategy", "zn_flow", 0.0, 100.0, 0.0, &["zones"]),
+    b("strategy", "zn_follow", true, &["zones"]),
+    // Фильтры (every type, owner 2026-11-24): the strategy trades only pairs that pass its own conditions on the
+    // market-analysis numbers (JSON list [{"f","op","v"}], every one must hold) and every chosen saved filter
+    // (ids separated by commas); empty = no gate. Pairs with an open order or position stay until the trade ends.
+    t("filters", "flt_conds", "", ALL),
+    t("filters", "flt_saved", "", ALL),
+    // owner 2026-11-25: an unfilled entry order is cancelled when its pair has left the gate (open positions stay)
+    b("filters", "flt_cancel", true, ALL),
     // Алерты (alerts)
     n("strategy", "alert_price", 0.0, 1e12, 0.0, &["alerts"]),
     c("strategy", "alert_dir", &["up", "down", "any"], "any", &["alerts"]),
@@ -260,7 +289,7 @@ impl TickStrategy {
                     if d.key == "pairs" && x == "all" { x = "usd".into(); }
                     Val::Text(if opts.contains(&x.as_str()) { x } else { def.to_string() })
                 }
-                Kind::Text(def) => Val::Text(pj.str(d.key).map(|s| s.chars().take(600).collect()).unwrap_or_else(|| def.to_string())),
+                Kind::Text(def) => Val::Text(pj.str(d.key).map(|s| s.chars().take(if d.key.starts_with("flt_") { 4000 } else { 600 }).collect()).unwrap_or_else(|| def.to_string())),
                 Kind::Strat => Val::Text(pj.str(d.key).unwrap_or("").chars().take(60).collect()),
             };
             p.insert(d.key, v);
@@ -271,6 +300,11 @@ impl TickStrategy {
     }
     /// Cross-parameter checks.
     fn check(&self) -> Result<(), String> {
+        let fc = self.text("flt_conds").trim();
+        if !fc.is_empty() {
+            let n = json::parse(fc).ok().and_then(|j| if let Json::Arr(a) = j { Some(a.len()) } else { None }).ok_or("flt_conds: a JSON list [{\"f\",\"op\",\"v\"}]")?;
+            if crate::scan::parse_filters(&format!("[{{\"id\":\"g\",\"name\":\"g\",\"conds\":{fc}}}]"))?.first().map(|f| f.conds.len()) != Some(n) { return Err("flt_conds: unknown field, operator or value".into()); }
+        }
         if self.ty == "corridor" && self.num("cor_price_min") >= self.num("cor_price") { return Err("cor_price_min must be below cor_price".into()); }
         if self.ty == "combo" && (self.text("combo_start").is_empty() || self.text("combo_end").is_empty()) { return Err("combo: choose the start and end strategies".into()); }
         if self.ty == "combo" && self.num("combo_delay_max") < self.num("combo_delay_min") { return Err("combo: max delay below min delay".into()); }
@@ -284,6 +318,13 @@ impl TickStrategy {
     pub fn num(&self, k: &str) -> f64 { match self.p.get(k) { Some(Val::Num(x)) => *x, Some(Val::Text(s)) => s.parse().unwrap_or(0.0), _ => 0.0 } }
     pub fn flag(&self, k: &str) -> bool { matches!(self.p.get(k), Some(Val::Bool(true))) }
     pub fn text(&self, k: &str) -> &str { match self.p.get(k) { Some(Val::Text(s)) => s, _ => "" } }
+    /// The «Фильтры» gate: (own conditions as JSON, saved filter ids); None when the strategy has none.
+    pub fn gate(&self) -> Option<(String, Vec<String>)> {
+        let conds = self.text("flt_conds").trim().to_string();
+        let saved: Vec<String> = self.text("flt_saved").split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        let empty = conds.is_empty() || conds == "[]";
+        if empty && saved.is_empty() { None } else { Some((if empty { String::new() } else { conds }, saved)) }
+    }
     pub fn short(&self) -> bool { self.text("side") == "short" }
     /// Pairs from the white list (upper case, trimmed).
     pub fn list(&self, k: &str) -> Vec<String> { self.text(k).split([',', ' ', ';', '\n']).map(|x| x.trim().to_ascii_uppercase()).filter(|x| !x.is_empty()).collect() }

@@ -1,5 +1,8 @@
 // App root: settings-backed language, last venue/instrument restored on start.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { MarkStyle } from "./chartTrade.ts";
+import type { VisualPrefs } from "./visual.ts";
+import { invoke } from "@tauri-apps/api/core";
 import { PALETTES, resolveTheme, type ThemeSetting } from "./theme.ts";
 import type { Layout } from "./layout.ts";
 import type { Locale } from "../blocks/localization/index.ts";
@@ -47,6 +50,8 @@ export function App({ settings }: { settings: SettingsStore }) {
   const closePair = (p: string) => { const r = closeTab(tabs, p, product); saveTabs(r.tabs); if (r.active !== product) { setProduct(r.active); void settings.set("ui.lastProduct", r.active); } };
   const [presets, setPresets] = useState<number[]>(() => settings.get<number[]>("ui.sizePresets"));
   const [orderSize, setOrderSize] = useState<number>(() => settings.get<number>("ui.orderSize"));
+  const [futSize, setFutSize] = useState<number>(() => settings.get<number>("ui.futSize"));
+  const [futPresets, setFutPresets] = useState<number[]>(() => settings.get<number[]>("ui.futPresets"));
   const [orderType, setOrderType] = useState<"limit" | "market">(() => settings.get<"limit" | "market">("ui.orderType"));
   const [market, setMarket] = useState<Market>(() => settings.get<Market>("ui.market"));
   const [bindings, setBindings] = useState<Bindings>(() => withDefaults(settings.get<Bindings>("ui.hotkeys")));
@@ -57,11 +62,17 @@ export function App({ settings }: { settings: SettingsStore }) {
   const [algoOn, setAlgoOn] = useState<boolean>(() => settings.get<boolean>("ui.algoOn"));
   const [grids, setGrids] = useState<Grid[]>(() => settings.get<Grid[]>("ui.grids"));
   const [activeGrid, setActiveGrid] = useState<number>(() => settings.get<number>("ui.activeGrid"));
+  const [gridOn, setGridOn] = useState<boolean>(() => settings.get<boolean>("ui.gridOn"));
   const [algoItems, setAlgoItems] = useState<AlgoItem[]>(() => normAlgoItems(settings.get<unknown[]>("ui.algoItems")));
   const [tickItems, setTickItems] = useState<string[]>(() => settings.get<string[]>("ui.tickItems"));
   useEffect(() => { recordApi.set(recordOn, recordKeep).catch(() => undefined); }, [recordOn, recordKeep]);
   const [recordFav, setRecordFav] = useState<boolean>(() => settings.get<boolean>("ui.recordFav"));
+  // pairs passing the market-analysis filters are recorded too (history for the AI to study)
+  const [recordFilters, setRecordFilters] = useState<boolean>(() => settings.get<boolean>("ui.recordFilters"));
+  useEffect(() => { invoke("record_filters", { on: recordFilters }).catch(() => undefined); }, [recordFilters]);
   const [tickHistory, setTickHistory] = useState<number>(() => settings.get<number>("ui.tickHistory"));
+  const [markStyle, setMarkStyle] = useState<MarkStyle>(() => settings.get<MarkStyle>("ui.markStyle"));
+  const [visual, setVisual] = useState<VisualPrefs>(() => settings.get<VisualPrefs>("ui.visual"));
   useEffect(() => { recordApi.favorites(recordFav, favorites).catch(() => undefined); }, [recordFav, favorites]);
   useEffect(() => { recordApi.tickHistory(tickHistory).catch(() => undefined); }, [tickHistory]);
   const [chartModes, setChartModes] = useState<Record<string, string>>(() => settings.get<Record<string, string>>("ui.chartModes"));
@@ -71,12 +82,16 @@ export function App({ settings }: { settings: SettingsStore }) {
     recordOn, onRecord: (v) => { setRecordOn(v); void settings.set("ui.recordOn", v); },
     recordKeepDays: recordKeep, onRecordKeepDays: (v) => { setRecordKeep(v); void settings.set("ui.recordKeepDays", v); },
     recordFav, onRecordFav: (v) => { setRecordFav(v); void settings.set("ui.recordFav", v); },
+    recordFilters, onRecordFilters: (v) => { setRecordFilters(v); void settings.set("ui.recordFilters", v); },
     tickHistory, onTickHistory: (v) => { setTickHistory(v); void settings.set("ui.tickHistory", v); },
+    markStyle, onMarkStyle: (v) => { setMarkStyle(v); void settings.set("ui.markStyle", v); },
+    visual, onVisual: (v) => { setVisual(v); void settings.set("ui.visual", v); },
     tpsl, onTpsl: (v) => { setTpsl(v); void settings.set("ui.tpsl", v); },
     manualOn, onManualOn: (v) => { setManualOn(v); void settings.set("ui.manualOn", v); },
     algoOn, onAlgoOn: (v) => { setAlgoOn(v); void settings.set("ui.algoOn", v); },
     grids, onGrids: (v) => { setGrids(v); void settings.set("ui.grids", v); },
     activeGrid: Math.min(activeGrid, grids.length - 1), onActiveGrid: (v) => { setActiveGrid(v); void settings.set("ui.activeGrid", v); },
+    gridOn, onGridOn: (v) => { setGridOn(v); void settings.set("ui.gridOn", v); },
     algoItems, onAlgoItems: (v) => { setAlgoItems(v); void settings.set("ui.algoItems", v); },
     tickItems, onTickItems: (v) => { setTickItems(v); void settings.set("ui.tickItems", v); },
     chartModes, onChartMode: (pair, mode) => setChartModes((m) => { const n = { ...m, [pair]: mode }; void settings.set("ui.chartModes", n); return n; }),
@@ -85,6 +100,8 @@ export function App({ settings }: { settings: SettingsStore }) {
     tabs, onCloseTab: closePair,
     presets, onPresets: (v) => { setPresets(v); void settings.set("ui.sizePresets", v); },
     orderSize, onOrderSize: (v) => { setOrderSize(v); void settings.set("ui.orderSize", v); },
+    futSize, onFutSize: (v) => { setFutSize(v); void settings.set("ui.futSize", v); },
+    futPresets, onFutPresets: (v) => { setFutPresets(v); void settings.set("ui.futPresets", v); },
     orderType, onOrderType: (v) => { setOrderType(v); void settings.set("ui.orderType", v); },
     market, onMarket: (v) => { setMarket(v); void settings.set("ui.market", v); },
     bindings, onBindings: (v) => { setBindings(v); void settings.set("ui.hotkeys", v); },

@@ -3,7 +3,7 @@ export interface AiConfig { kind: "anthropic" | "openai"; base_url: string; mode
 export interface AiUsage { day: number; usd: number; calls: number; tokens_in: number; tokens_out: number }
 /** role: user | assistant | tool | error; tool calls carry the tool name, its arguments and a short result */
 /** role "ask": a change the AI waits to be allowed (ask = its number; buttons while it equals AiStateJson.ask). */
-export interface AiItem { role: "user" | "assistant" | "tool" | "error" | "ask"; text: string; tool: string; args: string; ok: boolean; at: number; ask?: number }
+export interface AiItem { role: "user" | "assistant" | "tool" | "error" | "ask" | "cut"; text: string; tool: string; args: string; ok: boolean; at: number; ask?: number }
 export interface AiStateJson { busy: boolean; config: AiConfig; has_key: boolean; usage: AiUsage; ask?: number | null; items: AiItem[] }
 
 /** Quick choices: the address and a model to start from (the model can be changed). */
@@ -15,6 +15,10 @@ export const PRESETS: { label: string; kind: AiConfig["kind"]; base_url: string;
   // Strata (github.com/niko1221/strata) on this computer: OpenAI-compatible at its address + /v1; the model comes from «Модели»
   { label: "Strata", kind: "openai", base_url: "http://127.0.0.1:8080/v1", model: "qwen" },
 ];
+
+/** The autopilot: on / off, every N minutes, its task; last and next run (ms; next = 0 when off). */
+export interface Autopilot { on: boolean; every_min: number; task: string; default_task: string; last: number; next: number }
+export const AUTO_EVERY = [15, 30, 60, 120, 240, 720, 1440] as const;
 
 /** Strata launch choices (strata launch --family … --model … --context …). */
 export const STRATA_FAMILIES = ["qwen", "qwen36", "gyro"] as const;

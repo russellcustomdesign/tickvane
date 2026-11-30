@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
+use strategy_core::patterns::{summarize, Bar, PatSum};
 use strategy_core::scan::{aggregate, filters_json, parse_filters, passes_x, Around, Ext, Filter, Flow, FutInfo, LiveSeries, MaxTrades, SpreadTrack, Trend, C, EXT_FIELDS};
 use tauri::{AppHandle, Manager, State};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -58,12 +59,33 @@ struct Inner {
     filters: Vec<Filter>,
     /// pairs passing each alert filter at the last check (a pair new here is an alert); None before the first check
     hits: BTreeMap<String, Option<BTreeSet<String>>>,
+    /// pairs with trades since the last quick alert check
+    dirty: BTreeSet<String>,
+    /// pairs passing any saved filter now (up to WATCH_MAX by volume): their live book is kept (exact trade sides,
+    /// depth) and they are loaded first at start
+    watch: BTreeSet<String>,
+    books: BTreeMap<String, market_ingestion::book::OrderBook>,
+    /// live book money within ±0.5 / ±1 % of the mid, by pair: [bids 0.5, asks 0.5, bids 1, asks 1]
+    depth: BTreeMap<String, [f64; 4]>,
+    /// pairs that passed a filter in the last run (from the cache): loaded first
+    hot: BTreeSet<String>,
+    /// pattern zones and figures of every pair (15 m / 1 h / 4 h candles), computed in the background
+    pats: BTreeMap<String, PatSum>,
 }
+
+/// Live books kept by the scanner at most (the pairs of the owner's filters).
+const WATCH_MAX: usize = 30;
+/// How often the cache of candles is written (ms).
+const CACHE_MS: i64 = 180_000;
 
 #[derive(Default)]
 pub struct ScanState { inner: Mutex<Inner>, active: AtomicBool, reseed: AtomicBool }
 
 fn f(d: &domain_types::Decimal) -> f64 { d.to_string().parse().unwrap_or(0.0) }
+
+/// Loaded from the venue in this run (pairs shown from the cache at start are not, until checked again): only these
+/// count for filters, alerts and strategies.
+fn fresh(g: &Inner, id: &str) -> bool { g.seeded.get(id).is_some_and(|t| *t > 1) }
 
 /// The market of a pair: "FUT" (US futures, -CDE), "USDC" or "USD" (spot).
 fn market_of(id: &str) -> &'static str { if cb::is_futures(id) { "FUT" } else if id.ends_with("-USDC") { "USDC" } else { "USD" } }
@@ -102,9 +124,17 @@ fn ext_of(g: &Inner, id: &str, brd: Option<f64>, now: i64) -> Ext {
     let Some(s) = g.series.get(id) else { return Ext::default() };
     let spot = if g.spot.is_empty() { "USD" } else { g.spot.as_str() };
     let btc_id = format!("BTC-{}", if market_of(id) == "USDC" { "USDC" } else { spot });
-    let btc = if id == btc_id { None } else { g.series.get(&btc_id) };
+    // BTC itself is measured against itself (its link fields are trivial, but the market fields btc1h / btc4h are known)
+    let btc = g.series.get(&btc_id);
     let spot_px = g.fut_base.get(id).and_then(|b| g.series.get(&format!("{b}-{spot}"))).map(|x| x.last_px);
-    strategy_core::scan::ext(s, g.flow.get(id), &Around { btc, breadth: brd, spread: g.spread.get(id), fut: g.futs.get(id), spot_px }, now)
+    // a spot pair: funding, open interest and basis of its coin's futures contract (the one with the most open interest)
+    let (fut, fut_px) = if market_of(id) == "FUT" { (g.futs.get(id), None) } else {
+        let base = id.split('-').next().unwrap_or("");
+        let best = g.fut_base.iter().filter(|(_, b)| b.as_str() == base).filter_map(|(f, _)| g.futs.get(f).map(|x| (f, x)))
+            .max_by(|a, b| a.1.oi().unwrap_or(0.0).total_cmp(&b.1.oi().unwrap_or(0.0)));
+        match best { Some((f, x)) => (Some(x), g.series.get(f).map(|s| s.last_px).filter(|p| *p > 0.0).or(Some(x.px).filter(|p| *p > 0.0))), None => (None, None) }
+    };
+    strategy_core::scan::ext(s, g.flow.get(id), &Around { btc, breadth: brd, spread: g.spread.get(id), fut, spot_px, fut_px, depth: g.depth.get(id).copied(), pats: g.pats.get(id) }, now)
 }
 
 fn ext_json(e: &Ext) -> String {
@@ -115,7 +145,9 @@ fn ext_json(e: &Ext) -> String {
 fn settle(g: &mut Inner) {
     if g.spot.is_empty() { g.spot = "USD".into(); }
     if g.quote.is_empty() { g.quote = g.spot.clone(); }
-    if g.filters.iter().any(|x| x.futures) && !g.fut { g.fut = true; g.listed = 0; }
+    // futures load while a futures filter exists, or a filter tests a coin's funding / open interest / basis
+    let fut_fields = |f: &Filter| f.conds.iter().any(|c| matches!(c.field.as_str(), "fund" | "basis" | "oi" | "oi1h"));
+    if g.filters.iter().any(|x| x.futures || fut_fields(x)) && !g.fut { g.fut = true; g.listed = 0; }
 }
 
 /// Open the table for `quote` ("USD" or "USDC"): the scanner starts and keeps running while the app runs.
@@ -149,13 +181,16 @@ fn table(st: &ScanState) -> Result<String, String> {
         let x = s.stats(now);
         let m = g.max.get(id);
         let maxes: Vec<String> = [1, 15, 60, 240].iter().map(|k| { let (b, s) = m.map(|m| m.max(now, *k)).unwrap_or((0.0, 0.0)); format!("[{},{}]", num(b), num(s)) }).collect();
-        Some(format!("{{\"id\":{},\"price\":{},\"chg\":{:.2},\"vol24\":{:.0},\"vol4h\":{:.0},\"vol5m\":{:.0},\"vol1m\":{:.0},\"max\":[{}],\"span\":{},\"trends\":[{}],\"at\":{},\"x\":[{}]}}",
+        Some(format!("{{\"id\":{},\"price\":{},\"chg\":{:.2},\"vol24\":{:.0},\"vol4h\":{:.0},\"vol5m\":{:.0},\"vol1m\":{:.0},\"max\":[{}],\"span\":{},\"trends\":[{}],\"at\":{},\"cv\":{},\"x\":[{}]}}",
             esc(id), num(x.price), x.chg24, x.vol24, x.vol4h, x.vol5m, x.vol1m, maxes.join(","), m.map(|m| m.span_min(now)).unwrap_or(0),
-            x.trends.iter().map(tr).collect::<Vec<_>>().join(","), s.last_trade, ext_json(&ext_of(&g, id, brd, now))))
+            x.trends.iter().map(tr).collect::<Vec<_>>().join(","), s.last_trade,
+            // futures: what one contract costs now (contract size × price)
+            g.mult.get(id).filter(|_| market_of(id) == "FUT").map(|m| num(m * x.price)).unwrap_or_else(|| "null".into()),
+            ext_json(&ext_of(&g, id, brd, now))))
     }).collect();
     let mine = |id: &&String| market_of(id) == g.quote;
     let total = g.ids.iter().filter(mine).count();
-    let seeded = g.ids.iter().filter(mine).filter(|id| g.seeded.contains_key(*id)).count();
+    let seeded = g.ids.iter().filter(mine).filter(|id| fresh(&g, id)).count();
     let pass: Vec<String> = g.filters.iter().map(|f| format!("{}:[{}]", esc(&f.id), passing_in(&g, f, now).iter().map(|p| esc(p)).collect::<Vec<_>>().join(","))).collect();
     Ok(format!("{{\"breadth\":{},\"quote\":{},\"total\":{},\"done\":{},\"live\":{},\"now\":{},\"error\":{},\"rows\":[{}],\"filters\":{},\"pass\":{{{}}}}}",
         brd.map(|b| format!("{b:.1}")).unwrap_or_else(|| "null".into()), esc(&g.quote), total, seeded, g.connected, now, esc(&g.error), rows.join(","), filters_json(&g.filters), pass.join(",")))
@@ -166,7 +201,7 @@ fn passing_in(g: &Inner, f: &Filter, now: i64) -> Vec<String> {
     let market = if f.futures { "FUT".to_string() } else if g.spot.is_empty() { "USD".into() } else { g.spot.clone() };
     let need_ext = f.conds.iter().any(|c| EXT_FIELDS.contains(&c.field.as_str()));
     let brd = if need_ext { breadth(g, &market, now) } else { None };
-    g.ids.iter().filter(|id| (market_of(id) == "FUT") == f.futures).filter(|id| g.seeded.contains_key(*id)).filter(|id| {
+    g.ids.iter().filter(|id| (market_of(id) == "FUT") == f.futures).filter(|id| fresh(g, id)).filter(|id| {
         let e = if need_ext { ext_of(g, id, brd, now) } else { Ext::default() };
         g.series.get(*id).map(|s| passes_x(f, &s.stats(now), g.max.get(*id), &e, now)).unwrap_or(false)
     }).cloned().collect()
@@ -213,6 +248,50 @@ pub fn passing(app: &AppHandle, key: &str) -> Option<Vec<String>> {
     Some(passing_in(&g, &f, now_ms()))
 }
 
+/// A strategy's «Фильтры» gate: which of `ids` pass its own conditions (JSON list, may be empty) and every saved
+/// filter in `saved` right now. A pair the scanner has no data for does not pass. Starts the scanner (and loads
+/// futures when a futures pair is asked).
+pub fn gate(app: &AppHandle, conds: &str, saved: &[String], ids: &[String]) -> Vec<String> {
+    let Some(st) = app.try_state::<ScanState>() else { return vec![] };
+    st.active.store(true, Ordering::SeqCst);
+    let Ok(mut g) = st.inner.lock() else { return vec![] };
+    settle(&mut g);
+    if ids.iter().any(|id| market_of(id) == "FUT") && !g.fut { g.fut = true; g.listed = 0; }
+    let own = if conds.trim().is_empty() { None } else { parse_filters(&format!("[{{\"id\":\"g\",\"name\":\"g\",\"conds\":{conds}}}]")).ok().and_then(|mut v| v.pop()) };
+    let mut fs: Vec<Filter> = own.into_iter().collect();
+    for k in saved {
+        match g.filters.iter().find(|f| &f.id == k || &f.name == k) { Some(f) => fs.push(f.clone()), None => return vec![] }
+    }
+    if fs.is_empty() { return ids.to_vec(); }
+    let now = now_ms();
+    let need_ext = fs.iter().flat_map(|f| f.conds.iter()).any(|c| EXT_FIELDS.contains(&c.field.as_str()));
+    let mut brd: BTreeMap<&str, Option<f64>> = BTreeMap::new();
+    let mut out = vec![];
+    for id in ids {
+        if !fresh(&g, id) { continue; }
+        let Some(s) = g.series.get(id) else { continue };
+        let m = market_of(id);
+        let b = *brd.entry(m).or_insert_with(|| if need_ext { breadth(&g, m, now) } else { None });
+        let e = if need_ext { ext_of(&g, id, b, now) } else { Ext::default() };
+        let x = s.stats(now);
+        if fs.iter().all(|f| passes_x(f, &x, g.max.get(id), &e, now)) { out.push(id.clone()); }
+    }
+    out
+}
+
+/// Every number of one pair now (the table's fields, then the extra ones), for the trade analysis report.
+/// Empty when the scanner does not know the pair. Never takes another lock while holding the scanner's.
+pub fn snapshot(app: &AppHandle, id: &str) -> Vec<(&'static str, Option<f64>)> {
+    let Some(st) = app.try_state::<ScanState>() else { return vec![] };
+    let Ok(g) = st.inner.lock() else { return vec![] };
+    let now = now_ms();
+    let Some(s) = g.series.get(id) else { return vec![] };
+    let x = s.stats(now);
+    let e = ext_of(&g, id, breadth(&g, market_of(id), now), now);
+    strategy_core::scan::FIELDS.iter().map(|f| (*f, strategy_core::scan::field_value(f, &x, g.max.get(id), now).filter(|v| v.is_finite())))
+        .chain(EXT_FIELDS.iter().map(|f| (*f, e.get(f)))).collect()
+}
+
 /// For the AI: the table (or one filter's pairs) sorted by a field, compact. Starts the scanner.
 pub fn ai_overview(app: &AppHandle, quote: Option<&str>, filter: Option<&str>, sort: &str, limit: usize) -> String {
     let Some(st) = app.try_state::<ScanState>() else { return "{\"error\":\"no scanner\"}".into() };
@@ -241,7 +320,7 @@ pub fn ai_overview(app: &AppHandle, quote: Option<&str>, filter: Option<&str>, s
     }).collect();
     rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     let total = g.ids.iter().filter(|id| market_of(id) == market).count();
-    let seeded = g.ids.iter().filter(|id| market_of(id) == market && g.seeded.contains_key(*id)).count();
+    let seeded = g.ids.iter().filter(|id| market_of(id) == market && fresh(&g, id)).count();
     let note = if market == "FUT" { "futures: volumes and largest trades in USD (contracts × contract size × price)" } else { "" };
     format!("{{\"market\":{},\"note\":{},\"pairs_total\":{},\"pairs_loaded\":{},\"filter\":{},\"sorted_by\":{},\"columns\":[\"pair\",{}],\"rows\":[{}]}}",
         esc(&market), esc(note), total, seeded, f.as_ref().map(|f| esc(&f.name)).unwrap_or_else(|| "null".into()), esc(key),
@@ -264,13 +343,26 @@ pub fn ai_filter_save(app: &AppHandle, one: &str) -> Result<String, String> {
     Ok(ai_filters(app))
 }
 
+/// Put these filters (JSON list) in place of the saved ones with the same ids; the others stay. Returns how many.
+/// `retire`: ids of filters to take away (an older set's).
+pub fn merge_filters(app: &AppHandle, json: &str, retire: &[String]) -> Result<usize, String> {
+    let st = app.try_state::<ScanState>().ok_or("no scanner")?;
+    let new = parse_filters(json)?;
+    let mut list = st.inner.lock().map_err(|_| "busy")?.filters.clone();
+    list.retain(|f| !new.iter().any(|x| x.id == f.id) && !retire.contains(&f.id));
+    let n = new.len();
+    list.extend(new);
+    scan_filters_save(app.clone(), st, filters_json(&list))?;
+    Ok(n)
+}
+
 /// Alert filters: a pair that starts passing goes to «Алерты» (the first check after start only takes stock).
 fn check_alerts(app: &AppHandle, st: &ScanState) {
     let now = now_ms();
     let fresh: Vec<(String, String)> = {
         let Ok(mut g) = st.inner.lock() else { return };
         // wait until most pairs have data, or every pair would look new
-        let seeded = g.ids.iter().filter(|id| g.seeded.contains_key(*id)).count();
+        let seeded = g.ids.iter().filter(|id| fresh(&g, id)).count();
         if g.ids.is_empty() || seeded * 10 < g.ids.len() * 9 { return; }
         let mut out = vec![];
         for f in g.filters.clone().into_iter().filter(|f| f.alerts) {
@@ -280,14 +372,19 @@ fn check_alerts(app: &AppHandle, st: &ScanState) {
         }
         out
     };
-    if fresh.is_empty() { return; }
-    let Some(d) = app.try_state::<crate::demo::DemoState>() else { return };
-    let Ok(mut e) = d.engine.lock() else { return };
-    for (p, name) in fresh { e.log_note(now, "signal", &p, format!("filter|name={}", name.replace(['|', ';', '='], " "))); }
-    d.save(&mut e);
+    deliver(app, fresh, now);
 }
 
 async fn get(client: &reqwest::Client, url: String) -> Option<String> { client.get(url).send().await.ok()?.text().await.ok() }
+
+/// A product list, with the reason when it fails (shown in the table's status line).
+async fn get_list(client: &reqwest::Client, url: String) -> Result<Vec<rest::ProductInfo>, String> {
+    let resp = client.get(url).send().await.map_err(|e| if e.is_timeout() { "timeout".to_string() } else { format!("network: {e}") })?;
+    let status = resp.status().as_u16();
+    let body = resp.text().await.map_err(|e| format!("network: {e}"))?;
+    if status >= 400 { return Err(format!("HTTP {status}: {}", body.chars().take(120).collect::<String>())); }
+    rest::parse_products(&body).map_err(|e| format!("parse: {} {}", e.provider_code.unwrap_or_default(), e.provider_message.unwrap_or_default()))
+}
 
 async fn candles(client: &reqwest::Client, id: &str, g: rest::Granularity, n: u32, mult: f64) -> Option<Vec<C>> {
     let body = get(client, rest::candles_url(id, g, now_ms() / 1000, n)).await?;
@@ -311,41 +408,60 @@ fn fut_info(g: &mut Inner, futs: &[rest::ProductInfo], now: i64) {
 
 pub async fn run(app: AppHandle) {
     let Ok(client) = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(15)).build() else { return };
+    // the product lists are large (all spot pairs): a longer wait than for candles
+    let Ok(lists) = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(45)).build() else { return };
     tauri::async_runtime::spawn(trades(app.clone()));
+    tauri::async_runtime::spawn(alerts(app.clone()));
+    tauri::async_runtime::spawn(zones_loop(app.clone()));
     let pause = Duration::from_millis(120);
     load_filters(&app);
-    let mut last_alerts = 0i64;
+    if let Some(st) = app.try_state::<ScanState>() { load_cache(&app, &st); }
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         let Some(st) = app.try_state::<ScanState>() else { continue };
         if !st.active.load(Ordering::SeqCst) { continue; }
         let now = now_ms();
-        if now - last_alerts >= 2_000 { last_alerts = now; check_alerts(&app, &st); }
         if st.reseed.swap(false, Ordering::SeqCst) { if let Ok(mut g) = st.inner.lock() { g.seeded.clear(); g.listed = 0; } }
         // the pair list (the most traded first)
         let (listed, quote, fut) = match st.inner.lock() { Ok(mut g) => { settle(&mut g); (g.listed, g.spot.clone(), g.fut) }, Err(_) => continue };
         if now - listed >= LIST_MS {
-            let Some(body) = get(&client, rest::products_url("SPOT")).await else { if let Ok(mut g) = st.inner.lock() { g.error = "network".into(); g.listed = now - LIST_MS + 20_000; } continue };
-            let Ok(list) = rest::parse_products(&body) else { continue };
-            let suffix = format!("-{quote}");
-            let mut ps: Vec<(String, f64, f64)> = list.iter().filter(|p| p.id.ends_with(&suffix) && p.status.eq_ignore_ascii_case("online") && !p.trading_disabled)
-                .map(|p| (p.id.clone(), p.volume_24h.map(|x| f(&x)).unwrap_or(0.0) * p.price.map(|x| f(&x)).unwrap_or(0.0), 1.0)).collect();
-            ps.sort_by(|a, b| b.1.total_cmp(&a.1));
-            if fut {
-                // US futures (-CDE): volume and trades in contracts; one contract = contract_size base units
-                let futs = match get(&client, rest::futures_url()).await.map(|b| rest::parse_products(&b)) { Some(Ok(l)) => l, _ => vec![] };
-                // (no status filter: the public list gives futures other status words than spot; the chart's list keeps every -CDE id too)
-                let mut fs: Vec<(String, f64, f64)> = futs.iter().filter(|p| cb::is_futures(&p.id)).map(|p| {
-                    let cs = p.contract_size.map(|x| f(&x)).filter(|x| *x > 0.0).unwrap_or(1.0);
-                    (p.id.clone(), p.volume_24h.map(|x| f(&x)).unwrap_or(0.0) * p.price.map(|x| f(&x)).unwrap_or(0.0) * cs, cs)
-                }).collect();
-                fs.sort_by(|a, b| b.1.total_cmp(&a.1));
-                if let Ok(mut g) = st.inner.lock() { fut_info(&mut g, &futs, now); }
-                ps.extend(fs);
-            }
+            // spot and futures lists are read separately: one failing keeps the other (and the pairs already known)
+            let mut errs: Vec<String> = vec![];
+            let spot_list: Option<Vec<(String, f64, f64)>> = match get_list(&lists, rest::products_url("SPOT")).await {
+                Ok(list) => {
+                    let suffix = format!("-{quote}");
+                    let mut ps: Vec<(String, f64, f64)> = list.iter().filter(|p| p.id.ends_with(&suffix) && p.status.eq_ignore_ascii_case("online") && !p.trading_disabled)
+                        .map(|p| (p.id.clone(), p.volume_24h.map(|x| f(&x)).unwrap_or(0.0) * p.price.map(|x| f(&x)).unwrap_or(0.0), 1.0)).collect();
+                    ps.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    Some(ps)
+                }
+                Err(e) => { errs.push(format!("spot list: {e}")); None }
+            };
+            let fut_list: Option<Vec<(String, f64, f64)>> = if !fut { Some(vec![]) } else {
+                match get_list(&lists, rest::futures_url()).await {
+                    Ok(futs) => {
+                        // US futures (-CDE): volume and trades in contracts; one contract = contract_size base units.
+                        // No status filter: the public list gives futures other status words than spot; the chart's list keeps every -CDE id too.
+                        let mut fs: Vec<(String, f64, f64)> = futs.iter().filter(|p| cb::is_futures(&p.id)).map(|p| {
+                            let cs = p.contract_size.map(|x| f(&x)).filter(|x| *x > 0.0).unwrap_or(1.0);
+                            (p.id.clone(), p.volume_24h.map(|x| f(&x)).unwrap_or(0.0) * p.price.map(|x| f(&x)).unwrap_or(0.0) * cs, cs)
+                        }).collect();
+                        fs.sort_by(|a, b| b.1.total_cmp(&a.1));
+                        if fs.is_empty() { errs.push(format!("futures list: no -CDE products among {}", futs.len())); }
+                        if let Ok(mut g) = st.inner.lock() { fut_info(&mut g, &futs, now); }
+                        Some(fs)
+                    }
+                    Err(e) => { errs.push(format!("futures list: {e}")); None }
+                }
+            };
             if let Ok(mut g) = st.inner.lock() {
                 if g.spot != quote { continue; }
-                // the market the table shows is loaded first
+                // a list that failed: keep the pairs of that market already known
+                let keep_spot: Vec<(String, f64, f64)> = g.ids.iter().filter(|id| market_of(id) != "FUT").map(|id| (id.clone(), 0.0, 1.0)).collect();
+                let keep_fut: Vec<(String, f64, f64)> = g.ids.iter().filter(|id| market_of(id) == "FUT").map(|id| (id.clone(), 0.0, g.mult.get(id).copied().unwrap_or(1.0))).collect();
+                let mut ps = spot_list.clone().unwrap_or(keep_spot);
+                ps.extend(fut_list.clone().unwrap_or(keep_fut));
+                // the market the table shows is loaded first, then the pairs of the owner's filters
                 let view = g.quote.clone();
                 ps.sort_by_key(|p| market_of(&p.0) != view);
                 for p in &ps { if p.2 != 1.0 { g.mult.insert(p.0.clone(), p.2); } }
@@ -354,25 +470,29 @@ pub async fn run(app: AppHandle) {
                 g.series.retain(|k, _| keep.contains(k));
                 g.seeded.retain(|k, _| keep.contains(k));
                 for id in g.ids.clone() { g.series.entry(id).or_default(); }
-                g.listed = now; g.error.clear();
+                g.error = errs.join(" · ");
+                g.listed = if errs.is_empty() { now } else { now - LIST_MS + 20_000 };
             };
         }
         // futures numbers (funding, open interest) every minute
         if fut && now - st.inner.lock().map(|g| g.fut_listed).unwrap_or(0) >= 60_000 {
-            if let Some(Ok(futs)) = get(&client, rest::futures_url()).await.map(|b| rest::parse_products(&b)) {
+            if let Ok(futs) = get_list(&lists, rest::futures_url()).await {
                 if let Ok(mut g) = st.inner.lock() { fut_info(&mut g, &futs, now); }
             } else if let Ok(mut g) = st.inner.lock() { g.fut_listed = now - 30_000; }
         }
         // the next pair to load / check: never loaded first (in list order), then the oldest check
         let next = st.inner.lock().ok().and_then(|g| {
-            g.ids.iter().find(|id| !g.seeded.contains_key(*id)).cloned()
+            // the pairs of the owner's filters (from the last run) first when they are stale
+            g.ids.iter().find(|id| g.hot.contains(*id) && g.seeded.get(*id).map(|t| now - t >= RESEED_MS).unwrap_or(true)).cloned()
+            .or_else(|| g.ids.iter().find(|id| !g.seeded.contains_key(*id)).cloned())
                 .or_else(|| g.ids.iter().filter(|id| g.seeded.get(*id).map(|t| now - t >= RESEED_MS).unwrap_or(true)).min_by_key(|id| g.seeded.get(*id).copied().unwrap_or(0)).cloned())
         });
         let Some(id) = next else { continue };
         let m = st.inner.lock().ok().and_then(|g| g.mult.get(&id).copied()).unwrap_or(1.0);
         let one = candles(&client, &id, rest::Granularity::OneMinute, 300, m).await; tokio::time::sleep(pause).await;
-        let q15 = candles(&client, &id, rest::Granularity::FifteenMinute, 40, m).await; tokio::time::sleep(pause).await;
-        let h1 = candles(&client, &id, rest::Granularity::OneHour, 100, m).await; tokio::time::sleep(pause).await;
+        // 200 × 15 m and 300 × 1 h (→ 75 × 4 h): enough for the pattern zones (one request each, as before)
+        let q15 = candles(&client, &id, rest::Granularity::FifteenMinute, 200, m).await; tokio::time::sleep(pause).await;
+        let h1 = candles(&client, &id, rest::Granularity::OneHour, 300, m).await; tokio::time::sleep(pause).await;
         let d1 = candles(&client, &id, rest::Granularity::OneDay, 40, m).await; tokio::time::sleep(pause).await;
         let Ok(mut g) = st.inner.lock() else { continue };
         if !g.ids.contains(&id) { continue; }
@@ -385,6 +505,225 @@ pub async fn run(app: AppHandle) {
         let at = if one.is_some() { now_ms() } else { now_ms() - RESEED_MS + 60_000 };
         g.seeded.insert(id, at);
     }
+}
+
+// ── pattern zones of every pair (owner 2026-11-28, «визуальные стратегии», stage 2) ──
+// strategy_core::patterns::summarize on the pair's 15 m, 1 h and 4 h candles from memory (no extra requests): the
+// pairs of the owner's filters and strategies every minute, the rest every 5 minutes, a few pairs every 200 ms.
+
+/// How often the zones of a watched pair / of any other pair are computed again (ms).
+const PATS_HOT_MS: i64 = 60_000;
+const PATS_MS: i64 = 300_000;
+
+/// One pair's candles of a scanner timeframe as pattern bars (seconds).
+fn bars_of(s: &LiveSeries, i: usize) -> Vec<Bar> { s.tf[i].iter().map(|c| Bar { t: c.t / 1000, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v }).collect() }
+
+async fn zones_loop(app: AppHandle) {
+    loop {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let Some(st) = app.try_state::<ScanState>() else { continue };
+        if !st.active.load(Ordering::SeqCst) { continue; }
+        let now = now_ms();
+        // the most overdue pair (watched pairs are due sooner); its candles are copied, the work is done unlocked
+        let job = st.inner.lock().ok().and_then(|g| {
+            let due = |id: &String| -> Option<i64> {
+                if !fresh(&g, id) { return None; }
+                let every = if g.watch.contains(id) || g.hot.contains(id) { PATS_HOT_MS } else { PATS_MS };
+                let late = now - g.pats.get(id).map(|p| p.at).unwrap_or(0) - every;
+                (late >= 0).then_some(late)
+            };
+            let id = g.ids.iter().filter_map(|id| due(id).map(|l| (id, l))).max_by_key(|x| x.1)?.0.clone();
+            let s = g.series.get(&id)?;
+            Some((id, bars_of(s, 2), bars_of(s, 3), bars_of(s, 4)))
+        });
+        let Some((id, q15, h1, h4)) = job else { continue };
+        let sum = summarize(&[(900, &q15), (3_600, &h1), (14_400, &h4)], now);
+        if let Ok(mut g) = st.inner.lock() { if g.ids.contains(&id) { g.pats.insert(id, sum); } else { g.pats.remove(&id); } };
+    }
+}
+
+/// The zones of these pairs now (for the «Отложенные от зон» strategies); pairs without zones yet are missing.
+pub fn zones_for(app: &AppHandle, ids: &[String]) -> BTreeMap<String, PatSum> {
+    let Some(st) = app.try_state::<ScanState>() else { return BTreeMap::new() };
+    st.active.store(true, Ordering::SeqCst);
+    let Ok(g) = st.inner.lock() else { return BTreeMap::new() };
+    ids.iter().filter_map(|id| g.pats.get(id).map(|p| (id.clone(), p.clone()))).collect()
+}
+
+/// Money in each live book within ±0.5 / ±1 % of the mid, and the exact spread from it (futures: × contract size).
+fn book_depth(g: &mut Inner, now: i64) {
+    let mut out: Vec<(String, [f64; 4], f64, f64)> = vec![];
+    for (id, b) in &g.books {
+        if !b.is_synced() { continue; }
+        let (Some((bb, _)), Some((ba, _))) = (b.best_bid(), b.best_ask()) else { continue };
+        let (bid, ask) = (f(&bb), f(&ba));
+        let mid = (bid + ask) / 2.0;
+        if mid <= 0.0 { continue; }
+        let mult = g.mult.get(id).copied().unwrap_or(1.0);
+        // levels grouped by 0.05 % of the price: ±1 % is about 20 groups per side
+        let step = domain_types::Decimal::parse(&format!("{:.10}", mid * 0.0005)).ok().map(|s| market_ingestion::book::nice_step(&s));
+        let v = b.view(30, step);
+        let sum = |ls: &[market_ingestion::book::Level], pct: f64| ls.iter().filter(|l| (f(&l.price) / mid - 1.0).abs() * 100.0 <= pct).map(|l| f(&l.price) * f(&l.size) * mult).sum::<f64>();
+        out.push((id.clone(), [sum(&v.bids, 0.5), sum(&v.asks, 0.5), sum(&v.bids, 1.0), sum(&v.asks, 1.0)], bid, ask));
+    }
+    for (id, d, bid, ask) in out { g.depth.insert(id.clone(), d); g.spread.entry(id).or_default().on_quote(now, bid, ask); }
+}
+
+/// The pairs to keep live books for: those passing any saved filter, the most traded first (at most WATCH_MAX).
+fn watch_set(g: &mut Inner, now: i64) {
+    let mut all: BTreeSet<String> = BTreeSet::new();
+    // the book's own fields are left out here: a pair needs its live book before a book condition can pass at all
+    for mut f in g.filters.clone() {
+        f.conds.retain(|c| !matches!(c.field.as_str(), "dep05b" | "dep05a" | "bimb1"));
+        all.extend(passing_in(g, &f, now));
+    }
+    let mut v: Vec<(String, f64)> = all.into_iter().map(|id| { let vol = g.series.get(&id).map(|s| s.stats(now).vol24).unwrap_or(0.0); (id, vol) }).collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    g.watch = v.into_iter().take(WATCH_MAX).map(|x| x.0).collect();
+    let w = g.watch.clone();
+    g.hot.extend(w);
+}
+
+/// Quick alert check (every 300 ms): only the pairs with trades since the last one, only to add new hits; the full
+/// check (every 2 s) also takes pairs out.
+fn quick_alerts(app: &AppHandle, st: &ScanState) {
+    let now = now_ms();
+    let fresh: Vec<(String, String)> = {
+        let Ok(mut g) = st.inner.lock() else { return };
+        let dirty = std::mem::take(&mut g.dirty);
+        if dirty.is_empty() { return; }
+        let mut out = vec![];
+        for f in g.filters.clone().into_iter().filter(|f| f.alerts) {
+            let Some(Some(prev)) = g.hits.get(&f.id).cloned() else { continue };
+            let market = if f.futures { "FUT".to_string() } else { g.spot.clone() };
+            let need_ext = f.conds.iter().any(|c| EXT_FIELDS.contains(&c.field.as_str()));
+            let brd = if need_ext { breadth(&g, &market, now) } else { None };
+            let mut add = vec![];
+            for id in dirty.iter().filter(|id| market_of(id) == market && !prev.contains(*id) && fresh(&g, id)) {
+                let Some(s) = g.series.get(id) else { continue };
+                let e = if need_ext { ext_of(&g, id, brd, now) } else { Ext::default() };
+                if passes_x(&f, &s.stats(now), g.max.get(id), &e, now) { add.push(id.clone()); }
+            }
+            if add.is_empty() { continue; }
+            if let Some(Some(set)) = g.hits.get_mut(&f.id) { set.extend(add.iter().cloned()); }
+            out.extend(add.into_iter().map(|p| (p, f.name.clone())));
+        }
+        out
+    };
+    deliver(app, fresh, now);
+}
+
+/// A new alert: «Алерты» (the demo journal) and the notifications.
+fn deliver(app: &AppHandle, fresh: Vec<(String, String)>, now: i64) {
+    if fresh.is_empty() { return; }
+    if let Some(d) = app.try_state::<crate::demo::DemoState>() {
+        if let Ok(mut e) = d.engine.lock() {
+            for (p, name) in &fresh { e.log_note(now, "signal", p, format!("filter|name={}", name.replace(['|', ';', '='], " "))); }
+            d.save(&mut e);
+        }
+    }
+    for (p, name) in fresh { crate::notify::send(app, &format!("filter:{name}:{p}"), &format!("🔔 {p}"), &format!("Фильтр «{name}» / filter")); }
+}
+
+/// Alerts every 300 ms (quick) and 2 s (full), the watched books every 5 s, the candle cache every 3 minutes.
+pub async fn alerts(app: AppHandle) {
+    let (mut last_full, mut last_watch, mut last_cache) = (0i64, 0i64, now_ms());
+    loop {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let Some(st) = app.try_state::<ScanState>() else { continue };
+        if !st.active.load(Ordering::SeqCst) { continue; }
+        let now = now_ms();
+        if now - last_full >= 2_000 { last_full = now; check_alerts(&app, &st); } else { quick_alerts(&app, &st); }
+        if now - last_watch >= 5_000 { last_watch = now; if let Ok(mut g) = st.inner.lock() { watch_set(&mut g, now); } }
+        if now - last_cache >= CACHE_MS { last_cache = now; save_cache(&app, &st); }
+    }
+}
+
+// ── cache of candles (fast start): Tickvane\scan-cache.bin, written every 3 minutes ──
+// "TVSC1", spot quote, hot pairs, then per pair: id, contract multiplier, 6 timeframes of candles (t o h l c v).
+
+fn cache_path(app: &AppHandle) -> Option<std::path::PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane").join("scan-cache.bin")) }
+
+fn put_str(b: &mut Vec<u8>, s: &str) { b.extend((s.len().min(u16::MAX as usize) as u16).to_le_bytes()); b.extend(&s.as_bytes()[..s.len().min(u16::MAX as usize)]); }
+
+fn save_cache(app: &AppHandle, st: &ScanState) {
+    let Some(p) = cache_path(app) else { return };
+    let mut b: Vec<u8> = b"TVSC1".to_vec();
+    {
+        let Ok(g) = st.inner.lock() else { return };
+        if g.seeded.is_empty() { return; }
+        put_str(&mut b, &g.spot);
+        let hot: Vec<&String> = g.hot.iter().chain(g.watch.iter()).collect();
+        b.extend((hot.len() as u32).to_le_bytes());
+        for h in hot { put_str(&mut b, h); }
+        let ids: Vec<&String> = g.ids.iter().filter(|id| g.seeded.contains_key(*id)).collect();
+        b.extend((ids.len() as u32).to_le_bytes());
+        for id in ids {
+            put_str(&mut b, id);
+            b.extend(g.mult.get(id).copied().unwrap_or(1.0).to_le_bytes());
+            let s = &g.series[id];
+            for q in &s.tf {
+                b.extend((q.len() as u32).to_le_bytes());
+                for c in q { b.extend(c.t.to_le_bytes()); for x in [c.o, c.h, c.l, c.c, c.v] { b.extend(x.to_le_bytes()); } }
+            }
+        }
+    }
+    let tmp = p.with_extension("tmp");
+    if std::fs::write(&tmp, &b).is_ok() { let _ = std::fs::rename(&tmp, &p); }
+}
+
+/// What the cache holds: the spot quote, the hot pairs, (pair, contract multiplier, candles).
+type Cached = (String, BTreeSet<String>, Vec<(String, f64, LiveSeries)>);
+
+/// Read the cache at start: the table shows the last known candles at once; every pair is checked against the venue
+/// again (oldest first, the hot pairs before the rest), so gaps since the last run fill in within minutes.
+fn load_cache(app: &AppHandle, st: &ScanState) {
+    let Some(b) = cache_path(app).and_then(|p| std::fs::read(p).ok()) else { return };
+    let mut i = 5usize;
+    if !b.starts_with(b"TVSC1") { return; }
+    let take = |i: &mut usize, n: usize| -> Option<&[u8]> { let s = b.get(*i..*i + n)?; *i += n; Some(s) };
+    let get_str = |i: &mut usize| -> Option<String> { let n = u16::from_le_bytes(take(i, 2)?.try_into().ok()?) as usize; Some(String::from_utf8_lossy(take(i, n)?).into_owned()) };
+    let get_u32 = |i: &mut usize| -> Option<u32> { Some(u32::from_le_bytes(take(i, 4)?.try_into().ok()?)) };
+    let get_f64 = |i: &mut usize| -> Option<f64> { Some(f64::from_le_bytes(take(i, 8)?.try_into().ok()?)) };
+    let parse = |i: &mut usize| -> Option<Cached> {
+        let spot = get_str(i)?;
+        let nh = get_u32(i)?.min(10_000);
+        let mut hot = BTreeSet::new();
+        for _ in 0..nh { hot.insert(get_str(i)?); }
+        let n = get_u32(i)?.min(5_000);
+        let mut out = vec![];
+        for _ in 0..n {
+            let id = get_str(i)?;
+            let mult = get_f64(i)?;
+            let mut s = LiveSeries::default();
+            for k in 0..6 {
+                let m = get_u32(i)?.min(1_000);
+                let mut bars = Vec::with_capacity(m as usize);
+                for _ in 0..m {
+                    let t = i64::from_le_bytes(take(i, 8)?.try_into().ok()?);
+                    let (o, h, l, c, v) = (get_f64(i)?, get_f64(i)?, get_f64(i)?, get_f64(i)?, get_f64(i)?);
+                    bars.push(C { t, o, h, l, c, v });
+                }
+                s.seed(k, &bars);
+            }
+            out.push((id, mult, s));
+        }
+        Some((spot, hot, out))
+    };
+    let Some((spot, hot, pairs)) = parse(&mut i) else { return };
+    let Ok(mut g) = st.inner.lock() else { return };
+    if g.spot.is_empty() { g.spot = if spot == "USDC" { "USDC".into() } else { "USD".into() }; }
+    let spot_now = g.spot.clone();
+    for (id, mult, s) in pairs {
+        if market_of(&id) != "FUT" && market_of(&id) != spot_now { continue; }
+        if market_of(&id) == "FUT" { g.fut = true; }
+        if mult != 1.0 { g.mult.insert(id.clone(), mult); }
+        if !g.ids.contains(&id) { g.ids.push(id.clone()); }
+        g.series.insert(id.clone(), s);
+        // known but stale: shown now, checked again soon (oldest first)
+        g.seeded.insert(id.clone(), 1);
+    }
+    g.hot = hot;
 }
 
 /// Best bid / ask from a ticker or ticker_batch message → the spread of each pair.
@@ -420,33 +759,70 @@ async fn trades(app: AppHandle) {
             if tx.send(Message::Text(tb.into())).await.is_err() { ok = false; break; }
         }
         if !ok { tokio::time::sleep(Duration::from_secs(3)).await; continue; }
-        if let Ok(mut g) = st.inner.lock() { g.connected = true; };
+        if let Ok(mut g) = st.inner.lock() { g.connected = true; g.books.clear(); g.depth.clear(); };
         let mut check = tokio::time::interval(Duration::from_secs(5));
+        let mut depth_tick = tokio::time::interval(Duration::from_secs(1));
         let mut lost = true;
+        // live books of the watched pairs (subscribed / dropped as the filters' pairs change)
+        let mut booked: BTreeSet<String> = BTreeSet::new();
         loop {
             tokio::select! {
                 msg = rx.next() => match msg {
                     Some(Ok(Message::Text(text))) => {
                         if text.as_str().contains("\"ticker") { on_ticker(&st, text.as_str()); continue; }
                         let Ok(m) = cb::parse_message(text.as_str()) else { continue };
+                        let mut rec: Vec<(String, domain_types::TradeEvent)> = vec![];
                         let Ok(mut g) = st.inner.lock() else { continue };
                         for ev in m.events {
-                            let Event::Trades { trades, snapshot } = ev else { continue };
+                            let (trades, snapshot) = match ev {
+                                Event::Trades { trades, snapshot } => (trades, snapshot),
+                                Event::Book(b) => { let id = b.instrument.native_id().to_string(); if let Some(book) = g.books.get_mut(&id) { book.apply(&b); } continue; }
+                                _ => continue,
+                            };
                             if snapshot { continue; }
                             for t in trades {
                                 let id = t.instrument.native_id().to_string();
                                 let (ts, px, qty) = ((t.ts_exchange / 1_000_000) as i64, f(&t.price), f(&t.size) * g.mult.get(&id).copied().unwrap_or(1.0));
+                                // with a live book: at the ask or above = a market buy, at the bid or below = a sell
+                                let side = g.books.get(&id).filter(|b| b.is_synced()).and_then(|b| {
+                                    let (bid, ask) = (f(&b.best_bid()?.0), f(&b.best_ask()?.0));
+                                    if px >= ask { Some(true) } else if px <= bid { Some(false) } else { None }
+                                });
                                 if let Some(s) = g.series.get_mut(&id) { s.on_trade(ts, px, qty); }
-                                if g.series.contains_key(&id) { g.flow.entry(id.clone()).or_default().on_trade(ts, px, qty); }
+                                if g.series.contains_key(&id) { g.flow.entry(id.clone()).or_default().on_trade_side(ts, px, qty, side); g.dirty.insert(id.clone()); }
+                                if g.watch.contains(&id) || g.hot.contains(&id) { rec.push((id.clone(), t.clone())); }
                                 g.max.entry(id).or_default().on_trade(ts, px, qty);
                             }
                         }
+                        drop(g);
+                        // pairs passing a filter: their trades are recorded for the AI when that is on
+                        for (id, t) in &rec { crate::record::scan_trades(&app, id, std::slice::from_ref(t)); }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     Some(Ok(_)) => {}
                 },
-                // the pair list changed (not just its order): subscribe again
-                _ = check.tick() => { if st.inner.lock().map(|g| g.ids.iter().cloned().collect::<BTreeSet<String>>() != set).unwrap_or(true) { lost = false; break; } }
+                // the pair list changed (not just its order): subscribe again; the watched books follow the filters
+                _ = check.tick() => {
+                    if st.inner.lock().map(|g| g.ids.iter().cloned().collect::<BTreeSet<String>>() != set).unwrap_or(true) { lost = false; break; }
+                    let (want, broken): (BTreeSet<String>, Vec<String>) = st.inner.lock().map(|g| (g.watch.intersection(&set).cloned().collect(),
+                        g.books.iter().filter(|(_, b)| !b.is_synced() && b.updates_applied > 0).map(|(k, _)| k.clone()).collect())).unwrap_or_default();
+                    // a book that lost sync: drop it and subscribe again (a fresh snapshot comes)
+                    let gone: Vec<String> = booked.difference(&want).cloned().chain(broken.into_iter().filter(|k| booked.contains(k))).collect();
+                    if !gone.is_empty() {
+                        let refs: Vec<&str> = gone.iter().map(String::as_str).collect();
+                        let _ = tx.send(Message::Text(cb::subscribe_message(Channel::Level2, &refs, false).into())).await;
+                        if let Ok(mut g) = st.inner.lock() { for k in &gone { g.books.remove(k); g.depth.remove(k); } }
+                        for k in &gone { booked.remove(k); }
+                    }
+                    let add: Vec<String> = want.difference(&booked).cloned().collect();
+                    if !add.is_empty() {
+                        if let Ok(mut g) = st.inner.lock() { for k in &add { g.books.insert(k.clone(), market_ingestion::book::OrderBook::new()); } }
+                        let refs: Vec<&str> = add.iter().map(String::as_str).collect();
+                        if tx.send(Message::Text(cb::subscribe_message(Channel::Level2, &refs, true).into())).await.is_err() { break; }
+                        booked.extend(add);
+                    }
+                }
+                _ = depth_tick.tick() => { if let Ok(mut g) = st.inner.lock() { book_depth(&mut g, now_ms()); } }
             }
         }
         let _ = tx.close().await;

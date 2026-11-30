@@ -25,10 +25,14 @@ pub struct Detect {
     pub track: Option<Track>,
     /// largest order the market can take now (USD), from the trade flow
     pub size_cap: Option<f64>,
+    /// stop from the strategy itself (absolute price; else «Стоп %»)
+    pub stop: Option<f64>,
+    /// the zone the order rests in (zones): [lo, hi]; the order is cancelled when it breaks or disappears
+    pub zone: Option<(f64, f64)>,
     pub note: String,
 }
 impl Detect {
-    pub fn at(short: bool, px: f64, note: String) -> Detect { Detect { short, px, buy: px, sell: None, track: None, size_cap: None, note } }
+    pub fn at(short: bool, px: f64, note: String) -> Detect { Detect { short, px, buy: px, sell: None, track: None, size_cap: None, stop: None, zone: None, note } }
 }
 
 /// What a detector remembers between calls (one strategy on one pair).
@@ -48,9 +52,9 @@ pub struct DetState {
 #[derive(Debug, Clone, Copy)]
 struct StrikeWait { at: i64, refp: f64, ext: f64, short: bool, dip: bool, last_px: f64 }
 
-/// Context from outside the pair: BTC-USD for BTC deltas and BTC(...) formulas.
+/// Context from outside the pair: BTC-USD for BTC deltas and BTC(...) formulas; the pair's pattern zones (scanner).
 #[derive(Clone, Copy, Default)]
-pub struct Ctx<'a> { pub btc: Option<&'a TickMarket>, pub now: i64 }
+pub struct Ctx<'a> { pub btc: Option<&'a TickMarket>, pub now: i64, pub zones: Option<&'a crate::patterns::PatSum> }
 
 fn btc_1h(c: &Ctx) -> f64 { c.btc.and_then(|b| b.delta(3600.0)).unwrap_or(0.0) }
 fn mean(v: &[f64]) -> f64 { if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 } }
@@ -70,6 +74,7 @@ pub fn detect(s: &TickStrategy, m: &TickMarket, st: &mut DetState, c: &Ctx) -> O
         "activity" => activity(s, m),
         "alerts" => alerts(s, m, st),
         "corridor" => corridor(s, m, c),
+        "zones" => zones(s, m, c),
         // combo, top, listing: decided across strategies / pairs by the runtime; manual: no detector
         _ => None,
     };
@@ -153,8 +158,14 @@ fn corridor(s: &TickStrategy, m: &TickMarket, c: &Ctx) -> Option<Detect> {
     let add = |k: &str, d: Option<f64>| s.num(k) * d.unwrap_or(0.0).abs();
     let dist = (s.num("cor_price") + add("cor_add_1h", m.delta(3600.0)) + add("cor_add_15m", m.delta(900.0)) + add("cor_add_5m", m.delta(300.0)) + add("cor_add_1m", m.delta(60.0))
         + s.num("cor_add_btc") * btc_1h(c).abs()).max(0.001);
-    let near = s.num("cor_price_min").min(dist * 0.999);
-    let far = dist + (dist - near) * (1.0 + s.num("cor_add_distance") / 100.0);
+    let (near, far) = if s.flag("cor_follow") {
+        // chase: any move of the reference price by more than the step re-places the order at `dist`
+        let step = s.num("cor_step").max(0.01);
+        ((dist - step).max(0.0), dist + step)
+    } else {
+        let near = s.num("cor_price_min").min(dist * 0.999);
+        (near, dist + (dist - near) * (1.0 + s.num("cor_add_distance") / 100.0))
+    };
     let short = short_of(s);
     let buy = if short { refp * (1.0 + dist / 100.0) } else { refp * (1.0 - dist / 100.0) };
     let price = match s.text("cor_use_price") { "bid" => PriceRef::Bid, "ask" => PriceRef::Ask, _ => PriceRef::Trade };
@@ -533,4 +544,69 @@ pub fn top_pick(s: &TickStrategy, cands: &[(String, f64, f64)]) -> Option<(Strin
     let trend_up = best.2 >= 0.0;
     let long = if s.flag("top_same_direction") { trend_up } else { !trend_up };
     Some((best.0.clone(), !long))
+}
+
+// ── Отложенные от зон: a limit order in advance inside a strong zone (support for a long, resistance for a short) ──
+
+/// Fees of the demo account the reward / risk check counts: limit entry 0.5 %, limit target 0.5 %, stop by market 0.9 %.
+pub const FEE_IN: f64 = 0.5;
+pub const FEE_TP: f64 = 0.5;
+pub const FEE_SL: f64 = 0.9;
+
+/// Does the zone fit the strategy's choice of groups and timeframes, score and confluence?
+pub fn zone_fits(s: &TickStrategy, z: &crate::patterns::Zone) -> bool {
+    use crate::patterns::*;
+    let src = match s.text("zn_src") { "levels" => SRC_LEVELS, "volume" => SRC_VOLUME, "fib" => SRC_FIB, "figures" => SRC_FIGURES, _ => 0xff };
+    let tf = match s.text("zn_tf") { "15m" => 1, "1h" => 2, "4h" => 4, _ => 0xff };
+    z.src & src != 0 && z.tfs & tf != 0 && z.score as f64 >= s.num("zn_score") && z.n as f64 >= s.num("zn_confl")
+        && (s.text("zn_mode") != "breakout" || z.flip)
+}
+
+/// The best zone for an entry now and the order: (zone, entry, stop, target, reward / risk after fees).
+pub fn zone_plan(s: &TickStrategy, px: f64, sum: &crate::patterns::PatSum) -> Option<(crate::patterns::Zone, f64, f64, f64, f64)> {
+    let short = s.short();
+    let dir = if short { -1.0 } else { 1.0 };
+    let (dmin, dmax) = (s.num("zn_dist_min"), s.num("zn_dist_max"));
+    // candidates: on the entry side, within the distance window, best score first, then nearest
+    let mut c: Vec<(&crate::patterns::Zone, f64)> = sum.zones.iter().filter(|z| zone_fits(s, z)).filter_map(|z| {
+        let near = if short { z.lo } else { z.hi };
+        let d = if short { (near / px - 1.0) * 100.0 } else { (1.0 - near / px) * 100.0 };
+        (d >= dmin && d <= dmax).then_some((z, d))
+    }).collect();
+    c.sort_by(|a, b| b.0.score.cmp(&a.0.score).then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)));
+    for (z, _) in c {
+        let w = z.hi - z.lo;
+        let k = s.num("zn_entry") / 100.0;
+        let entry = if short { z.lo + w * k } else { z.hi - w * k };
+        let stop = if s.text("zn_stop") == "pct" { entry * (1.0 - dir * s.num("stop_pct") / 100.0) }
+            else { let far = if short { z.hi } else { z.lo }; far * (1.0 - dir * s.num("zn_stop_pad") / 100.0) };
+        let pct_tp = entry * (1.0 + dir * s.num("sell_pct").max(0.1) / 100.0);
+        let tp = match s.text("zn_target") {
+            "pattern" => z.target.filter(|t| (t - entry) * dir > 0.0).unwrap_or(pct_tp),
+            "pct" => pct_tp,
+            // the next strong zone beyond the price on the other side, a little before it
+            _ => sum.zones.iter().filter(|o| o.score >= crate::patterns::STRONG && if short { o.hi < px } else { o.lo > px })
+                .map(|o| if short { o.hi * (1.0 + s.num("zn_tp_pad") / 100.0) } else { o.lo * (1.0 - s.num("zn_tp_pad") / 100.0) })
+                .filter(|t| (t - entry) * dir > 0.0)
+                .min_by(|a, b| ((a - entry) * dir).partial_cmp(&((b - entry) * dir)).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(pct_tp),
+        };
+        let reward = (tp / entry - 1.0) * 100.0 * dir - FEE_IN - FEE_TP;
+        let risk = (1.0 - stop / entry) * 100.0 * dir + FEE_IN + FEE_SL;
+        if risk.is_nan() || risk <= 0.0 { continue; }
+        let rr = reward / risk;
+        if rr >= s.num("zn_rr") { return Some((z.clone(), entry, stop, tp, rr)); }
+    }
+    None
+}
+
+fn zones(s: &TickStrategy, m: &TickMarket, c: &Ctx) -> Option<Detect> {
+    let sum = c.zones?;
+    let px = m.last()?;
+    let (z, entry, stop, tp, rr) = zone_plan(s, px, sum)?;
+    let mut d = Detect::at(s.short(), px, format!("zone|name={};score={};n={};lo={};hi={};rr={:.2}", z.name, z.score, z.n, crate::json::num(z.lo), crate::json::num(z.hi), rr));
+    d.buy = entry;
+    d.sell = Some(tp);
+    d.stop = Some(stop);
+    d.zone = Some((z.lo, z.hi));
+    Some(d)
 }

@@ -1,4 +1,6 @@
 // Settings window (☰ in the top-left corner): General, Trading, Hotkeys, Demo account.
+import { ExchangePane } from "./ExchangePane.tsx";
+import { NotifyPane } from "./NotifyPane.tsx";
 import type { Market } from "./feed.ts";
 import { useEffect, useState, type MouseEvent as RMouseEvent, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
@@ -7,16 +9,20 @@ import { ACTIONS, GRID_ACTIONS, MOUSE_ACTIONS, MOD_CHOICES, MOUSE_TRIGGERS, DEFA
 import type { ThemeSetting } from "./theme.ts";
 import type { DemoState } from "./demo.ts";
 import { fmtMoney } from "./demo-logic.ts";
+import { invoke } from "@tauri-apps/api/core";
 import { recordApi } from "./demo.ts";
 import { StoragePane } from "./StoragePane.tsx";
 import { tzOffsetMs } from "./sessions.ts";
+import { DEFAULT_MARK_STYLE, type MarkStyle } from "./chartTrade.ts";
 
-type Tab = "general" | "trading" | "risk" | "hotkeys" | "data" | "storage" | "demo";
+type Tab = "general" | "trading" | "risk" | "hotkeys" | "notify" | "data" | "storage" | "demo" | "exchange";
 
 interface Props {
   onClose: () => void;
   themeSetting: ThemeSetting; onTheme: (t: ThemeSetting) => void;
   presets: number[]; onPresets: (p: number[]) => void;
+  /** futures: the contract buttons */
+  futPresets?: number[]; onFutPresets?: (p: number[]) => void;
   bindings: Bindings; onBindings: (b: Bindings) => void;
   demo: DemoState | null; onDemoReset: () => void;
   onMergeMode: (on: boolean) => void;
@@ -24,14 +30,17 @@ interface Props {
   onRisk: (r: { maxOrder: string; maxLoss: string; maxPositions: number; dupMs: number; dayOffsetMin: number }) => void;
   recordOn: boolean; onRecord: (on: boolean) => void;
   recordFav?: boolean; onRecordFav?: (on: boolean) => void;
+  recordFilters?: boolean; onRecordFilters?: (on: boolean) => void;
   tickHistory?: number; onTickHistory?: (n: number) => void;
   initialTab?: string;
   keepDays?: number; onKeepDays?: (days: number) => void;
   /** spot or futures (the same switch as in the header) */
   market?: Market; onMarket?: (m: Market) => void;
+  /** how own trades look on the charts */
+  markStyle?: MarkStyle; onMarkStyle?: (s: MarkStyle) => void;
 }
 
-export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, recordFav = true, onRecordFav, tickHistory = 50_000, onTickHistory, initialTab, keepDays = 30, onKeepDays, market, onMarket }: Props) {
+export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPresets, futPresets = [1, 2, 5, 10], onFutPresets, bindings, onBindings, demo, onDemoReset, onMergeMode, timeZone, onRisk, recordOn, onRecord, recordFav = true, onRecordFav, recordFilters = false, onRecordFilters, tickHistory = 50_000, onTickHistory, initialTab, keepDays = 30, onKeepDays, market, onMarket, markStyle, onMarkStyle }: Props) {
   const r = demo?.risk;
   const [maxOrder, setMaxOrder] = useState(r?.max_order_quote ?? "");
   const [maxLoss, setMaxLoss] = useState(r?.max_daily_loss ?? "");
@@ -47,6 +56,12 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
   const [tab, setTab] = useState<Tab>((initialTab as Tab | undefined) ?? "general");
   const [capture, setCapture] = useState<HotkeyAction | null>(null);
   const [draftPresets, setDraftPresets] = useState(presets.map(String));
+  const [draftFut, setDraftFut] = useState(futPresets.map(String));
+  const saveFut = () => {
+    const v = draftFut.map((x) => Math.round(+x.replace(",", ".")));
+    if (v.every((x) => Number.isInteger(x) && x >= 1 && x <= 100_000)) onFutPresets?.(v);
+    else setDraftFut(futPresets.map(String));
+  };
   const [confirmReset, setConfirmReset] = useState(false);
   const words = { click: t("hotkeys.mouse.click"), dblclick: t("hotkeys.mouse.dblclick"), rightclick: t("hotkeys.mouse.rightclick") };
   const clash = conflicts(bindings);
@@ -92,7 +107,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
     else setDraftPresets(presets.map(String));
   };
 
-  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["data", t("settings.tab.data")], ["storage", t("settings.tab.storage")], ["demo", t("settings.tab.demo")]];
+  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["notify", t("notify.title")], ["data", t("settings.tab.data")], ["storage", t("settings.tab.storage")], ["demo", t("settings.tab.demo")], ["exchange", t("cb.tab")]];
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
@@ -118,6 +133,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                     {(["dark", "light", "system"] as const).map((th) => <option key={th} value={th}>{t(`settings.theme.${th}`)}</option>)}
                   </select>
                 </label>
+                {onMarkStyle && <MarkStylePane value={markStyle ?? DEFAULT_MARK_STYLE} onChange={onMarkStyle} />}
               </div>
             )}
             {tab === "trading" && (
@@ -129,6 +145,11 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                   {draftPresets.map((v, i) => <input key={i} inputMode="decimal" aria-label={t("settings.preset", { n: i + 1 })} value={v}
                     onChange={(e) => setDraftPresets((d) => d.map((x, j) => (j === i ? e.target.value : x)))} onBlur={savePresets} />)}
                 </div>
+                <p className="muted small">{t("settings.fut_presets_hint")}</p>
+                <div className="preset-edit fut-preset-edit">
+                  {draftFut.map((v, i) => <input key={i} name={`fut-preset-${i}`} inputMode="numeric" aria-label={t("settings.fut_preset", { n: i + 1 })} value={v}
+                    onChange={(e) => setDraftFut((d) => d.map((x, j) => (j === i ? e.target.value : x)))} onBlur={saveFut} />)}
+                </div>
               </div>
             )}
             {tab === "risk" && (
@@ -139,6 +160,7 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                 <label>{t("risk.max_positions")}<input inputMode="numeric" name="max-positions" value={maxPos} placeholder={t("risk.off")} onChange={(e) => setMaxPos(e.target.value.replace(/\D/g, ""))} /></label>
                 <label>{t("risk.dup_ms")}<input inputMode="numeric" name="dup-ms" value={dup} onChange={(e) => setDup(e.target.value.replace(/\D/g, ""))} /></label>
                 <div className="row"><button type="button" className="primary" onClick={saveRisk}>{t("risk.save")}</button></div>
+                <AlgoLimitsForm />
               </div>
             )}
             {tab === "data" && (
@@ -146,6 +168,8 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
                 <label className="check"><input type="checkbox" checked={recordOn} onChange={(e) => onRecord(e.target.checked)} /> {t("record.on")}</label>
                 <p className="muted small">{t("record.help")}</p>
                 <label className="check"><input type="checkbox" checked={recordFav} onChange={(e) => onRecordFav?.(e.target.checked)} /> {t("record.fav")}</label>
+                <label className="check"><input type="checkbox" name="record-filters" checked={recordFilters} onChange={(e) => onRecordFilters?.(e.target.checked)} /> {t("record.filters")}</label>
+                <p className="muted small">{t("record.filters_help")}</p>
                 <p className="muted small">{t("record.fav_help")}</p>
                 <label>{t("ticks.history")}
                   <select name="tick-history" value={tickHistory} onChange={(e) => onTickHistory?.(+e.target.value)}>
@@ -164,6 +188,8 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
               </div>
             )}
             {tab === "storage" && <StoragePane />}
+            {tab === "notify" && <NotifyPane />}
+            {tab === "exchange" && <ExchangePane />}
             {tab === "hotkeys" && (
               <div className="hk">
                 <p className="muted small">{t("hotkeys.help")}</p>
@@ -215,6 +241,68 @@ export function SettingsDialog({ onClose, themeSetting, onTheme, presets, onPres
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** «Мои сделки на графике»: colours of the entry and exit marks, their size, the position zone, how far back, whose trades. */
+function MarkStylePane({ value: v, onChange }: { value: MarkStyle; onChange: (s: MarkStyle) => void }) {
+  const { t } = useI18n();
+  const set = (p: Partial<MarkStyle>) => onChange({ ...v, ...p });
+  return (
+    <fieldset className="mark-style">
+      <legend>{t("marks.title")}</legend>
+      <p className="muted small">{t("marks.help")}</p>
+      <div className="row wrap">
+        <label className="small">{t("marks.in_color")}<input type="color" name="mark-in" value={v.inColor} onChange={(e) => set({ inColor: e.target.value })} /></label>
+        <label className="small">{t("marks.out_color")}<input type="color" name="mark-out" value={v.outColor} onChange={(e) => set({ outColor: e.target.value })} /></label>
+        <label className="small">{t("marks.size")}
+          <select name="mark-size" value={v.size} onChange={(e) => set({ size: +e.target.value })}>{[1, 1.5, 2, 2.5].map((x) => <option key={x} value={x}>{t(`marks.size.${String(x).replace(".", "_")}`)}</option>)}</select>
+        </label>
+        <label className="small">{t("marks.hours")}
+          <select name="mark-hours" value={v.hours} onChange={(e) => set({ hours: +e.target.value })}>{[1, 6, 24, 72, 168].map((x) => <option key={x} value={x}>{t(`marks.hours.${x}`)}</option>)}</select>
+        </label>
+        <label className="small">{t("marks.who")}
+          <select name="mark-who" value={v.who} onChange={(e) => set({ who: e.target.value as MarkStyle["who"] })}>{(["all", "manual", "strategies"] as const).map((x) => <option key={x} value={x}>{t(`marks.who.${x}`)}</option>)}</select>
+        </label>
+        <label className="check small"><input type="checkbox" name="mark-zone" checked={v.zone} onChange={(e) => set({ zone: e.target.checked })} /> {t("marks.zone")}</label>
+        <button type="button" className="ghost small" onClick={() => onChange({ ...DEFAULT_MARK_STYLE })}>{t("marks.reset")}</button>
+      </div>
+    </fieldset>
+  );
+}
+
+/** «Лимиты алгоритмов» (owner 2026-11-28): the strategies have no loss limits of their own any more — these are common to
+ * every strategy. 0 or empty = off. */
+interface AlgoLimits { strat_day_loss: number; strat_streak: number; all_day_loss: number; all_streak: number; max_positions: number; per_strategy: number }
+const ALGO_KEYS: (keyof AlgoLimits)[] = ["strat_day_loss", "strat_streak", "per_strategy", "all_day_loss", "all_streak", "max_positions"];
+function AlgoLimitsForm() {
+  const { t } = useI18n();
+  const [v, setV] = useState<Record<keyof AlgoLimits, string> | null>(null);
+  const [stop, setStop] = useState("");
+  const [msg, setMsg] = useState("");
+  const apply = (r: string) => {
+    const j = JSON.parse(r) as { limits: AlgoLimits; all_stop: string };
+    setV(Object.fromEntries(ALGO_KEYS.map((k) => [k, j.limits[k] ? String(j.limits[k]) : ""])) as Record<keyof AlgoLimits, string>);
+    setStop(j.all_stop);
+  };
+  useEffect(() => { invoke<string>("algo_limits_get").then(apply).catch((e) => setMsg(String(e))); }, []);
+  if (!v) return msg ? <p className="small down">{msg}</p> : null;
+  const save = () => {
+    const out = Object.fromEntries(ALGO_KEYS.map((k) => [k, Math.max(0, +v[k].replace(",", ".") || 0)]));
+    invoke<string>("algo_limits_set", { limits: JSON.stringify(out) }).then((r) => { apply(r); setMsg(t("algo_limits.saved")); }).catch((e) => setMsg(String(e)));
+  };
+  return (
+    <div className="form algo-limits">
+      <h3>{t("algo_limits.title")}</h3>
+      <p className="muted small">{t("algo_limits.help")}</p>
+      {stop && <p className="small down algo-stop">⛔ {t(`algo_limits.stop.${stop}`)}</p>}
+      {ALGO_KEYS.map((k) => (
+        <label key={k} title={t(`algo_limits.h.${k}`)}>{t(`algo_limits.${k}`)}
+          <input name={`algo-${k}`} inputMode="decimal" value={v[k]} placeholder={t("risk.off")} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.,]/g, "") })} />
+        </label>
+      ))}
+      <div className="row"><button type="button" className="primary algo-limits-save" onClick={save}>{t("algo_limits.save")}</button>{msg && <span className="small muted">{msg}</span>}</div>
     </div>
   );
 }

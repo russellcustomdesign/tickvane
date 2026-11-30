@@ -1,11 +1,14 @@
 // Trading toolbar: order size in quote currency (4 presets + custom), order type for chart clicks,
 // cancel all, panic, hotkey hints. Orders themselves are placed on the chart with hotkeys.
+import { useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { gridName, type Grid, type TpSl } from "./trading.ts";
 
 interface Props {
   quote: string;
   presets: number[];
+  /** "contracts" on futures: the buttons are contracts, not money */
+  unit?: "quote" | "contracts";
   size: number;
   onSize: (n: number) => void;
   orderType: "limit" | "market";
@@ -23,6 +26,12 @@ interface Props {
   startAsset?: string;
   /** order grids (hold the grid key + click a price) */
   grids?: Grid[]; activeGrid?: number; onActiveGrid?: (i: number) => void;
+  /** grid switch: on — order clicks place the active grid; off — single orders with this bar's size, type, TP and SL */
+  gridOn?: boolean; onGridOn?: (on: boolean) => void;
+  /** double-click a size button to change it here (owner 2026-11-26: not through Settings) */
+  onPresets?: (p: number[]) => void;
+  /** the refusal link's text (default «Settings → Risk») */
+  linkText?: string;
   manualOn?: boolean;
   /** turn manual trading on from the bar (the «Ручная выкл.» chip) */
   onManualOn?: () => void;
@@ -31,14 +40,28 @@ interface Props {
   onAlgoStart?: () => void; onAlgoStop?: () => void;
 }
 
-export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl, lossBlocked = false, realizedToday = null, startAsset = "USD", onDismiss, onOpenRisk, grids = [], activeGrid = 0, onActiveGrid, manualOn = true, onManualOn, algo, onAlgoStart, onAlgoStop }: Props) {
+export function TradeBar({ unit = "quote", quote, presets, size, onSize, orderType, onOrderType, onCancelAll, onPanic, onHints, openOrders, message, tpsl, onTpsl, lossBlocked = false, realizedToday = null, startAsset = "USD", onDismiss, onOpenRisk, grids = [], activeGrid = 0, onActiveGrid, manualOn = true, onManualOn, algo, onAlgoStart, onAlgoStop, gridOn = false, onGridOn, onPresets, linkText }: Props) {
   const { t, locale } = useI18n();
+  const [editing, setEditing] = useState<number | null>(null);
+  const savePreset = (i: number, text: string) => {
+    setEditing(null);
+    const v = +text.replace(",", ".");
+    const ok = unit === "contracts" ? Number.isInteger(v) && v >= 1 && v <= 100_000 : v > 0 && v <= 10_000_000;
+    if (!ok || !onPresets) return;
+    const next = presets.map((x, k) => (k === i ? v : x));
+    onPresets(next);
+    onSize(v);
+  };
   const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   return (
     <div className="tradebar" role="toolbar" aria-label={t("trade.toolbar")}>
-      <span className="muted small">{t("trade.size", { quote })}</span>
+      <span className="muted small">{unit === "contracts" ? t("trade.size_contracts") : t("trade.size", { quote })}</span>
       <div className="presets" role="group" aria-label={t("trade.size", { quote })}>
-        {presets.map((p) => <button key={p} type="button" className={p === size ? "on" : ""} aria-pressed={p === size} onClick={() => onSize(p)}>{nf.format(p)}</button>)}
+        {presets.map((p, i) => editing === i
+          ? <input key={`e${i}`} className="preset-edit" autoFocus inputMode="decimal" defaultValue={String(p)} aria-label={t("trade.preset_edit")}
+              onBlur={(e) => savePreset(i, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") savePreset(i, e.currentTarget.value); if (e.key === "Escape") setEditing(null); }} />
+          : <button key={`${p}-${i}`} type="button" className={p === size ? "on" : ""} aria-pressed={p === size} onClick={() => onSize(p)}
+              onDoubleClick={() => onPresets && setEditing(i)} title={onPresets ? t("trade.preset_hint") : undefined}>{nf.format(p)}</button>)}
       </div>
       <input className="size-input" inputMode="decimal" aria-label={t("trade.custom_size", { quote })} value={presets.includes(size) ? "" : String(size)} placeholder={t("trade.custom")}
         onChange={(e) => { const v = +e.target.value.replace(",", "."); if (v > 0) onSize(v); }} />
@@ -60,7 +83,7 @@ export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType,
       {message && !message.sticky && <span role="status" className={`small tb-msg ${message.ok ? "ok" : "bad"}`} title={message.text}>{message.text}</span>}
       {message?.sticky && (
         <span role="alert" className="small tb-refusal">⛔ {message.text}
-          {onOpenRisk && <button type="button" className="link" onClick={onOpenRisk}>{t("risk.open_settings")}</button>}
+          {onOpenRisk && <button type="button" className="link" onClick={onOpenRisk}>{linkText ?? t("risk.open_settings")}</button>}
           {onDismiss && <button type="button" className="x" onClick={onDismiss} aria-label={t("settings.close")} title={t("settings.close")}>×</button>}
         </span>
       )}
@@ -72,8 +95,10 @@ export function TradeBar({ quote, presets, size, onSize, orderType, onOrderType,
       <button type="button" className="ghost small" onClick={onCancelAll} disabled={openOrders === 0}>{t("demo.cancel_all")}{openOrders > 0 ? ` (${openOrders})` : ""}</button>
       <button type="button" className="panic" onClick={onPanic} title={t("trade.panic_hint")}>⚠ {t("trade.panic")}</button>
       {grids.length > 0 && (
-        <select className="grid-select" value={activeGrid} onChange={(e) => onActiveGrid?.(+e.target.value)} aria-label={t("grid.active")} title={t("grid.hint")}>
-          {grids.map((g, i) => <option key={i} value={i}>▦ {gridName(g, i, t("grid.default_name"))}</option>)}
+        <select className={`grid-select ${gridOn ? "on" : ""}`} value={gridOn ? activeGrid : -1} aria-label={t("grid.active")} title={t("grid.switch_hint")}
+          onChange={(e) => { const v = +e.target.value; if (v < 0) onGridOn?.(false); else { onActiveGrid?.(v); onGridOn?.(true); } }}>
+          <option value={-1}>▦ {t("grid.off")}</option>
+          {grids.map((g, i) => <option key={i} value={i}>▦ {gridName(g, i, t("grid.default_name"))} · {t("grid.on")}</option>)}
         </select>
       )}
       {!manualOn && <button type="button" className="chip chip-muted manual-off" title={t("trade.manual_on_hint")} onClick={() => onManualOn?.()}>{t("trade.manual_off_short")}</button>}

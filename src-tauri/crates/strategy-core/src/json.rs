@@ -125,3 +125,15 @@ pub fn num(x: f64) -> String {
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.to_string() }
 }
+
+/// The value written back as compact JSON.
+pub fn to_string(j: &Json) -> String {
+    match j {
+        Json::Null => "null".into(),
+        Json::Bool(b) => b.to_string(),
+        Json::Num(x) => num(*x),
+        Json::Str(s) => esc(s),
+        Json::Arr(a) => format!("[{}]", a.iter().map(to_string).collect::<Vec<_>>().join(",")),
+        Json::Obj(m) => format!("{{{}}}", m.iter().map(|(k, v)| format!("{}:{}", esc(k), to_string(v))).collect::<Vec<_>>().join(",")),
+    }
+}

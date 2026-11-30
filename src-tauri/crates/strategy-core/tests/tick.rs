@@ -14,7 +14,7 @@ fn feed(m: &mut TickMarket, from: i64, secs: i64, qty: f64, f: impl Fn(i64) -> f
     let mut t = 0;
     while t < secs * 1000 { m.on_trade(from + t, f(t), qty); t += 250; }
 }
-fn ctx(m: &TickMarket) -> Ctx<'static> { Ctx { btc: None, now: m.now } }
+fn ctx(m: &TickMarket) -> Ctx<'static> { Ctx { btc: None, now: m.now, zones: None } }
 
 #[test]
 fn format_defaults_limits_and_schema() {
@@ -36,7 +36,7 @@ fn format_defaults_limits_and_schema() {
     assert!(TickStrategy::parse(r#"{"kind":"tick","type":"combo","id":"x"}"#).is_err());
     let sch = schema_json();
     assert!(sch.contains("\"drop_pct\"") && sch.contains("\"tabs\":[\"main\""));
-    assert_eq!(TYPES.len(), 16);
+    assert_eq!(TYPES.len(), 17);
     assert!(!TYPES.contains(&"ema"), "the EMA strategy was removed (owner)");
     // every parameter key is unique
     let mut keys: Vec<&str> = PARAMS.iter().map(|p| p.key).collect();
@@ -91,7 +91,7 @@ fn walls_need_the_wall_to_stand() {
         let ts = T0 + k * 1000;
         m.on_trade(ts, 100.0, 1.0);
         m.set_book(book(ts));
-        if detect::detect(&s, &m, &mut st, &Ctx { btc: None, now: ts }).is_some() { fired += 1; assert!(k >= 10); }
+        if detect::detect(&s, &m, &mut st, &Ctx { btc: None, now: ts, zones: None }).is_some() { fired += 1; assert!(k >= 10); }
     }
     assert_eq!(fired, 1);
     // a sell wall too big: nothing
@@ -101,7 +101,7 @@ fn walls_need_the_wall_to_stand() {
         let ts = T0 + k * 1000;
         m2.on_trade(ts, 100.0, 1.0);
         m2.set_book(Book { ts, bids: vec![(99.0, 600.0)], asks: vec![(101.0, 400.0)] });
-        assert!(detect::detect(&s, &m2, &mut st, &Ctx { btc: None, now: ts }).is_none());
+        assert!(detect::detect(&s, &m2, &mut st, &Ctx { btc: None, now: ts, zones: None }).is_none());
     }
 }
 
@@ -213,9 +213,9 @@ fn hook_spike_rollback_hold_then_order_inside() {
     let mut st = DetState::default();
     let at = T0 + 5_000;
     for (i, px) in [98.0, 96.0, 97.0, 97.5].iter().enumerate() { m.on_trade(at + i as i64 * 100, *px, 1.0); }
-    assert!(detect::detect(&s, &m, &mut st, &Ctx { btc: None, now: at + 300 }).is_none(), "rollback must hold 200 ms");
+    assert!(detect::detect(&s, &m, &mut st, &Ctx { btc: None, now: at + 300, zones: None }).is_none(), "rollback must hold 200 ms");
     m.on_trade(at + 600, 97.4, 1.0);
-    let d = detect::detect(&s, &m, &mut st, &Ctx { btc: None, now: at + 600 }).expect("hook");
+    let d = detect::detect(&s, &m, &mut st, &Ctx { btc: None, now: at + 600, zones: None }).expect("hook");
     assert!((d.buy - 97.0).abs() < 1e-6, "25 % up from the 96 low of a 4-point spike: {}", d.buy);
     assert!((d.sell.unwrap() - 99.0).abs() < 1e-6);
     assert!(d.track.is_some());
@@ -259,7 +259,7 @@ fn bot_places_a_grid_with_targets_and_respects_limits() {
     feed(&mut m, T0, 20, 1.0, |_| 100.0);
     let mut b = Bot::new();
     let det = detect::Detect::at(false, 100.0, "top|pair=X-USD".into());
-    let env = Env { ctx: Ctx { btc: None, now: m.now }, external: Some(&det), ..Default::default() };
+    let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, external: Some(&det), ..Default::default() };
     let cmds = b.step(&s, &m, &env, &[], &[]);
     let buys: Vec<_> = cmds.iter().filter_map(|c| if let Cmd::Buy { price, usd, tp, sl, .. } = c { Some((*price, *usd, *tp, *sl)) } else { None }).collect();
     assert_eq!(buys.len(), 3);
@@ -284,7 +284,7 @@ fn bot_manages_positions_and_cancels_old_orders() {
     let mut m = TickMarket::new("X-USD");
     feed(&mut m, T0, 20, 1.0, |_| 102.0);
     let mut b = Bot::new();
-    let env = Env { ctx: Ctx { btc: None, now: m.now }, ..Default::default() };
+    let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, ..Default::default() };
     let pos = PosView { id: 7, entry: 100.0, opened: m.now - 125_000, tp: Some(103.0), sl: Some(98.0) };
     let old = OrderView { id: 9, price: 99.0, placed: m.now - 31_000 };
     let cmds = b.step(&s, &m, &env, &[old], &[pos]);
@@ -298,11 +298,11 @@ fn bot_manages_positions_and_cancels_old_orders() {
 
 #[test]
 fn corridor_keeps_its_order_inside_the_band() {
-    let s = strat("corridor", r#""cor_price": 3, "cor_price_min": 2, "cor_replace_delay_s": 1, "cor_raise_wait_s": 0, "auto_cancel_s": 3600"#);
+    let s = strat("corridor", r#""cor_price": 3, "cor_price_min": 2, "cor_follow": false, "cor_replace_delay_s": 1, "cor_raise_wait_s": 0, "auto_cancel_s": 3600"#);
     let mut m = TickMarket::new("X-USD");
     feed(&mut m, T0, 10, 1.0, |_| 100.0);
     let mut b = Bot::new();
-    let env = |m: &TickMarket| Env { ctx: Ctx { btc: None, now: m.now }, ..Default::default() };
+    let env = |m: &TickMarket| Env { ctx: Ctx { btc: None, now: m.now, zones: None }, ..Default::default() };
     let c = b.step(&s, &m, &env(&m), &[], &[]);
     let p = c.iter().find_map(|c| if let Cmd::Buy { price, .. } = c { Some(*price) } else { None }).unwrap();
     assert!((p - 97.0).abs() < 1e-9);
@@ -346,7 +346,7 @@ fn grid_modes_and_busy_pair() {
     let mut m = TickMarket::new("X-USD");
     feed(&mut m, T0, 20, 1.0, |_| 100.0);
     let det = detect::Detect::at(false, 100.0, "top|pair=X-USD".into());
-    let env = Env { ctx: Ctx { btc: None, now: m.now }, external: Some(&det), ..Default::default() };
+    let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, external: Some(&det), ..Default::default() };
     let o1 = OrderView { id: 1, price: 99.0, placed: m.now }; let o2 = OrderView { id: 2, price: 98.0, placed: m.now };
     let p0 = PosView { id: 10, entry: 100.0, opened: m.now, tp: Some(101.0), sl: None };
     // cancel the rest: one order filled → the other entries go
@@ -360,7 +360,7 @@ fn grid_modes_and_busy_pair() {
     let p2 = PosView { id: 12, entry: 98.0, opened: m.now, tp: Some(99.96), sl: None };
     assert!(!b.step(&s, &m, &env, &[o2], &[p1, p2]).iter().any(|c| matches!(c, Cmd::Close { .. })));
     m.on_trade(m.now + 100, 101.0, 1.0);
-    let env2 = Env { ctx: Ctx { btc: None, now: m.now }, ..env };
+    let env2 = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, ..env };
     let c = b.step(&s, &m, &env2, &[o2], &[p2]);
     assert!(c.contains(&Cmd::Close { pos: 12, why: "grid_tp" }) && c.contains(&Cmd::Cancel { order: 2, why: "grid_tp" }));
     // independent: nothing happens to the others
@@ -368,7 +368,7 @@ fn grid_modes_and_busy_pair() {
     let mut b = Bot::new();
     b.step(&s, &m, &env2, &[o2], &[p1, p2]);
     m.on_trade(m.now + 100, 101.5, 1.0);
-    assert!(!b.step(&s, &m, &Env { ctx: Ctx { btc: None, now: m.now }, ..env }, &[o2], &[p2]).iter().any(|c| matches!(c, Cmd::Close { .. } | Cmd::Cancel { .. })));
+    assert!(!b.step(&s, &m, &Env { ctx: Ctx { btc: None, now: m.now, zones: None }, ..env }, &[o2], &[p2]).iter().any(|c| matches!(c, Cmd::Close { .. } | Cmd::Cancel { .. })));
     // busy pair: an open position blocks new entries on this pair
     let s = strat("top", r#""pair_busy": true, "one_per_pair": false, "max_active": 10"#);
     let mut b = Bot::new();
@@ -378,12 +378,16 @@ fn grid_modes_and_busy_pair() {
 }
 
 #[test]
-fn strategy_loss_limits_stop_new_entries_for_the_day() {
+fn the_terminal_loss_limits_stop_new_entries_for_the_day() {
+    use strategy_core::tick::bot::AlgoLimits;
+    // the strategy's own old limits are ignored: the terminal's limits decide
     let s = strat("top", r#""order_size": 10, "loss_limit_usd": 5, "loss_streak": 3"#);
+    assert!(!s.p.contains_key("loss_limit_usd"));
     let mut m = TickMarket::new("X-USD");
     feed(&mut m, T0, 20, 1.0, |_| 100.0);
     let det = detect::Detect::at(false, 100.0, "top|pair=X-USD".into());
-    let env = Env { ctx: Ctx { btc: None, now: m.now }, external: Some(&det), ..Default::default() };
+    let lim = AlgoLimits { strat_day_loss: 5.0, strat_streak: 3, ..Default::default() };
+    let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, external: Some(&det), limits: lim, ..Default::default() };
     let buys = |e: &Env| Bot::new().step(&s, &m, e, &[], &[]).iter().any(|c| matches!(c, Cmd::Buy { .. }));
     assert!(buys(&env));
     assert!(buys(&Env { loss_today: 4.9, loss_streak: 2, ..env }));
@@ -393,6 +397,145 @@ fn strategy_loss_limits_stop_new_entries_for_the_day() {
     assert_eq!(b.waiting_for, "loss_limit");
     assert!(!buys(&Env { loss_streak: 3, ..env }));
     // 0 = off
-    let off = strat("top", r#""order_size": 10"#);
-    assert!(Bot::new().step(&off, &m, &Env { loss_today: 1e6, loss_streak: 99, ..env }, &[], &[]).iter().any(|c| matches!(c, Cmd::Buy { .. })));
+    assert!(buys(&Env { loss_today: 1e6, loss_streak: 99, limits: AlgoLimits::default(), ..env }));
+    // all strategies together
+    let all = AlgoLimits { all_day_loss: 20.0, all_streak: 6, max_positions: 10, per_strategy: 7, ..Default::default() };
+    assert_eq!(all.all_stopped(19.9, 5, 9), None);
+    assert_eq!(all.all_stopped(20.0, 0, 0), Some("all_day_loss"));
+    assert_eq!(all.all_stopped(0.0, 6, 0), Some("all_streak"));
+    assert_eq!(all.all_stopped(0.0, 0, 10), Some("max_positions"));
+    assert_eq!(AlgoLimits::default().all_stopped(1e9, 999, 9999), None);
+    let back = AlgoLimits::parse(&all.to_json()).unwrap();
+    assert_eq!(back, all);
+    // positions + orders of one strategy over all its pairs (owner 2026-11-29): the terminal's number over the strategy's own
+    let one = |n: u32, total: usize| buys(&Env { active_total: total, limits: AlgoLimits { per_strategy: n, ..Default::default() }, ..env });
+    assert!(!one(0, 1), "0 = the strategy's own «Макс. активных» (1)");
+    assert!(one(10, 9) && !one(10, 10));
+}
+
+#[test]
+fn filters_tab_gate() {
+    let s = TickStrategy::parse(r#"{"kind":"tick","type":"drop","id":"x","p":{"flt_conds":"[{\"f\":\"abs5m\",\"op\":\">\",\"v\":30},{\"f\":\"vol24\",\"op\":\">\",\"v\":5000000}]","flt_saved":"f1, f2"}}"#).unwrap();
+    let (c, saved) = s.gate().unwrap();
+    assert!(c.contains("abs5m"));
+    assert_eq!(saved, vec!["f1".to_string(), "f2".to_string()]);
+    assert!(TickStrategy::parse(r#"{"kind":"tick","type":"drop","id":"x","p":{}}"#).unwrap().gate().is_none(), "no gate by default");
+    assert!(TickStrategy::parse(r#"{"kind":"tick","type":"drop","id":"x","p":{"flt_conds":"[{\"f\":\"nope\",\"op\":\">\",\"v\":1}]"}}"#).unwrap_err().contains("flt_conds"));
+}
+
+#[test]
+fn leaving_the_gate_cancels_the_entry_and_blocks_new_ones() {
+    let s = strat("top", r#""order_size": 10, "flt_saved": "f1""#);
+    assert!(s.flag("flt_cancel"), "on by default");
+    let mut m = TickMarket::new("X-USD");
+    feed(&mut m, T0, 20, 1.0, |_| 100.0);
+    let det = detect::Detect::at(false, 100.0, "top|pair=X-USD".into());
+    let order = OrderView { id: 7, price: 99.0, placed: m.now };
+    let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, external: Some(&det), ..Default::default() };
+    // inside the gate: the fresh order stays
+    assert!(!Bot::new().step(&s, &m, &env, &[order], &[]).iter().any(|c| matches!(c, Cmd::Cancel { .. })));
+    // outside: the order is cancelled, nothing new is bought
+    let mut b = Bot::new();
+    let out = b.step(&s, &m, &Env { gate_out: true, ..env }, &[order], &[]);
+    assert!(out.iter().any(|c| matches!(c, Cmd::Cancel { order: 7, why: "gate_out" })));
+    assert!(!out.iter().any(|c| matches!(c, Cmd::Buy { .. })));
+    // switched off: the order stays, but still no new entries off the gate
+    let keep = strat("top", r#""order_size": 10, "flt_saved": "f1", "flt_cancel": false"#);
+    let out = Bot::new().step(&keep, &m, &Env { gate_out: true, ..env }, &[order], &[]);
+    assert!(!out.iter().any(|c| matches!(c, Cmd::Cancel { .. }) || matches!(c, Cmd::Buy { .. })));
+}
+
+#[test]
+fn corridor_chases_every_price_move_beyond_the_step() {
+    let s = strat("corridor", r#""cor_price": 3, "cor_price_min": 2, "cor_step": 0.05, "cor_replace_delay_s": 0, "cor_raise_wait_s": 0, "auto_cancel_s": 3600"#);
+    assert!(s.flag("cor_follow"), "on by default");
+    let mut m = TickMarket::new("X-USD");
+    feed(&mut m, T0, 10, 1.0, |_| 100.0);
+    let mut b = Bot::new();
+    let env = |m: &TickMarket| Env { ctx: Ctx { btc: None, now: m.now, zones: None }, ..Default::default() };
+    b.step(&s, &m, &env(&m), &[], &[]);
+    let o = OrderView { id: 1, price: 97.0, placed: m.now };
+    // up 0.2 %: the order follows at once to 3 % under the new price
+    m.on_trade(m.now + 100, 100.2, 1.0);
+    let mv = b.step(&s, &m, &env(&m), &[o], &[]).into_iter().find_map(|c| if let Cmd::Move { price, .. } = c { Some(price) } else { None }).expect("moved up");
+    assert!((mv - 100.2 * 0.97).abs() < 1e-9);
+    // down 0.25 %: follows down too
+    let o2 = OrderView { id: 1, price: mv, placed: m.now };
+    m.on_trade(m.now + 100, 99.95, 1.0);
+    assert!(b.step(&s, &m, &env(&m), &[o2], &[]).iter().any(|c| matches!(c, Cmd::Move { .. })), "moved down");
+    // a move smaller than the step: stays
+    let o3 = OrderView { id: 1, price: 99.95 * 0.97, placed: m.now };
+    m.on_trade(m.now + 100, 99.97, 1.0);
+    assert!(!b.step(&s, &m, &env(&m), &[o3], &[]).iter().any(|c| matches!(c, Cmd::Move { .. })), "within the step");
+}
+
+#[test]
+fn zones_rest_an_order_in_the_support_and_cancel_it_when_the_zone_breaks() {
+    use strategy_core::patterns::{PatSum, Zone, SRC_LEVELS};
+    let z = |lo: f64, hi: f64, score: u8| Zone { lo, hi, score, n: 2, src: SRC_LEVELS, tfs: 3, name: "support", target: None, stop: None, flip: false };
+    let sum = PatSum { at: 1, zones: vec![z(100.0, 100.5, 80), z(106.0, 106.5, 75)], fig: 0.0, brk: 0.0 };
+    let s = strat("zones", r#""zn_dist_max": 5, "order_size": 10, "auto_cancel_s": 3600, "next_detect_s": 0"#);
+    let mut m = TickMarket::new("X-USD");
+    feed(&mut m, T0, 10, 1.0, |_| 104.0);
+    let mut b = Bot::new();
+    let cmds = b.step(&s, &m, &Env { ctx: Ctx { btc: None, now: m.now, zones: Some(&sum) }, ..Default::default() }, &[], &[]);
+    let (price, tp, sl) = cmds.iter().find_map(|c| if let Cmd::Buy { price, tp, sl, .. } = c { Some((*price, *tp, *sl)) } else { None }).expect("an order in the zone");
+    assert!((price - 100.35).abs() < 1e-9, "30 % into the zone from its top: {price}");
+    assert!((sl.unwrap() - 99.7).abs() < 1e-9, "0.3 % under the zone");
+    assert!((tp.unwrap() - 106.0 * 0.9985).abs() < 1e-9, "before the next zone above");
+    // a poor reward / risk: no order
+    let tight = PatSum { zones: vec![z(100.0, 100.5, 80), z(101.2, 101.5, 75)], ..sum.clone() };
+    let s2 = strat("zones", r#""zn_dist_max": 5"#);
+    assert!(!Bot::new().step(&s2, &m, &Env { ctx: Ctx { btc: None, now: m.now, zones: Some(&tight) }, ..Default::default() }, &[], &[]).iter().any(|c| matches!(c, Cmd::Buy { .. })));
+    // the zone disappears: the order goes
+    let o = OrderView { id: 7, price, placed: m.now };
+    let gone = PatSum { zones: vec![z(106.0, 106.5, 75)], ..sum.clone() };
+    let c = b.step(&s, &m, &Env { ctx: Ctx { btc: None, now: m.now, zones: Some(&gone) }, ..Default::default() }, &[o], &[]);
+    assert!(c.iter().any(|c| matches!(c, Cmd::Cancel { order: 7, why: "zone_gone" })), "{c:?}");
+    // a new order, then the price falls through the stop: cancelled as broken
+    let mut b = Bot::new();
+    b.step(&s, &m, &Env { ctx: Ctx { btc: None, now: m.now, zones: Some(&sum) }, ..Default::default() }, &[], &[]);
+    m.on_trade(m.now + 100, 99.5, 1.0);
+    let c = b.step(&s, &m, &Env { ctx: Ctx { btc: None, now: m.now, zones: Some(&sum) }, ..Default::default() }, &[o], &[]);
+    assert!(c.iter().any(|c| matches!(c, Cmd::Cancel { order: 7, why: "zone_broken" })), "{c:?}");
+}
+
+#[test]
+fn the_ai_preset_bundle_loads_completely() {
+    // owner 2026-11-29: 86 strategies × 2 market regimes (↑ rising, = calm), each on 3 filters: its own, the regime's and
+    // one common extra; the old 86 are retired, and so are the mirrored shorts while spot is traded («шортовые позже»)
+    let text = include_str!("../../../src/ai-presets.json");
+    let j = strategy_core::json::parse(text).unwrap();
+    let strats = j.arr("strategies");
+    assert_eq!(strats.len(), 172);
+    let fl = j.get("filters").cloned().expect("filters");
+    let parsed = strategy_core::scan::parse_filters(&strategy_core::json::to_string(&fl)).unwrap();
+    assert_eq!(parsed.len(), 97);
+    let mut ids = std::collections::BTreeSet::new();
+    let mut regimes = std::collections::BTreeMap::new();
+    for x in strats {
+        let s = TickStrategy::from_json(x).unwrap_or_else(|e| panic!("{:?}: {e}", x.str("id")));
+        assert!(s.name.starts_with("ИИ ↑ (") || s.name.starts_with("ИИ = ("), "{}", s.name);
+        assert!(s.name.chars().count() <= 80);
+        assert!(ids.insert(s.id.clone()));
+        let reg = s.id.split('-').nth(1).unwrap().to_string();
+        *regimes.entry(reg.clone()).or_insert(0) += 1;
+        assert!(!s.short(), "{}: spot only for now", s.id);
+        let (_, saved) = s.gate().expect("every preset has its filters");
+        assert_eq!(saved.len(), 3, "{}", s.id);
+        assert_eq!(saved[1], match reg.as_str() { "up" => "ai-c-up", _ => "ai-c-flat" });
+        assert!(saved[2].starts_with("ai-c-"));
+        for f in &saved { assert!(parsed.iter().any(|x| &x.id == f), "{}: filter {f}", s.id); }
+        if s.ty == "zones" { assert!(!s.flag("flt_cancel"), "zones cancel by their own zone, not by the filter edge"); }
+        for k in x.get("p").map(|p| if let strategy_core::json::Json::Obj(m) = p { m.keys().cloned().collect::<Vec<_>>() } else { vec![] }).unwrap_or_default() {
+            assert!(s.p.contains_key(k.as_str()), "{}: {k}", s.id);
+        }
+    }
+    assert_eq!(regimes.values().copied().collect::<Vec<_>>(), vec![86, 86]);
+    for f in &parsed { assert!(!f.conds.is_empty(), "{}: conditions dropped", f.id); }
+    assert!(!parsed.iter().any(|f| f.id.starts_with("ai-sh-") || f.id.ends_with("-dn")), "no short filters while spot is traded");
+    // the old set and the shorts go away
+    assert_eq!(j.arr("retire").len(), 86 + 86 + 5);
+    assert!(j.arr("retire").iter().any(|x| matches!(x, strategy_core::json::Json::Str(s) if s == "ai-sh-drop-a")));
+    assert!(j.arr("retire").iter().all(|x| matches!(x, strategy_core::json::Json::Str(s) if s.starts_with("ai-") && !ids.contains(s))));
 }

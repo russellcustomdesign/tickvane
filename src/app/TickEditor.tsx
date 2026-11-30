@@ -6,6 +6,64 @@ import { useI18n } from "./i18n.tsx";
 import { TICK_TABS, changedKeys, common, paramsIn, type TickDoc, type TickParam, type TickVal } from "./tick-logic.ts";
 import type { TickSlot } from "./strategies.ts";
 import { reasonText } from "./report-logic.ts";
+import { ALL_FILTER_FIELDS, EXT_FIELDS, PAT_FIELDS, hintKey, parseAmount } from "./market-logic.ts";
+import { gateConds, gateSaved, setGateCond, type GateCond } from "./tick-logic.ts";
+
+/** Field groups of the «Фильтры» tab (the market-analysis numbers). */
+const GATE_GROUPS: [string, readonly string[]][] = [
+  ["base", ALL_FILTER_FIELDS.filter((f) => !(EXT_FIELDS as readonly string[]).includes(f))],
+  ["flow", ["dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m"]],
+  ["vol", ["chg1m", "chg5m", "chg1h", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc"]],
+  ["link", ["corr1h", "beta1h", "rs1h", "brd1h"]],
+  ["fut", ["fund", "basis", "oi", "oi1h"]],
+  ["book", ["dep05b", "dep05a", "bimb1"]],
+  ["pat", PAT_FIELDS],
+];
+
+/** «Фильтры»: saved market-analysis filters (all must pass) and the strategy's own conditions on every field. */
+function GateTab({ conds, saved, filters, onConds, onSaved }: { conds: GateCond[]; saved: string[]; filters: { id: string; name: string }[]; onConds: (c: GateCond[]) => void; onSaved: (s: string[]) => void }) {
+  const { t } = useI18n();
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const on = new Map(conds.map((c) => [c.f, c]));
+  return (
+    <div className="gate">
+      <p className="muted small">{t("tick.gate.help")}</p>
+      <div className="gate-saved">
+        <b className="small">{t("tick.gate.saved")}</b>
+        {saved.map((id) => <span key={id} className="chip small gate-chip">{filters.find((f) => f.id === id)?.name ?? `${id} (${t("tick.filter_missing")})`}
+          <button type="button" className="ghost small" aria-label="×" onClick={() => onSaved(saved.filter((x) => x !== id))}>×</button></span>)}
+        <select name="gate-add" value="" onChange={(e) => { if (e.target.value) onSaved([...saved, e.target.value]); }}>
+          <option value="">＋ {t("tick.gate.add")}</option>
+          {filters.filter((f) => !saved.includes(f.id)).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+        </select>
+      </div>
+      <b className="small">{t("tick.gate.own")} ({conds.length})</b>
+      {GATE_GROUPS.map(([g, fields]) => (
+        <details key={g} className="gate-group" open={g === "base" || fields.some((f) => on.has(f))}>
+          <summary className="small">{t(`scan.cols.${g === "base" ? "base" : g}`)} <span className="muted">({fields.filter((f) => on.has(f)).length})</span></summary>
+          {fields.map((f) => {
+            const c = on.get(f);
+            const txt = vals[f] ?? (c ? String(c.v) : "");
+            return (
+              <div key={f} className={`row gate-row ${c ? "on" : ""}`} title={t(hintKey(f))}>
+                <label className="check small"><input type="checkbox" name={`gate-${f}`} checked={!!c} onChange={(e) => {
+                  const v = parseAmount(txt);
+                  onConds(setGateCond(conds, f, e.target.checked ? { f, op: c?.op ?? ">", v: Number.isFinite(v) ? v : 0 } : null));
+                }} /> {t(`scan.f.field.${f}`)}</label>
+                <select aria-label={t("scan.f.op")} value={c?.op ?? ">"} disabled={!c} onChange={(e) => c && onConds(setGateCond(conds, f, { ...c, op: e.target.value as ">" | "<" }))}>
+                  <option value=">">{t("scan.f.gt")}</option><option value="<">{t("scan.f.lt")}</option>
+                </select>
+                <input className={`gate-v ${txt && !Number.isFinite(parseAmount(txt)) ? "bad" : ""}`} name={`gate-v-${f}`} inputMode="decimal" value={txt} placeholder="0"
+                  onChange={(e) => setVals({ ...vals, [f]: e.target.value })}
+                  onBlur={() => { const v = parseAmount(txt); if (c && Number.isFinite(v) && v !== c.v) onConds(setGateCond(conds, f, { ...c, v })); }} />
+              </div>
+            );
+          })}
+        </details>
+      ))}
+    </div>
+  );
+}
 
 interface Props {
   docs: TickDoc[];
@@ -81,7 +139,9 @@ export function TickEditor({ docs, saved, others, filters = [], onChange, onMeta
           <label className="tick-field wide" onMouseEnter={() => onHint(t("tick.h.name"))}>{label("name")}<input name="tick-name" value={d.name} onChange={(e) => onMeta("name", e.target.value.slice(0, 80))} /></label>
           <p className="muted small tick-type">{t(`tick.type.${d.type}`)} — {t(`tick.type.${d.type}.desc`)}</p>
         </>}
-        {params.map(field)}
+        {tab === "filters" ? <GateTab conds={gateConds(common(docs, "flt_conds"))} saved={gateSaved(common(docs, "flt_saved"))} filters={filters}
+          onConds={(c) => onChange("flt_conds", c.length ? JSON.stringify(c) : "")} onSaved={(s) => onChange("flt_saved", s.join(","))} /> : params.map(field)}
+        {tab === "filters" && params.filter((x) => x.key === "flt_cancel").map(field)}
         {tab === "main" && !multi && <label className="tick-field wide" onMouseEnter={() => onHint(t("tick.h.description"))}>{label("description")}
           <textarea name="tick-desc" rows={3} value={d.description} onChange={(e) => onMeta("description", e.target.value.slice(0, 4000))} /></label>}
         {tab === "strategy" && params.length === 0 && <p className="muted small">{t("tick.no_own_params")}</p>}

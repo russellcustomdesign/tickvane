@@ -1,0 +1,32 @@
+{
+ "kind": "tick",
+ "v": 1,
+ "id": "ai-pat-14",
+ "type": "drop",
+ "name": "ИИ (интрадей 15м–1ч): Паттерн 14 — падение в зону Фибо/объёма",
+ "description": "[интрадей 15м–1ч; выход: держать до цели у следующей зоны, без трейлинга, закрытие через 1 ч] Тип «Падение» с настройками ai-drop-c, но только на монетах, где это подтверждают паттерны графика: Пролив до сильной зоны у монеты, которая сильнее BTC. Фильтр ai-pat-14: vol24 > 3 000 000; zin > 60; rs1h > 0. Цель 4 %, стоп 2.8 %: для нуля после комиссий нужно ≥58 % прибыльных. Тест: 10 $ на сделку, одна позиция.",
+ "p": {
+  "role": "trade",
+  "side": "long",
+  "pairs": "usd",
+  "order_size": 10,
+  "max_active": 1,
+  "one_per_pair": true,
+  "pair_busy": true,
+  "next_detect_s": 300,
+  "buy_type": "limit",
+  "orders_count": 1,
+  "drop_time_s": 180,
+  "drop_ma_s": 15,
+  "drop_pct": 4.5,
+  "buy_offset": -0.3,
+  "auto_cancel_s": 60,
+  "sell_pct": 4,
+  "use_target": false,
+  "stop_pct": 2.8,
+  "time_stop_s": 3600,
+  "flt_saved": "ai-pat-14",
+  "flt_cancel": true,
+  "trailing_pct": 0
+ }
+}

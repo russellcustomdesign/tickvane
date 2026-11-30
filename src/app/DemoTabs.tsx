@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { humanNotes } from "./report-logic.ts";
 import { useI18n } from "./i18n.tsx";
-import { clock, price as fmtPrice, size as fmtSize } from "./format.ts";
+import { clock, dateShort, price as fmtPrice, size as fmtSize } from "./format.ts";
 import { demoApi, sourceLabel, type DemoOrder, type DemoState } from "./demo.ts";
 import { fmtMoney } from "./demo-logic.ts";
 import { tradingReport } from "./reports.ts";
@@ -201,9 +201,9 @@ export function DemoTabs({ state, onState, product, mark, timeZone, trades, onEr
             <p className="muted small pad">{t("report.note")}</p>
             {(state?.closed_positions?.length ?? 0) > 0 && (
               <table className="tbl closed-positions">
-                <thead><tr><th>{t("demo.col.time")}</th><th>#</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.exit")}</th><th className="r">{t("demo.col.realized")}</th><th>{t("demo.col.reason")}</th></tr></thead>
+                <thead><tr><th>{t("demo.col.time")}</th><th>{t("demo.col.date")}</th><th>#</th><th>{t("demo.col.product")}</th><th>{t("demo.col.source")}</th><th className="r">{t("demo.col.entry")}</th><th className="r">{t("demo.col.exit")}</th><th className="r">{t("demo.col.realized")}</th><th>{t("demo.col.reason")}</th></tr></thead>
                 <tbody>{state!.closed_positions!.map((c) => (
-                  <tr key={`${c.id}-${c.closed}`}><td className="muted">{clock(locale, c.closed, timeZone)}</td><td className="muted">{c.id}</td><td><button type="button" className="linklike pair-link" onClick={() => onOpenPair(c.product)} title={t("demo.open_pair")}>{c.product}</button></td><td className="muted small">{sourceLabel(c.source, t("demo.source.manual"))}</td>
+                  <tr key={`${c.id}-${c.closed}`}><td className="muted">{clock(locale, c.closed, timeZone)}</td><td className="muted">{dateShort(locale, c.closed, timeZone)}</td><td className="muted">{c.id}</td><td><button type="button" className="linklike pair-link" onClick={() => onOpenPair(c.product)} title={t("demo.open_pair")}>{c.product}</button></td><td className="muted small">{sourceLabel(c.source, t("demo.source.manual"))}</td>
                     <td className="r">{fmtPrice(locale, c.entry)}</td><td className="r">{fmtPrice(locale, c.exit)}</td><td className="r">{signed(+c.realized, c.product.split("-")[1] ?? "")}</td>
                     <td>{c.reason.startsWith("strategy:") ? `⚙ ${t("demo.reason.strategy")}` : t(`demo.reason.${c.reason || "sell"}`)}</td></tr>))}</tbody>
               </table>

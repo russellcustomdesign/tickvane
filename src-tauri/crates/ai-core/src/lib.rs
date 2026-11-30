@@ -80,6 +80,8 @@ pub enum Part {
     Call { id: String, name: String, args: String },
     /// the app's answer to a call (in a user message)
     Result { id: String, content: String, error: bool },
+    /// a picture the owner attached (media type, base64 data); the model must read images
+    Image { media: String, data: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +124,7 @@ pub fn request_body(cfg: &Config, system: &str, msgs: &[Msg], tools: &[ToolSpec]
                     Part::Text(t) => format!("{{\"type\":\"text\",\"text\":{}}}", esc(if t.is_empty() { " " } else { t })),
                     Part::Call { id, name, args } => format!("{{\"type\":\"tool_use\",\"id\":{},\"name\":{},\"input\":{}}}", esc(id), esc(name), args_obj(args)),
                     Part::Result { id, content, error } => format!("{{\"type\":\"tool_result\",\"tool_use_id\":{},\"content\":{},\"is_error\":{}}}", esc(id), esc(content), error),
+                    Part::Image { media, data } => format!("{{\"type\":\"image\",\"source\":{{\"type\":\"base64\",\"media_type\":{},\"data\":{}}}}}", esc(media), esc(data)),
                 }).collect();
                 format!("{{\"role\":\"{}\",\"content\":[{}]}}", if m.role == Role::User { "user" } else { "assistant" }, parts.join(","))
             }).collect();
@@ -136,7 +139,13 @@ pub fn request_body(cfg: &Config, system: &str, msgs: &[Msg], tools: &[ToolSpec]
                         // tool results are messages of their own; text stays a user message
                         for p in &m.parts { if let Part::Result { id, content, .. } = p { ms.push(format!("{{\"role\":\"tool\",\"tool_call_id\":{},\"content\":{}}}", esc(id), esc(content))); } }
                         let t = m.text();
-                        if !t.is_empty() { ms.push(format!("{{\"role\":\"user\",\"content\":{}}}", esc(&t))); }
+                        let imgs: Vec<String> = m.parts.iter().filter_map(|p| if let Part::Image { media, data } = p {
+                            Some(format!("{{\"type\":\"image_url\",\"image_url\":{{\"url\":{}}}}}", esc(&format!("data:{media};base64,{data}"))))
+                        } else { None }).collect();
+                        if !imgs.is_empty() {
+                            let txt = if t.is_empty() { String::new() } else { format!("{{\"type\":\"text\",\"text\":{}}},", esc(&t)) };
+                            ms.push(format!("{{\"role\":\"user\",\"content\":[{txt}{}]}}", imgs.join(",")));
+                        } else if !t.is_empty() { ms.push(format!("{{\"role\":\"user\",\"content\":{}}}", esc(&t))); }
                     }
                     Role::Assistant => {
                         let calls: Vec<String> = m.parts.iter().filter_map(|p| if let Part::Call { id, name, args } = p {
@@ -158,7 +167,9 @@ pub fn request_body(cfg: &Config, system: &str, msgs: &[Msg], tools: &[ToolSpec]
 
 /// What the model answered.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Reply { pub text: String, pub calls: Vec<(String, String, String)>, pub tokens_in: u64, pub tokens_out: u64 }
+pub struct Reply { pub text: String, pub calls: Vec<(String, String, String)>, pub tokens_in: u64, pub tokens_out: u64,
+    /// the model stopped at the length limit (max_tokens): the answer is cut (owner 2026-11-28: «ответ обрезан»)
+    pub truncated: bool }
 impl Reply {
     pub fn into_msg(self) -> Msg {
         let mut parts = vec![];
@@ -191,9 +202,12 @@ pub fn parse_reply(kind: Kind, status: u16, body: &str) -> Result<Reply, AiError
                 }
             }
             if let Some(u) = j.get("usage") { r.tokens_in = u.num("input_tokens").unwrap_or(0.0) as u64; r.tokens_out = u.num("output_tokens").unwrap_or(0.0) as u64; }
+            r.truncated = j.str("stop_reason") == Some("max_tokens");
         }
         Kind::OpenAi => {
-            let m = j.arr("choices").first().and_then(|c| c.get("message")).ok_or(AiError { code: "parse", message: "no choices".into() })?;
+            let ch = j.arr("choices").first();
+            r.truncated = ch.and_then(|c| c.str("finish_reason")) == Some("length");
+            let m = ch.and_then(|c| c.get("message")).ok_or(AiError { code: "parse", message: "no choices".into() })?;
             r.text = m.str("content").unwrap_or("").to_string();
             for (i, c) in m.arr("tool_calls").iter().enumerate() {
                 let f = c.get("function");
@@ -277,10 +291,45 @@ pub fn guide(section: &str) -> String {
     format!("{miss}{intro}\n\nSections:\n{}\n\n{rules}", list.join("\n"))
 }
 
+/// Bars of a recorded trades file (`ts_ms,trade_id,price,size,side`): one row per `minutes` with open, high, low,
+/// close, market buys and sells in quote money (the recorded side; without it the tick rule), delta, trades and the
+/// largest trade. `from_ms` / `limit` pick a window. JSON: {"bars":[[t,o,h,l,c,buy,sell,delta,n,max],…],"columns":…}.
+pub fn bars_from_csv(csv: &str, minutes: i64, from_ms: i64, limit: usize) -> String {
+    let step = minutes.clamp(1, 1440) * 60_000;
+    // (start, open, high, low, close, buys, sells, trades, largest)
+    type Bar = (i64, f64, f64, f64, f64, f64, f64, u32, f64);
+    let mut bars: Vec<Bar> = vec![];
+    let (mut last_px, mut last_buy) = (0.0f64, true);
+    for line in csv.lines() {
+        let c: Vec<&str> = line.split(',').collect();
+        if c.len() < 4 { continue; }
+        let (Ok(ts), Ok(px), Ok(sz)) = (c[0].parse::<i64>(), c[2].parse::<f64>(), c[3].parse::<f64>()) else { continue };
+        if !(px > 0.0 && sz > 0.0) { continue; }
+        let buy = match c.get(4).map(|x| x.trim()) { Some("buy") => true, Some("sell") => false, _ => if px > last_px { true } else if px < last_px { false } else { last_buy } };
+        last_px = px; last_buy = buy;
+        if ts < from_ms { continue; }
+        let k = ts.div_euclid(step) * step;
+        let q = px * sz;
+        match bars.last_mut() {
+            Some(b) if b.0 == k => { b.2 = b.2.max(px); b.3 = b.3.min(px); b.4 = px; if buy { b.5 += q } else { b.6 += q }; b.7 += 1; b.8 = b.8.max(q); }
+            Some(b) if b.0 > k => {}
+            _ => { if bars.len() >= limit { break; } bars.push((k, px, px, px, px, if buy { q } else { 0.0 }, if buy { 0.0 } else { q }, 1, q)); }
+        }
+    }
+    let rows: Vec<String> = bars.iter().map(|b| format!("[{},{},{},{},{},{:.0},{:.0},{:.0},{},{:.0}]", b.0, num(b.1), num(b.2), num(b.3), num(b.4), b.5, b.6, b.5 - b.6, b.7, b.8)).collect();
+    format!("{{\"columns\":[\"t\",\"open\",\"high\",\"low\",\"close\",\"buy_quote\",\"sell_quote\",\"delta\",\"trades\",\"max_trade\"],\"minutes\":{},\"bars\":[{}]}}", step / 60_000, rows.join(","))
+}
+
 /// The tools of the terminal (ai-tools). Demo only: there is no real-money tool, no keys, no code execution.
 pub const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "app_guide", description: "The program's guide: what Tickvane is, every window and button, demo account, strategy format and types, filters, files, what is not built yet, safety rules. No section: contents + rules. Read it at the start of a conversation.",
-        schema: r#"{"type":"object","properties":{"section":{"type":"string","enum":["rules","about","screens","trading","strategies","candle","filters","ai","stubs","files","workflow","local"]}}}"# },
+        schema: r#"{"type":"object","properties":{"section":{"type":"string","enum":["rules","about","screens","trading","strategies","candle","filters","ai","learning","stubs","files","workflow","local"]}}}"# },
+    ToolSpec { name: "recordings", description: "Recorded market history on this PC: pairs and UTC days with trade and book file sizes (recorded: the open pair, favourites, and — when the owner turned it on — the pairs passing the market-analysis filters).",
+        schema: r#"{"type":"object","properties":{"product":{"type":"string"}}}"# },
+    ToolSpec { name: "recording_bars", description: "Bars of a recorded day of a pair, from its real trades: open high low close, market buys / sells in quote money, delta, trade count, largest trade. Study history with it: find patterns, check what a strategy idea would have met.",
+        schema: r#"{"type":"object","properties":{"product":{"type":"string"},"day":{"type":"string","description":"YYYY-MM-DD (UTC)"},"minutes":{"type":"integer","minimum":1,"maximum":1440},"from":{"type":"string","description":"HH:MM UTC, optional"},"limit":{"type":"integer","minimum":1,"maximum":500}},"required":["product","day"]}"# },
+    ToolSpec { name: "notes_write", description: "Add a line to your own notebook (lessons learned, what worked and what did not, the owner's wishes). The notebook is shown to you at the start of every conversation; the owner can read or clear it (Tickvane\\ai-notes.md). Write short, dated facts, not plans.",
+        schema: r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"# },
     ToolSpec { name: "file_list", description: "List a folder of the Tickvane data folder (%APPDATA%\\Tickvane): names, folder or file, size, modified. path: relative, empty = the data folder itself.",
         schema: r#"{"type":"object","properties":{"path":{"type":"string"}}}"# },
     ToolSpec { name: "file_read", description: "Read a text file of the Tickvane data folder by lines (strategies, filters, journal CSV, reports, recordings index, logs, settings). path relative to the data folder; offset = first line (0), limit = lines (default 200, max 1000).",

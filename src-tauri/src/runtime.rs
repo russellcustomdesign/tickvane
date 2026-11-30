@@ -274,6 +274,7 @@ pub async fn run(app: AppHandle) {
                     // ▲ = buy (long), ▼ = sell (short)
                     e.log_note(now, "signal", &t.product, format!("{} {} · {px}", if t.short { "▼" } else { "▲" }, if t.name.is_empty() { &t.id } else { &t.name }));
                     demo.save(&mut e);
+                    crate::notify::send(&app, &format!("candle:{}:{}", t.id, t.product), &format!("{} {}", if t.short { "▼" } else { "▲" }, t.product), &format!("{} · {px}", if t.name.is_empty() { &t.id } else { &t.name }));
                 };
                 continue;
             }

@@ -12,7 +12,7 @@ use execution_engine::{OrderKind, OrderRequest, OrderSide};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
-use strategy_core::tick::bot::{Bot, Cmd, Env, OrderView, PosView};
+use strategy_core::tick::bot::{AlgoLimits, Bot, Cmd, Env, OrderView, PosView};
 use strategy_core::tick::detect::{self, Ctx, Detect};
 use strategy_core::tick::market::{Book, TickMarket};
 use strategy_core::tick::TickStrategy;
@@ -22,7 +22,11 @@ use tauri::{AppHandle, Manager, State};
 const MAX_PAIRS: usize = 300;
 const BTC: &str = "BTC-USD";
 
-struct Slot { s: TickStrategy, product: String, bot: Bot, note: String, note_at: i64, external: Option<Detect>, combo_seen: i64 }
+/// `gate_out_since`: since when the pair has been outside the strategy's «Фильтры» gate (0 = inside / no gate).
+struct Slot { s: TickStrategy, product: String, bot: Bot, note: String, note_at: i64, external: Option<Detect>, combo_seen: i64, gate_out_since: i64 }
+
+/// A pair must stay outside the gate this long before its entry orders are cancelled (filters flicker at their edges).
+const GATE_OUT_MS: i64 = 30_000;
 
 #[derive(Default)]
 struct Inner {
@@ -43,12 +47,24 @@ struct Inner {
     /// (strategy id, pair) with an open order or position: the slot stays even when the pair leaves the filter
     busy: BTreeSet<(String, String)>,
     last_filters: i64,
+    /// strategies with a «Фильтры» gate: the pairs passing it now (by strategy id)
+    gates: BTreeMap<String, BTreeSet<String>>,
     /// strategies the owner enabled (ids) and the «Algorithms» switch, as last configured
     owner_ids: Vec<String>,
     algo: bool,
     /// strategies the AI started on the demo account (kept across the owner's changes until the AI stops them)
     ai_ids: BTreeSet<String>,
+    /// the terminal's common limits for every strategy (algo-limits.json), loaded on first use
+    limits: Option<AlgoLimits>,
+    /// why all strategies are stopped now ("" = not stopped): all_day_loss, all_streak, max_positions
+    all_stop: &'static str,
+    /// per strategy since the runtime started: pairs it may trade, pairs passing its filters now, signals, orders placed
+    /// (owner 2026-11-29: «59 ни разу не вошли — причину узнать»)
+    diag: BTreeMap<String, Diag>,
 }
+
+#[derive(Default, Clone, Copy)]
+struct Diag { cand: usize, pass: usize, sig: u32, ord: u32, last_sig: i64 }
 
 #[derive(Default)]
 pub struct TickState { inner: Mutex<Inner> }
@@ -62,7 +78,7 @@ fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String], f
     // "filter": the pairs passing a market-analysis filter now
     if s.text("pairs") == "filter" {
         let mut out: Vec<String> = filters.get(s.text("pairs_filter")).cloned().unwrap_or_default();
-        out.retain(|p| !black.contains(p));
+        out.retain(|p| !black.contains(p) && !strategy_core::scan::is_stable(p));
         return out;
     }
     // "usd" / "usdc": every online pair quoted in that currency
@@ -72,7 +88,8 @@ fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String], f
     } else if let Some(q) = quote {
         products.iter().filter(|p| p.0.ends_with(q)).map(|p| p.0.clone()).collect()
     } else { s.list("whitelist") };
-    out.retain(|p| !black.contains(p));
+    // never stablecoins (owner 2026-11-29): their price barely moves, a trade cannot pay its fees
+    out.retain(|p| !black.contains(p) && !strategy_core::scan::is_stable(p));
     out.dedup();
     out
 }
@@ -80,8 +97,16 @@ fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String], f
 fn rebuild(g: &mut Inner) {
     let mut old: Vec<Slot> = std::mem::take(&mut g.slots);
     let mut total = BTreeSet::new();
+    let ids: BTreeSet<String> = g.enabled.iter().map(|s| s.id.clone()).collect();
+    g.diag.retain(|k, _| ids.contains(k));
     for s in g.enabled.clone() {
         let mut list = pairs_of(&s, &g.products, &g.listings, &g.filter_pairs);
+        let cand = list.len();
+        // «Фильтры»: only the pairs passing the gate now
+        if s.gate().is_some() { let ok = g.gates.get(&s.id); list.retain(|p| ok.is_some_and(|o| o.contains(p))); }
+        let d = g.diag.entry(s.id.clone()).or_default();
+        d.cand = cand;
+        d.pass = list.len();
         for (id, p) in &g.busy { if *id == s.id && !list.contains(p) { list.push(p.clone()); } }
         for p in list {
             if !total.contains(&p) && total.len() >= MAX_PAIRS { continue; }
@@ -89,7 +114,7 @@ fn rebuild(g: &mut Inner) {
             // keep a running bot (its state) when the strategy stays the same
             let slot = match old.iter().position(|x| x.s.id == s.id && x.product == p) {
                 Some(i) => { let mut x = old.remove(i); if x.s != s { x.s = s.clone(); } x }
-                None => Slot { s: s.clone(), product: p.clone(), bot: Bot::new(), note: String::new(), note_at: 0, external: None, combo_seen: 0 },
+                None => Slot { s: s.clone(), product: p.clone(), bot: Bot::new(), note: String::new(), note_at: 0, external: None, combo_seen: 0, gate_out_since: 0 },
             };
             g.slots.push(slot);
         }
@@ -153,6 +178,12 @@ pub fn ai_run(app: &AppHandle, id: &str, on: bool) -> Result<String, String> {
 pub fn running_ids(app: &AppHandle) -> Vec<String> {
     app.try_state::<TickState>().and_then(|st| st.inner.lock().ok().map(|g| g.enabled.iter().map(|s| s.id.clone()).collect())).unwrap_or_default()
 }
+/// Live counters of one running strategy (pairs it may trade, pairs passing its filters now, signals, orders) as JSON.
+pub fn diag_of(app: &AppHandle, id: &str) -> Option<String> {
+    let st = app.try_state::<TickState>()?;
+    let g = st.inner.lock().ok()?;
+    g.diag.get(id).map(|d| format!("{{\"pairs\":{},\"passing_filters\":{},\"signals\":{},\"orders\":{}}}", d.cand, d.pass, d.sig, d.ord))
+}
 /// Ids the AI started.
 pub fn ai_ids(app: &AppHandle) -> Vec<String> {
     app.try_state::<TickState>().and_then(|st| st.inner.lock().ok().map(|g| g.ai_ids.iter().cloned().collect())).unwrap_or_default()
@@ -173,7 +204,36 @@ fn status_json(g: &Inner) -> String {
             esc(&s.s.id), esc(&s.s.name), esc(&s.s.ty), esc(s.s.text("role")), esc(&s.product), esc(s.bot.waiting_for), esc(&s.note), s.note_at,
             m.map(|m| m.first_live.is_some()).unwrap_or(false), m.and_then(|m| m.trades.back().map(|t| t.ts)).unwrap_or(0), g.warmed.contains(&s.product))
     }).collect();
-    format!("{{\"slots\":[{}],\"pairs\":{},\"ai\":[{}]}}", items.join(","), g.markets.len(), g.ai_ids.iter().map(|x| esc(x)).collect::<Vec<_>>().join(","))
+    let diag: Vec<String> = g.diag.iter().map(|(id, d)| format!("{}:{{\"cand\":{},\"pass\":{},\"sig\":{},\"ord\":{},\"last_sig\":{}}}", esc(id), d.cand, d.pass, d.sig, d.ord, d.last_sig)).collect();
+    format!("{{\"slots\":[{}],\"pairs\":{},\"ai\":[{}],\"all_stop\":{},\"diag\":{{{}}}}}", items.join(","), g.markets.len(), g.ai_ids.iter().map(|x| esc(x)).collect::<Vec<_>>().join(","), esc(g.all_stop), diag.join(","))
+}
+
+const LIMITS_FILE: &str = "algo-limits.json";
+fn limits_path(app: &AppHandle) -> Option<std::path::PathBuf> { app.path().config_dir().ok().map(|d| d.join("Tickvane").join(LIMITS_FILE)) }
+fn limits_of(app: &AppHandle, g: &mut Inner) -> AlgoLimits {
+    if g.limits.is_none() {
+        g.limits = Some(limits_path(app).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| AlgoLimits::parse(&t).ok()).unwrap_or_default());
+    }
+    g.limits.unwrap_or_default()
+}
+
+/// The terminal's common limits for the strategies (Settings → Risk → «Лимиты алгоритмов»), with why all are stopped now.
+#[tauri::command]
+pub fn algo_limits_get(app: AppHandle, st: State<'_, TickState>) -> Result<String, String> {
+    let mut g = st.inner.lock().map_err(|_| "busy")?;
+    let l = limits_of(&app, &mut g);
+    Ok(format!("{{\"limits\":{},\"all_stop\":{}}}", l.to_json(), market_ingestion::wire::esc(g.all_stop)))
+}
+
+/// Save the common limits (JSON of AlgoLimits; 0 = off).
+#[tauri::command]
+pub fn algo_limits_set(app: AppHandle, st: State<'_, TickState>, limits: String) -> Result<String, String> {
+    let l = AlgoLimits::parse(&limits)?;
+    let p = limits_path(&app).ok_or("no settings folder")?;
+    if let Some(d) = p.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+    std::fs::write(&p, l.to_json()).map_err(|e| e.to_string())?;
+    st.inner.lock().map_err(|_| "busy")?.limits = Some(l);
+    algo_limits_get(app, st)
 }
 
 /// Pairs the tick strategies need (the background watch subscribes to them while the runtime is on).
@@ -248,20 +308,27 @@ pub async fn run(app: AppHandle) {
                 };
             }
         }
-        // pairs from market-analysis filters (every 3 s): the scanner says which pairs pass now
-        if now - st.inner.lock().map(|g| g.last_filters).unwrap_or(0) >= 3_000 {
+        // pairs from market-analysis filters and the strategies' «Фильтры» gates (every second): the scanner says
+        // which pairs pass now
+        if now - st.inner.lock().map(|g| g.last_filters).unwrap_or(0) >= 1_000 {
             let keys: BTreeSet<String> = st.inner.lock().map(|g| g.enabled.iter().filter(|s| s.text("pairs") == "filter").map(|s| s.text("pairs_filter").to_string()).collect()).unwrap_or_default();
             let mut fp: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for k in &keys { if let Some(v) = crate::scanner::passing(&app, k) { fp.insert(k.clone(), v.into_iter().take(MAX_PAIRS).collect()); } }
+            let gated: Vec<(String, String, Vec<String>, Vec<String>)> = st.inner.lock().map(|g| g.enabled.iter().filter_map(|s| {
+                let (c, saved) = s.gate()?;
+                Some((s.id.clone(), c, saved, pairs_of(s, &g.products, &g.listings, &fp)))
+            }).collect()).unwrap_or_default();
+            let mut gates: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for (id, c, saved, cand) in &gated { gates.insert(id.clone(), crate::scanner::gate(&app, c, saved, cand).into_iter().collect()); }
             let busy: BTreeSet<(String, String)> = app.try_state::<DemoState>().and_then(|d| d.engine.lock().ok().map(|e| {
                 e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:")).map(|o| (o.reason[9..].split(' ').next().unwrap_or("").to_string(), o.product.clone()))
                     .chain(e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| (p.source[9..].to_string(), p.product.clone()))).collect()
             })).unwrap_or_default();
             // only strategies on filters need it (other pair lists do not change with the market)
-            let busy = if keys.is_empty() { BTreeSet::new() } else { busy };
+            let busy = if keys.is_empty() && gated.is_empty() { BTreeSet::new() } else { busy };
             if let Ok(mut g) = st.inner.lock() {
                 g.last_filters = now;
-                if g.filter_pairs != fp || g.busy != busy { g.filter_pairs = fp; g.busy = busy; rebuild(&mut g); }
+                if g.filter_pairs != fp || g.busy != busy || g.gates != gates { g.filter_pairs = fp; g.busy = busy; g.gates = gates; rebuild(&mut g); }
             };
         }
         if !on { continue; }
@@ -305,11 +372,30 @@ pub async fn run(app: AppHandle) {
                 e.loss_blocked(now), e.day_results(now)),
             Err(_) => continue,
         };
+        // all strategies together today: net result and losing trades in a row (latest closes first)
+        let (all_loss, all_streak) = match demo.engine.lock() {
+            Ok(e) => {
+                let from = e.day_start(now);
+                let mut cl: Vec<(i64, f64)> = e.closed_positions().iter().filter(|c| c.closed_ms >= from && c.source.starts_with("strategy:")).map(|c| (c.closed_ms, f(&c.realized))).collect();
+                cl.sort_by_key(|x| x.0);
+                let net: f64 = cl.iter().map(|x| x.1).sum();
+                ((-net).max(0.0), cl.iter().rev().take_while(|x| x.1 < 0.0).count() as u32)
+            }
+            Err(_) => continue,
+        };
+
+        // pattern zones of the pairs of «Отложенные от зон» strategies (from the scanner, before our lock)
+        let zone_pairs: Vec<String> = st.inner.lock().map(|g| { let mut v: Vec<String> = g.slots.iter().filter(|x| x.s.ty == "zones").map(|x| x.product.clone()).collect(); v.sort(); v.dedup(); v }).unwrap_or_default();
+        let zones = if zone_pairs.is_empty() { BTreeMap::new() } else { crate::scanner::zones_for(&app, &zone_pairs) };
 
         // run the bots
         let mut todo: Vec<(String, String, String, Cmd)> = vec![];
+        let mut placed: Vec<String> = vec![];
         if let Ok(mut g) = st.inner.lock() {
             let g = &mut *g;
+            let limits = limits_of(&app, g);
+            g.all_stop = limits.all_stopped(all_loss, all_streak, orders.len() + positions.len()).unwrap_or("");
+            let blocked = blocked || !g.all_stop.is_empty();
             for m in g.markets.values_mut() { m.set_now(now); }
             // top of the market: the pair with the largest 15-minute move, every 5 s
             if now - g.last_top >= 5_000 {
@@ -331,6 +417,7 @@ pub async fn run(app: AppHandle) {
             g.detections.retain(|d| now - d.2 <= 86_400_000);
             let btc = g.markets.get(BTC).cloned();
             let mut new_detects: Vec<(String, String, i64, bool)> = vec![];
+            let mut sigs: Vec<String> = vec![];
             for slot in g.slots.iter_mut() {
                 let Some(m) = g.markets.get(&slot.product) else { continue };
                 let id = slot.s.id.clone();
@@ -357,13 +444,20 @@ pub async fn run(app: AppHandle) {
                 let poss: Vec<PosView> = positions.iter().filter(|p| p.0 == id && p.1 == slot.product).map(|p| p.2).collect();
                 let total = orders.iter().filter(|o| o.0 == id).count() + positions.iter().filter(|p| p.0 == id).count();
                 let ext = slot.external.take();
-                // this strategy today (its own loss limits)
+                // this strategy today (the terminal's per-strategy loss limits)
                 let (day, streak) = days.get(&format!("strategy:{id}")).map(|(r, n)| (f(r), *n)).unwrap_or((0.0, 0));
-                let env = Env { ctx: Ctx { btc: btc.as_ref(), now }, blocked, can_short: false, active_total: total, external: ext.as_ref(), loss_today: (-day).max(0.0), loss_streak: streak };
+                // the pair is kept only for its open order / position and is outside the gate (once the gate has been computed)
+                let out = slot.s.gate().is_some() && g.gates.get(&id).is_some_and(|o| !o.contains(&slot.product));
+                slot.gate_out_since = if !out { 0 } else if slot.gate_out_since == 0 { now } else { slot.gate_out_since };
+                let gate_out = out && now - slot.gate_out_since >= GATE_OUT_MS;
+                // after the AI review cancelled this strategy's order here, it waits before entering this pair again
+                let blocked = blocked || crate::review::cooling(&app, &slot.s.id, &slot.product, now);
+                let env = Env { ctx: Ctx { btc: btc.as_ref(), now, zones: zones.get(&slot.product) }, blocked, can_short: false, active_total: total, external: ext.as_ref(), loss_today: (-day).max(0.0), loss_streak: streak, limits, gate_out };
                 let cmds = slot.bot.step(&slot.s, m, &env, &ords, &poss);
                 for c in cmds {
                     if let Cmd::Detected { short, note, .. } = &c {
                         new_detects.push((id.clone(), slot.product.clone(), now, *short));
+                        sigs.push(id.clone());
                         slot.note = note.clone();
                         slot.note_at = now;
                     }
@@ -371,6 +465,7 @@ pub async fn run(app: AppHandle) {
                 }
             }
             g.detections.extend(new_detects);
+            for id in sigs { let d = g.diag.entry(id).or_default(); d.sig += 1; d.last_sig = now; }
         };
 
         // carry out the commands on the demo account
@@ -395,6 +490,7 @@ pub async fn run(app: AppHandle) {
                     if let Ok(mut e) = demo.engine.lock() {
                         e.set_clock(now);
                         if e.place(&req, &asks, &bids, now).is_ok() {
+                            placed.push(id.clone());
                             e.log_note(now, "detect", &product, format!("{label}: {note}"));
                             crate::reports::remember(&app, &id, &product, &note, now);
                         }
@@ -418,10 +514,12 @@ pub async fn run(app: AppHandle) {
                     if !manual { continue; }
                     let px = dec(price).map(|p| p.normalize().to_string()).unwrap_or_default();
                     if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); e.log_note(now, "signal", &product, format!("{} {label} · {px} · {note}", if short { "▼" } else { "▲" })); demo.save(&mut e); };
+                    crate::notify::send(&app, &format!("tick:{label}:{product}"), &format!("{} {product}", if short { "▼" } else { "▲" }), &format!("{label} · {px}"));
                 }
                 Cmd::Detected { .. } => {}
             }
         }
+        if !placed.is_empty() { if let Ok(mut g) = st.inner.lock() { for id in placed { g.diag.entry(id).or_default().ord += 1; } } }
     }
 }
 

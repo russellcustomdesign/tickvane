@@ -1,0 +1,32 @@
+{
+ "kind": "tick",
+ "v": 1,
+ "id": "ai-pat-12",
+ "type": "top",
+ "name": "ИИ (свинг 1–24ч): Паттерн 12 — лидер с пробоем",
+ "description": "[свинг 1–24ч; выход: свинг: трейлинг 1,5 % после +3 %, закрытие через 6–12 ч] Тип «Топ рынка» с настройками ai-top-a, но только на монетах, где это подтверждают паттерны графика: Лидер рынка, который пробил фигуру или уровень. Фильтр ai-pat-12: vol24 > 2 000 000; pbrk > 60; bsh5m > 55. Цель 4.5 %, стоп 2.5 %: для нуля после комиссий нужно ≥53 % прибыльных. Тест: 10 $ на сделку, одна позиция.",
+ "p": {
+  "role": "trade",
+  "side": "long",
+  "pairs": "usd",
+  "order_size": 10,
+  "max_active": 1,
+  "one_per_pair": true,
+  "pair_busy": true,
+  "next_detect_s": 900,
+  "buy_type": "limit",
+  "orders_count": 1,
+  "top_delta_min": 3,
+  "top_same_direction": true,
+  "buy_offset": 0,
+  "auto_cancel_s": 30,
+  "sell_pct": 4.5,
+  "use_target": false,
+  "stop_pct": 2.5,
+  "time_stop_s": 21600,
+  "flt_saved": "ai-pat-12",
+  "flt_cancel": true,
+  "trailing_pct": 1.5,
+  "trailing_from": 3.0
+ }
+}

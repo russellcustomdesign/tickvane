@@ -1,16 +1,16 @@
 // Strategies window: a tree of folders with every strategy (candle and tick), settings tabs of the picked one(s),
 // the management buttons and a hint line; own indicators (formulas), manual trading and AI are separate sections.
+import { gridStops } from "./trading.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { useI18n } from "./i18n.tsx";
 import { tzOffsetMs } from "./sessions.ts";
 import { replayApi, type RecordedDay } from "./demo.ts";
-import { layoutApi, runtimeApi, ticksApi, type RuntimeStatus, type TickSlot } from "./strategies.ts";
+import { layoutApi, runtimeApi, ticksApi, type RuntimeStatus, type TickDiag, type TickSlot } from "./strategies.ts";
 import { TICK_TYPES, changeLines, changedKeys, clampVal, isTick, newTick, normTick, paramByKey, tickProblems, type TickDoc, type TickVal } from "./tick-logic.ts";
-import { ROOT, addItem, children, deleteFolder, flatten, move, moveTo, newFolder, normLayout, range, removeItem, renameFolder, renumber, strategiesIn, toggleFolder, type Key, type Layout } from "./strategy-tree.ts";
+import { ROOT, addItem, aiFolders, children, deleteFolder, flatten, move, moveTo, newFolder, normLayout, range, removeItem, renameFolder, renumber, strategiesIn, toggleFolder, type Key, type Layout } from "./strategy-tree.ts";
 import { TickEditor } from "./TickEditor.tsx";
 import { AiPane } from "./AiPane.tsx";
-import { ReportPane } from "./ReportPane.tsx";
 import { DEFAULT_ORDER, MIN_ORDER_LIFE_MIN, orderOf, runnable, type AlgoItem, type AlgoMode, type OrderPlan } from "./strategy-logic.ts";
 import { SimChart } from "./SimChart.tsx";
 import { IndicatorsPane } from "./IndicatorsPane.tsx";
@@ -220,6 +220,24 @@ function ManualPane({ prefs }: { prefs: TradePrefs }) {
                 <label>{t("grid.trigger")}<input inputMode="decimal" value={g.trigger ?? 1} onChange={(e) => set(i, { ...g, trigger: Math.max(0.01, Math.min(50, +e.target.value.replace(",", ".") || 1)) })} /></label>
                 <label>{t("grid.ttl")}<input inputMode="numeric" value={g.ttl ?? 0} onChange={(e) => set(i, { ...g, ttl: Math.min(10_080, +e.target.value.replace(/\D/g, "") || 0) })} /></label>
               </>}
+              {/* the grid's own exits (owner 2026-11-26): TP / SL per order, merging after a spike, trailing TP / SL */}
+              <div className="grid-exits">
+                <label className="check" title={t("grid.tp_hint")}><input type="checkbox" name="grid-tp-on" checked={gridStops(g).tpOn} onChange={(e) => set(i, { ...g, tpOn: e.target.checked, tp: gridStops(g).tp })} /> TP %</label>
+                <input className="pct" name="grid-tp" inputMode="decimal" key={`grid-tp${gridStops(g).tp}`} defaultValue={gridStops(g).tp} onBlur={(e) => set(i, { ...g, tp: Math.max(0.05, Math.min(1000, +e.target.value.replace(",", ".") || 1)) })} />
+                <label className="check" title={t("grid.sl_hint")}><input type="checkbox" name="grid-sl-on" checked={gridStops(g).slOn} onChange={(e) => set(i, { ...g, slOn: e.target.checked, sl: gridStops(g).sl })} /> SL %</label>
+                <input className="pct" name="grid-sl" inputMode="decimal" key={`grid-sl${gridStops(g).sl}`} defaultValue={gridStops(g).sl} onBlur={(e) => set(i, { ...g, sl: Math.max(0.05, Math.min(99, +e.target.value.replace(",", ".") || 1)) })} />
+                <label className="check" title={t("grid.merge_hint")}><input type="checkbox" name="grid-merge" checked={!!g.merge} onChange={(e) => set(i, { ...g, merge: e.target.checked })} /> {t("grid.merge")}</label>
+                <label className="check" title={t("grid.ttp_hint")}><input type="checkbox" name="grid-ttp" checked={!!g.ttpOn} onChange={(e) => set(i, { ...g, ttpOn: e.target.checked, ttpAct: g.ttpAct ?? gridStops(g).tp, ttpDist: g.ttpDist ?? 0.3 })} /> {t("grid.ttp")}</label>
+                {g.ttpOn && <>
+                  <label className="small">{t("grid.from_pct")}<input className="pct" name="grid-ttp-act" inputMode="decimal" key={`grid-ttp-act${g.ttpAct ?? gridStops(g).tp}`} defaultValue={g.ttpAct ?? gridStops(g).tp} onBlur={(e) => set(i, { ...g, ttpAct: Math.max(0.05, Math.min(1000, +e.target.value.replace(",", ".") || 1)) })} /></label>
+                  <label className="small">{t("grid.dist_pct")}<input className="pct" name="grid-ttp-dist" inputMode="decimal" key={`grid-ttp-dist${g.ttpDist ?? 0.3}`} defaultValue={g.ttpDist ?? 0.3} onBlur={(e) => set(i, { ...g, ttpDist: Math.max(0.05, Math.min(50, +e.target.value.replace(",", ".") || 0.3)) })} /></label>
+                </>}
+                <label className="check" title={t("grid.tsl_hint")}><input type="checkbox" name="grid-tsl" checked={!!g.tslOn} onChange={(e) => set(i, { ...g, tslOn: e.target.checked, tslAct: g.tslAct ?? 1, tslDist: g.tslDist ?? 1 })} /> {t("grid.tsl")}</label>
+                {g.tslOn && <>
+                  <label className="small">{t("grid.from_pct")}<input className="pct" name="grid-tsl-act" inputMode="decimal" key={`grid-tsl-act${g.tslAct ?? 1}`} defaultValue={g.tslAct ?? 1} onBlur={(e) => set(i, { ...g, tslAct: Math.max(0.05, Math.min(1000, +e.target.value.replace(",", ".") || 1)) })} /></label>
+                  <label className="small">{t("grid.dist_pct")}<input className="pct" name="grid-tsl-dist" inputMode="decimal" key={`grid-tsl-dist${g.tslDist ?? 1}`} defaultValue={g.tslDist ?? 1} onBlur={(e) => set(i, { ...g, tslDist: Math.max(0.05, Math.min(50, +e.target.value.replace(",", ".") || 1)) })} /></label>
+                </>}
+              </div>
               {prefs.grids.length > 1 && <button type="button" className="ghost small" onClick={() => { prefs.onGrids(prefs.grids.filter((_, k) => k !== i)); if (prefs.activeGrid >= prefs.grids.length - 1) prefs.onActiveGrid(0); }}>{t("grid.delete")}</button>}
             </div>
             <p className="muted small grid-preview">{t("grid.preview", { orders: preview.length, levels: preview.map((o) => (o.price >= 100 ? "0 %" : `−${n(100 - o.price)} %`)).join(", "), sizes: preview.map((o) => n(o.quote)).join(", "), total: n(preview.reduce((a, o) => a + o.quote, 0)) })}</p>
@@ -236,6 +254,9 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
   const [scanFilters, setScanFilters] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => { invoke<string>("scan_table").then((r) => setScanFilters((JSON.parse(r) as { filters?: { id: string; name: string }[] }).filters ?? [])).catch(() => undefined); }, []);
   const { t, locale } = useI18n();
+  // «ИИ» = the AI autopilot on / off (the same switch as in «Алгоритмы ИИ»)
+  const [autoOn, setAutoOn] = useState(false);
+  useEffect(() => { const rd = () => invoke<string>("ai_autopilot_get").then((r) => setAutoOn((JSON.parse(r) as { on: boolean }).on)).catch(() => undefined); void rd(); const id = setInterval(rd, 2_000); return () => clearInterval(id); }, []);
   void market; void products;
   // every saved strategy: candle (builder) and tick
   const [all, setAll] = useState<(StrategyDoc | TickDoc)[]>([]);
@@ -250,6 +271,8 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
   const [anchor, setAnchor] = useState<Key | null>(null);
   const [filter, setFilter] = useState("");
   const [hint, setHint] = useState("");
+  // «Набор ИИ» (owner 2026-11-28): the built-in AI test set, installed from here — the first click arms, the second writes
+  const [aiArm, setAiArm] = useState(false);
   const [locks, setLocks] = useState({ all: true, none: true, del: true });
   const [clip, setClip] = useState<Key[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; key: Key } | null>(null);
@@ -258,6 +281,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
   const [adding, setAdding] = useState(false);
   const [changes, setChanges] = useState<string[] | null>(null);
   const [slots, setSlots] = useState<TickSlot[]>([]);
+  const [diag, setDiag] = useState<Record<string, TickDiag>>({});
   const drag = useRef<Key[] | null>(null);
   // the indicator library: the builder lists it, saving a strategy copies the used definitions into it
   const [library, setLibrary] = useState<IndicatorItem[]>([]);
@@ -270,7 +294,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
   const [days, setDays] = useState<RecordedDay[]>([]);
   const [day, setDay] = useState("");
   const [running, setRunning] = useState(false);
-  const [tab, setTab] = useState<"manual" | "algo" | "ind" | "report" | "ai">("algo");
+  const [tab, setTab] = useState<"manual" | "algo" | "ind" | "ai">("algo");
   const itemOf = (id: string) => prefs.algoItems.find((x) => x[0] === id);
   const enabledPair = (id: string) => itemOf(id)?.[1];
   const setRole = (id: string, role: "off" | AlgoMode, pair: string) => prefs.onAlgoItems(role === "off" ? prefs.algoItems.filter((x) => x[0] !== id) : [...prefs.algoItems.filter((x) => x[0] !== id), [id, pair, role]]);
@@ -303,10 +327,27 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
     if (prefs.tickItems.some((x) => !ids.has(x))) prefs.onTickItems(prefs.tickItems.filter((x) => ids.has(x)));
   }).catch(() => setAll([]));
   useEffect(() => { void reload(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const installAiSet = () => {
+    if (!aiArm) { setAiArm(true); setHint(t("tree.ai_set.hint")); setTimeout(() => setAiArm(false), 6_000); return; }
+    setAiArm(false);
+    invoke<string>("ai_presets_install").then((r) => {
+      const x = JSON.parse(r) as { strategies: number; changed: number; filters: number; retired?: number; retire?: string[] };
+      setHint(t("tree.ai_set.done", { n: x.strategies, changed: x.changed, f: x.filters, r: x.retired ?? 0 }));
+      // retired strategies are switched off
+      const gone = new Set(x.retire ?? []);
+      if (prefs.tickItems.some((id) => gone.has(id))) prefs.onTickItems(prefs.tickItems.filter((id) => !gone.has(id)));
+      // the set goes into folders by market regime and horizon
+      void Promise.all([strategyApi.listAll(), layoutApi.get()]).then(([xs, raw]) => {
+        const l = aiFolders(normLayout(raw, xs.map((y) => y.id)), Object.fromEntries(xs.map((y) => [y.id, y.name])));
+        return layoutApi.set(l);
+      }).catch(() => undefined).then(() => reload());
+      invoke<string>("scan_table").then((r2) => setScanFilters((JSON.parse(r2) as { filters?: { id: string; name: string }[] }).filters ?? [])).catch(() => undefined);
+    }).catch((e) => setHint(String(e)));
+  };
   useEffect(() => { replayApi.days().then((d) => setDays(d)).catch(() => setDays([])); }, []);
   // what the running tick strategies wait for
   useEffect(() => {
-    const pull = () => { ticksApi.status().then((s) => setSlots(s.slots)).catch(() => undefined); };
+    const pull = () => { ticksApi.status().then((s) => { setSlots(s.slots); setDiag(s.diag ?? {}); }).catch(() => undefined); };
     pull();
     const id = setInterval(pull, 2000);
     return () => clearInterval(id);
@@ -328,7 +369,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
     const ticks = ids.filter((id) => typeOf(id) !== "candle" && savedTick(id));
     const candles = ids.filter((id) => typeOf(id) === "candle" && saved.some((s) => s.id === id));
     const nt = on ? [...new Set([...prefs.tickItems, ...ticks])] : prefs.tickItems.filter((x) => !ticks.includes(x));
-    if (nt.join() !== prefs.tickItems.join()) prefs.onTickItems(nt.slice(0, 200));
+    if (nt.join() !== prefs.tickItems.join()) prefs.onTickItems(nt.slice(0, 400));
     let items = prefs.algoItems.filter((x) => !candles.includes(x[0]));
     if (on) items = [...items, ...candles.map((id) => [id, itemOf(id)?.[1] ?? pairFor(id), itemOf(id)?.[2] ?? "trade"] as AlgoItem)].slice(0, 20);
     if (JSON.stringify(items) !== JSON.stringify(prefs.algoItems)) prefs.onAlgoItems(items);
@@ -629,11 +670,20 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
         <input type="checkbox" name={`on-${r.id}`} checked={isOn(r.id)} disabled={!all.some((x) => x.id === r.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setOn([r.id], e.target.checked)} aria-label={t("tree.check")} />
         <span className={`bulb ${isRunning(r.id) ? "lit" : ""}`} title={t(isRunning(r.id) ? "tree.running" : "tree.not_running")}>{isRunning(r.id) ? "💡" : ""}</span>
         <span className="muted small mono">#{num}</span>
-        <span className="tree-name">{nameOf(r.id)}{dirty ? " **" : ""}</span>
+        <span className="tree-name" title={nameOf(r.id)}>{nameOf(r.id)}{dirty ? " **" : ""}</span>
         <span className="muted small tree-type">{typeLabel(r.id)}</span>
+        {runtime?.on && isOn(r.id) && diag[r.id] && diagBadge(diag[r.id])}
       </div>
     );
   };
+
+  /** Why a running strategy does not trade (owner 2026-11-29): pairs passing its filters now / pairs it may trade,
+   * signals and orders since start. 0 passing pairs = the filters hold it back. */
+  function diagBadge(d: TickDiag) {
+    const dead = d.pass === 0;
+    return <span className={`diag-badge mono xs ${dead ? "bad" : d.ord > 0 ? "ok" : ""}`} title={t("tree.diag.hint", { pass: d.pass, cand: d.cand, sig: d.sig, ord: d.ord })}>
+      {dead ? t("tree.diag.dead", { cand: d.cand }) : t("tree.diag.short", { pass: d.pass, sig: d.sig, ord: d.ord })}</span>;
+  }
 
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -641,12 +691,12 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
         <div className="modal-head strat-head">
           <h2>{t("strat.title")}</h2>
           <div className="strat-tabs" role="tablist">
-            {(["manual", "algo", "ind", "report", "ai"] as const).map((x) => <button key={x} type="button" role="tab" aria-selected={tab === x} className={tab === x ? "on" : ""} onClick={() => setTab(x)}>{t(`strat.tab.${x}`)}</button>)}
+            {(["manual", "algo", "ind", "ai"] as const).map((x) => <button key={x} type="button" role="tab" aria-selected={tab === x} className={tab === x ? "on" : ""} onClick={() => setTab(x)}>{t(`strat.tab.${x}`)}</button>)}
           </div>
           <div className="strat-switches">
             <label className="check"><input type="checkbox" name="sw-manual" checked={prefs.manualOn} onChange={(e) => prefs.onManualOn(e.target.checked)} /> {t("strat.switch.manual")}</label>
             <label className="check"><input type="checkbox" name="sw-algo" checked={prefs.algoOn} onChange={(e) => prefs.onAlgoOn(e.target.checked)} /> {t("strat.switch.algo")}</label>
-            <label className="check muted" title={t("strat.ai_soon")}><input type="checkbox" disabled /> {t("strat.switch.ai")}</label>
+            <label className="check" title={t("ai.auto.hint")}><input type="checkbox" name="sw-ai" checked={autoOn} onChange={(e) => { const on = e.target.checked; invoke<string>("ai_autopilot_set", { on, everyMin: null, task: null }).then((r) => setAutoOn((JSON.parse(r) as { on: boolean }).on)).catch(() => undefined); }} /> {t("strat.switch.ai")}</label>
             {runtime?.on
               ? <button type="button" className="algo-btn on" onClick={onAlgoStop}>■ {t("algo.stop")}</button>
               : <button type="button" className="algo-btn" onClick={onAlgoStart} disabled={runCount === 0} title={runCount ? t("algo.start_hint") : t("algo.enable_first")}>▶ {t("algo.start")}{runCount ? ` (${runCount})` : ""}</button>}
@@ -655,7 +705,6 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
         </div>
         {tab === "manual" && <div className="strat-body"><ManualPane prefs={prefs} /></div>}
         {tab === "ind" && <div className="strat-body"><IndicatorsPane items={library} onChanged={() => void reloadLibrary()} product={product} incs={incs} timeZone={timeZone} /></div>}
-        {tab === "report" && <div className="strat-body"><ReportPane names={Object.fromEntries(all.map((x) => [x.id, { name: x.name, type: isTick(x) ? x.type : "candle" }]))} timeZone={timeZone} /></div>}
         {tab === "ai" && <div className="strat-body"><AiPane timeZone={timeZone} /></div>}
         {tab === "algo" && <>
           <div className="tree-top">
@@ -663,6 +712,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
             <input className="tree-filter" name="tree-filter" placeholder={t("tree.filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
             <b className="tree-title">{title}</b>
             <span className="spacer" />
+            <button type="button" className={`ghost small tree-ai-set${aiArm ? " armed" : ""}`} title={t("tree.ai_set.hint")} onClick={installAiSet}>{aiArm ? t("tree.ai_set.confirm") : `⬇ ${t("tree.ai_set")}`}</button>
             <button type="button" className="ghost small tree-changes" onClick={() => layoutApi.changes().then(setChanges).catch(() => setChanges([]))}>{t("tree.changes")}</button>
           </div>
           <div className="strat-body tree-layout">

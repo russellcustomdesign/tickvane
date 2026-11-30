@@ -40,16 +40,52 @@ pub struct Env<'a> {
     pub active_total: usize,
     /// a detection made outside (combo, top of the market, new listing)
     pub external: Option<&'a Detect>,
-    /// this strategy today: net loss (USD, 0 when in profit) and losing trades in a row (for its own loss limits)
+    /// this strategy today: net loss (USD, 0 when in profit) and losing trades in a row (for the terminal's limits)
     pub loss_today: f64,
     pub loss_streak: u32,
+    /// the terminal's common limits for every strategy
+    pub limits: AlgoLimits,
+    /// the pair has left the strategy's «Фильтры» gate (it stays only for its open order / position): no new entries,
+    /// and with `flt_cancel` the unfilled entry orders are cancelled
+    pub gate_out: bool,
 }
 
-/// The strategy's own loss limits (tab «Стопы»): no new entries for the rest of the day after losing
-/// `loss_limit_usd` (net) or after `loss_streak` losing trades in a row. 0 = off.
-pub fn loss_stop(s: &TickStrategy, env: &Env) -> bool {
-    let (lim, streak) = (s.num("loss_limit_usd"), s.num("loss_streak"));
-    (lim > 0.0 && env.loss_today >= lim) || (streak >= 1.0 && env.loss_streak as f64 >= streak)
+/// Limits of the whole terminal for the strategies (owner 2026-11-28: «убери со стратегий лимиты, сделай лимиты общие в
+/// самом терминале»). 0 = off. Per strategy: no new entries for the rest of the day after it lost `strat_day_loss` USD
+/// (net) or `strat_streak` trades in a row. All strategies together: no new entries for anyone after `all_day_loss` USD
+/// or `all_streak` losing trades in a row today, or while `max_positions` positions + entry orders are open.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// `per_strategy` (owner 2026-11-29): positions + entry orders of ONE strategy over all its pairs; 0 = each strategy's
+/// own «Макс. активных».
+pub struct AlgoLimits { pub strat_day_loss: f64, pub strat_streak: u32, pub all_day_loss: f64, pub all_streak: u32, pub max_positions: u32, pub per_strategy: u32 }
+impl AlgoLimits {
+    pub fn to_json(&self) -> String {
+        format!("{{\"strat_day_loss\":{},\"strat_streak\":{},\"all_day_loss\":{},\"all_streak\":{},\"max_positions\":{},\"per_strategy\":{}}}",
+            crate::json::num(self.strat_day_loss), self.strat_streak, crate::json::num(self.all_day_loss), self.all_streak, self.max_positions, self.per_strategy)
+    }
+    pub fn parse(text: &str) -> Result<AlgoLimits, String> {
+        let j = crate::json::parse(text)?;
+        let n = |k: &str, hi: f64| j.num(k).filter(|x| x.is_finite()).map(|x| x.clamp(0.0, hi)).unwrap_or(0.0);
+        Ok(AlgoLimits { strat_day_loss: n("strat_day_loss", 1e9), strat_streak: n("strat_streak", 1000.0) as u32, all_day_loss: n("all_day_loss", 1e9),
+            all_streak: n("all_streak", 1000.0) as u32, max_positions: n("max_positions", 10_000.0) as u32, per_strategy: n("per_strategy", 1000.0) as u32 })
+    }
+    /// Is everyone stopped? (today's net loss of all strategies, their losing streak, open positions + entry orders)
+    pub fn all_stopped(&self, loss_today: f64, streak: u32, open: usize) -> Option<&'static str> {
+        if self.all_day_loss > 0.0 && loss_today >= self.all_day_loss { return Some("all_day_loss"); }
+        if self.all_streak > 0 && streak >= self.all_streak { return Some("all_streak"); }
+        if self.max_positions > 0 && open >= self.max_positions as usize { return Some("max_positions"); }
+        None
+    }
+}
+
+/// How many positions + entry orders one strategy may hold over all its pairs: the terminal's common setting when set,
+/// otherwise the strategy's own «Макс. активных».
+pub fn max_active(s: &TickStrategy, env: &Env) -> usize { if env.limits.per_strategy > 0 { env.limits.per_strategy as usize } else { s.num("max_active") as usize } }
+
+/// The terminal's per-strategy loss limits: no new entries for the rest of the day.
+pub fn loss_stop(_s: &TickStrategy, env: &Env) -> bool {
+    let l = env.limits;
+    (l.strat_day_loss > 0.0 && env.loss_today >= l.strat_day_loss) || (l.strat_streak >= 1 && env.loss_streak >= l.strat_streak)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -68,6 +104,8 @@ pub struct Bot {
     last_fill: i64,
     /// the positions of the last step (to see which one closed at its target)
     last_pos: Vec<PosView>,
+    /// «Отложенные от зон»: the zone the entry rests in and its stop: (lo, hi, stop)
+    zone: Option<(f64, f64, f64)>,
 }
 
 impl Bot {
@@ -137,9 +175,31 @@ impl Bot {
         if grid_mode == "cancel_rest" && !positions.is_empty() {
             for o in orders { out.push(Cmd::Cancel { order: o.id, why: "grid_filled" }); }
         }
+        let gate_cancel = env.gate_out && s.flag("flt_cancel");
         for o in orders.iter().filter(|_| !(grid_mode == "cancel_rest" && !positions.is_empty())) {
+            if gate_cancel { out.push(Cmd::Cancel { order: o.id, why: "gate_out" }); continue; }
             if now - o.placed >= (s.num("auto_cancel_s") * 1000.0) as i64 && self.track.is_none() { out.push(Cmd::Cancel { order: o.id, why: "auto_cancel" }); continue; }
             kept.push(*o);
+        }
+        // zones: the resting entry goes when its zone breaks (price beyond the stop), disappears from the pair's
+        // zones or the flow turns against it; with «follow» it moves with the zone (trend lines, VWAP move)
+        if let (Some((lo, hi, stop)), false, Some(px)) = (self.zone, kept.is_empty(), last) {
+            let short = s.short();
+            let flow = m.recent(60.0);
+            let share = if flow.vol() > 0.0 { Some((if short { flow.sv } else { flow.bv }) / flow.vol() * 100.0) } else { None };
+            let why = if (short && px > stop) || (!short && px < stop) { Some("zone_broken") }
+                else if env.ctx.zones.is_some_and(|z| !z.zones.iter().any(|x| x.lo <= hi && x.hi >= lo)) { Some("zone_gone") }
+                else if s.num("zn_flow") > 0.0 && share.is_some_and(|x| x < s.num("zn_flow")) { Some("flow") } else { None };
+            if let Some(why) = why {
+                for o in &kept { out.push(Cmd::Cancel { order: o.id, why }); }
+                kept.clear();
+                self.zone = None;
+            } else if s.flag("zn_follow") && kept.len() == 1 {
+                if let Some((z, entry, stop, _, _)) = env.ctx.zones.and_then(|sum| detect::zone_plan(s, px, sum)).filter(|p| p.0.lo <= hi && p.0.hi >= lo) {
+                    if (entry / kept[0].price - 1.0).abs() > 0.001 { out.push(Cmd::Move { order: kept[0].id, price: entry }); }
+                    self.zone = Some((z.lo, z.hi, stop));
+                }
+            }
         }
         if let (Some(t), Some(o)) = (self.track, kept.first().copied()) {
             if let Some(r) = Self::ref_price(m, t.price) {
@@ -158,7 +218,7 @@ impl Bot {
                 } else { self.out_since = None; }
             }
         }
-        if kept.is_empty() && positions.is_empty() { self.track = None; }
+        if kept.is_empty() && positions.is_empty() { self.track = None; self.zone = None; }
 
         // ── new entries ──
         let role = s.text("role");
@@ -169,8 +229,8 @@ impl Bot {
         let cap_pair = if s.flag("one_per_pair") { 1 } else { s.num("max_active") as usize };
         let trading = role == "trade";
         let stopped = loss_stop(s, env);
-        if trading && (env.blocked || stopped || mine >= cap_pair || env.active_total >= s.num("max_active") as usize) {
-            self.waiting_for = if env.blocked { "blocked" } else if stopped { "loss_limit" } else { "max_active" };
+        if trading && (env.blocked || env.gate_out || stopped || mine >= cap_pair || env.active_total >= max_active(s, env)) {
+            self.waiting_for = if env.blocked { "blocked" } else if env.gate_out { "gate" } else if stopped { "loss_limit" } else { "max_active" };
             // the corridor's detector still runs to keep its order in place (it moves, it does not add)
             if s.ty != "corridor" { return out; }
         }
@@ -209,7 +269,7 @@ impl Bot {
             "signal" => out.push(Cmd::Signal { short: d.short, price: d.px, note: d.note.clone() }),
             _ if d.short && !env.can_short => out.push(Cmd::Signal { short: true, price: d.px, note: d.note.clone() }),
             _ => {
-                if env.blocked || stopped || mine >= cap_pair || env.active_total >= s.num("max_active") as usize { return out; }
+                if env.blocked || env.gate_out || stopped || mine >= cap_pair || env.active_total >= max_active(s, env) { return out; }
                 let n = s.num("orders_count").max(1.0) as usize;
                 let mut usd = s.num("order_size");
                 if let Some(cap) = d.size_cap { usd = usd.min(cap); }
@@ -217,12 +277,15 @@ impl Bot {
                 let base = d.buy * (1.0 + s.num("buy_offset") / 100.0);
                 for i in 0..n.min(cap_pair.max(1) * 10) {
                     let price = base * (1.0 - dir * s.num("orders_step") * i as f64 / 100.0);
+                    // a ladder never goes beyond the strategy's own stop
+                    if d.stop.is_some_and(|st| (price - st) * dir <= 0.0) { break; }
                     let size = usd * (1.0 + s.num("orders_grow") / 100.0).powi(i as i32);
                     let tp = match d.sell { Some(x) if s.flag("use_target") => Some(x), _ if s.num("sell_pct") > 0.0 => Some(price * (1.0 + dir * s.num("sell_pct") / 100.0)), _ => None };
-                    let sl = if s.num("stop_pct") > 0.0 { Some(price * (1.0 - dir * s.num("stop_pct") / 100.0)) } else { None };
+                    let sl = d.stop.or(if s.num("stop_pct") > 0.0 { Some(price * (1.0 - dir * s.num("stop_pct") / 100.0)) } else { None });
                     out.push(Cmd::Buy { market: s.text("buy_type") == "market", price, usd: size, tp, sl, short: d.short, note: d.note.clone() });
                 }
                 self.track = d.track;
+                self.zone = d.zone.map(|(lo, hi)| (lo, hi, d.stop.unwrap_or(if d.short { f64::INFINITY } else { 0.0 })));
                 self.out_since = None;
             }
         }

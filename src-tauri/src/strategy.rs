@@ -53,6 +53,46 @@ pub fn strategy_save(app: AppHandle, text: String) -> Result<String, String> {
     Ok(out)
 }
 
+/// The AI test set built into the app (generated with presets/ai-test): strategies and their filters.
+const AI_PRESETS: &str = include_str!("ai-presets.json");
+
+/// «Набор ИИ» (owner 2026-11-28: the names did not change after the update — install.cmd was not run): write every
+/// «ai-…» strategy of the built-in set (a different file already there is kept as <id>.json.bak-<ms>) and put its
+/// filters in place of ours with the same ids (the owner's own filters stay). No need to close the app.
+/// Returns {"strategies":n,"changed":n,"filters":n}.
+#[tauri::command]
+pub fn ai_presets_install(app: AppHandle) -> Result<String, String> {
+    let j = strategy_core::json::parse(AI_PRESETS)?;
+    let d = dir(&app)?;
+    let stamp = crate::demo::now_ms();
+    let (mut n, mut changed) = (0, 0);
+    for x in j.arr("strategies") {
+        let s = TickStrategy::from_json(x)?;
+        let out = s.to_json();
+        let p = d.join(format!("{}.json", s.id));
+        n += 1;
+        if let Ok(old) = std::fs::read_to_string(&p) {
+            if old == out { continue; }
+            std::fs::copy(&p, d.join(format!("{}.json.bak-{stamp}", s.id))).map_err(|e| e.to_string())?;
+        }
+        let tmp = d.join(format!("{}.json.tmp", s.id));
+        std::fs::write(&tmp, &out).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+        changed += 1;
+    }
+    // an older set's strategies and filters this one replaces (owner 2026-11-29: the set by market regime): the files
+    // are kept as .bak, the filters are taken away
+    let retire: Vec<String> = j.arr("retire").iter().filter_map(|x| if let strategy_core::json::Json::Str(s) = x { Some(s.clone()) } else { None }).filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).collect();
+    let mut gone = 0;
+    for id in &retire {
+        let p = d.join(format!("{id}.json"));
+        if p.exists() && std::fs::rename(&p, d.join(format!("{id}.json.bak-{stamp}"))).is_ok() { gone += 1; }
+    }
+    let fl = j.get("filters").map(strategy_core::json::to_string).unwrap_or_else(|| "[]".into());
+    let f = crate::scanner::merge_filters(&app, &fl, &retire)?;
+    Ok(format!("{{\"strategies\":{n},\"changed\":{changed},\"filters\":{f},\"retired\":{gone},\"retire\":[{}]}}", retire.iter().map(|x| strategy_core::json::esc(x)).collect::<Vec<_>>().join(",")))
+}
+
 fn tickvane_dir(app: &AppHandle) -> Result<PathBuf, String> { Ok(app.path().config_dir().map_err(|e| e.to_string())?.join("Tickvane")) }
 
 /// The strategies window's tree: folders, order, numbers and checkmarks (the UI's JSON, kept as is).

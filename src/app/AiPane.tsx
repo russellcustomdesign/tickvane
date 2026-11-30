@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n.tsx";
-import { aiErrorKey, PRESETS, STRATA_CONTEXTS, STRATA_FAMILIES, STRATA_MODELS, strataDone, type AiConfig, type AiItem, type AiStateJson } from "./ai-logic.ts";
+import { AUTO_EVERY, aiErrorKey, PRESETS, type Autopilot, STRATA_CONTEXTS, STRATA_FAMILIES, STRATA_MODELS, strataDone, type AiConfig, type AiItem, type AiStateJson } from "./ai-logic.ts";
 
 export function AiPane({ timeZone }: { timeZone: string }) {
   const { t, locale } = useI18n();
@@ -50,10 +50,21 @@ export function AiPane({ timeZone }: { timeZone: string }) {
   useEffect(() => { if (st && !st.has_key && st.config.kind === "anthropic" && !cfg) { setCfg(st.config); setSetup(true); } }, [st, cfg]);
   const n = st?.items.length ?? 0;
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [n]);
+  // pictures for the next message (screenshots): paste (Ctrl+V), drag in, or the 📎 button; sent as data URLs
+  const [imgs, setImgs] = useState<string[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const addFiles = (files: FileList | File[] | null) => {
+    for (const f of Array.from(files ?? []).filter((x) => x.type.startsWith("image/")).slice(0, 4)) {
+      if (f.size > 6_000_000) { setErr(t("ai.img_big")); continue; }
+      const r = new FileReader();
+      r.onload = () => setImgs((xs) => (xs.length >= 4 ? xs : [...xs, String(r.result)]));
+      r.readAsDataURL(f);
+    }
+  };
   const send = (msg = text) => {
-    if (!msg.trim() || st?.busy) return;
+    if ((!msg.trim() && imgs.length === 0) || st?.busy) return;
     setErr("");
-    invoke("ai_send", { text: msg, lang: locale }).then(() => { setText(""); void read(); }).catch((e) => setErr(t(aiErrorKey(String(e)))));
+    invoke("ai_send", { text: msg, lang: locale, images: imgs.length ? imgs : null }).then(() => { setText(""); setImgs([]); void read(); }).catch((e) => setErr(t(aiErrorKey(String(e)))));
   };
   const saveCfg = () => {
     if (!cfg) return;
@@ -83,6 +94,16 @@ export function AiPane({ timeZone }: { timeZone: string }) {
         </div>
       );
     }
+    // the model stopped at its length limit (owner 2026-11-28): say so, offer to go on or to raise the limit
+    if (x.role === "cut") return (
+      <div key={i} className="ai-cut small">
+        ✂ {t("ai.cut.text", { n: x.text })}
+        {i === (st?.items.length ?? 0) - 1 && <>
+          <button type="button" className="primary small ai-continue" disabled={st?.busy} onClick={() => send(t("ai.cut.continue_msg"))}>▶ {t("ai.cut.continue")}</button>
+          <button type="button" className="ghost small" onClick={() => setSetup(true)}>{t("ai.cut.raise")}</button>
+        </>}
+      </div>
+    );
     if (x.role === "error") { const [code, ...rest] = x.text.split(": "); return <p key={i} className="ai-msg ai-error down">{t(aiErrorKey(code))}{rest.length ? <span className="muted small"> — {rest.join(": ")}</span> : null}</p>; }
     return <div key={i} className={`ai-msg ai-${x.role}`}><span className="muted small">{tm(x.at)}</span><div className="ai-text">{x.text}</div></div>;
   };
@@ -98,6 +119,8 @@ export function AiPane({ timeZone }: { timeZone: string }) {
         <button type="button" className="ghost small ai-clear" disabled={st?.busy} onClick={() => invoke("ai_clear").then(read)}>{t("ai.clear")}</button>
         <button type="button" className="ghost small ai-setup" onClick={() => { setCfg(st?.config ?? null); setSetup(!setup); }}>⚙ {t("ai.settings")}</button>
       </div>
+      <AutopilotBar busy={!!st?.busy} onRun={read} />
+      <ReviewBar />
       {setup && cfg && (
         <div className="ai-settings">
           <div className="row">
@@ -144,6 +167,7 @@ export function AiPane({ timeZone }: { timeZone: string }) {
             <label className="small">{t("ai.limit")}<input name="ai-limit" inputMode="decimal" value={cfg.daily_limit_usd} onChange={(e) => setCfg({ ...cfg, daily_limit_usd: +e.target.value || 0 })} /></label>
             <label className="small">{t("ai.price_in")}<input name="ai-pin" inputMode="decimal" value={cfg.price_in} onChange={(e) => setCfg({ ...cfg, price_in: +e.target.value || 0 })} /></label>
             <label className="small">{t("ai.price_out")}<input name="ai-pout" inputMode="decimal" value={cfg.price_out} onChange={(e) => setCfg({ ...cfg, price_out: +e.target.value || 0 })} /></label>
+            <label className="small" title={t("ai.max_tokens_hint")}>{t("ai.max_tokens")}<input name="ai-max-tokens" inputMode="numeric" value={cfg.max_tokens} onChange={(e) => setCfg({ ...cfg, max_tokens: Math.round(+e.target.value) || 0 })} onBlur={() => setCfg({ ...cfg, max_tokens: Math.min(64_000, Math.max(256, cfg.max_tokens || 4096)) })} /></label>
             <label className="small">{t("ai.rounds")}<input name="ai-rounds" inputMode="numeric" value={cfg.max_rounds} onChange={(e) => setCfg({ ...cfg, max_rounds: +e.target.value || 1 })} /></label>
           </div>
           <p className="muted small">{t("ai.settings_help")}</p>
@@ -164,11 +188,77 @@ export function AiPane({ timeZone }: { timeZone: string }) {
         {st?.items.map(item)}
       </div>
       {err && <p className="down small">{err}</p>}
-      <div className="ai-input">
+      {imgs.length > 0 && <div className="ai-imgs">{imgs.map((u, i) => (
+        <span key={i} className="ai-img"><img src={u} alt="" /><button type="button" className="ghost small" aria-label="×" onClick={() => setImgs(imgs.filter((_, j) => j !== i))}>×</button></span>
+      ))}<span className="muted small">{t("ai.img_note")}</span></div>}
+      <div className="ai-input" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
+        <button type="button" className="ghost ai-attach" title={t("ai.attach")} aria-label={t("ai.attach")} onClick={() => fileRef.current?.click()}>📎</button>
+        <input ref={fileRef} type="file" accept="image/*" multiple hidden name="ai-file" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
         <textarea name="ai-text" rows={2} value={text} placeholder={t("ai.placeholder")} onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => { const fs = Array.from(e.clipboardData.files) as File[]; if (fs.length) { e.preventDefault(); addFiles(fs); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || !e.shiftKey)) { e.preventDefault(); send(); } }} />
-        <button type="button" className="primary ai-send" disabled={!text.trim() || st?.busy} onClick={() => send()}>{t("ai.send")}</button>
+        <button type="button" className="primary ai-send" disabled={(!text.trim() && imgs.length === 0) || st?.busy} onClick={() => send()}>{t("ai.send")}</button>
       </div>
     </section>
+  );
+}
+
+/** The autopilot: on a schedule the AI checks the market, filters, reports and the account, reports briefly and
+ * proposes corrections (each one still needs «Разрешить»); the report and every request also go to notifications. */
+export function AutopilotBar({ busy, onRun }: { busy: boolean; onRun: () => void }) {
+  const { t, locale } = useI18n();
+  const [a, setA] = useState<Autopilot | null>(null);
+  const [edit, setEdit] = useState(false);
+  const [task, setTask] = useState("");
+  const read = () => invoke<string>("ai_autopilot_get").then((r) => setA(JSON.parse(r) as Autopilot)).catch(() => undefined);
+  useEffect(() => { void read(); const id = setInterval(read, 30_000); return () => clearInterval(id); }, []);
+  const set = (x: { on?: boolean; every_min?: number; task?: string }) => invoke<string>("ai_autopilot_set", { on: x.on ?? a?.on ?? false, everyMin: x.every_min ?? null, task: x.task ?? null }).then((r) => setA(JSON.parse(r) as Autopilot));
+  if (!a) return null;
+  const tm = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const every = (m: number) => (m >= 60 ? t("ai.auto.hours", { n: m / 60 }) : t("ai.auto.minutes", { n: m }));
+  return (
+    <div className={`ai-auto ${a.on ? "on" : ""}`}>
+      <label className="check small" title={t("ai.auto.hint")}><input type="checkbox" name="ai-auto" checked={a.on} onChange={(e) => void set({ on: e.target.checked })} /> 🤖 <b>{t("ai.auto.title")}</b></label>
+      <select name="ai-auto-every" value={a.every_min} onChange={(e) => void set({ every_min: +e.target.value })} aria-label={t("ai.auto.every")}>
+        {AUTO_EVERY.map((m) => <option key={m} value={m}>{t("ai.auto.every_n", { n: every(m) })}</option>)}
+      </select>
+      <span className="muted small">{a.on ? t("ai.auto.next", { at: tm(a.next) }) : t("ai.auto.off")}{a.last ? ` · ${t("ai.auto.last", { at: tm(a.last) })}` : ""}</span>
+      <span className="spacer" />
+      <button type="button" className="ghost small ai-auto-now" disabled={busy} onClick={() => void invoke("ai_autopilot_now").then(() => { void read(); onRun(); })}>▶ {t("ai.auto.now")}</button>
+      <button type="button" className="ghost small ai-auto-edit" onClick={() => { setTask(a.task); setEdit(!edit); }}>✎ {t("ai.auto.task")}</button>
+      {edit && <div className="ai-auto-task">
+        <textarea name="ai-auto-task" rows={4} value={task} onChange={(e) => setTask(e.target.value)} />
+        <div className="row">
+          <button type="button" className="primary small ai-auto-save" onClick={() => void set({ task }).then(() => setEdit(false))}>{t("ai.auto.save")}</button>
+          <button type="button" className="ghost small" onClick={() => setTask(a.default_task)}>{t("ai.auto.reset")}</button>
+        </div>
+        <p className="muted xs">{t("ai.auto.task_help")}</p>
+      </div>}
+    </div>
+  );
+}
+
+/** AI review of the strategies' orders (owner 2026-11-28, visual strategies stage 4): every 2 min all active orders and
+ * positions of the strategies (demo) go to the AI in one request. Off / advice only / acts. */
+interface Review { mode: "off" | "advise" | "act"; every_s: number; last_at: number; last_note: string; busy: boolean }
+export function ReviewBar() {
+  const { t, locale } = useI18n();
+  const [r, setR] = useState<Review | null>(null);
+  const read = () => invoke<string>("review_get").then((x) => setR(JSON.parse(x) as Review)).catch(() => undefined);
+  useEffect(() => { void read(); const id = setInterval(read, 15_000); return () => clearInterval(id); }, []);
+  if (!r) return null;
+  const set = (mode: Review["mode"], every_s?: number) => invoke<string>("review_set", { mode, everyS: every_s ?? null }).then((x) => setR(JSON.parse(x) as Review));
+  const note = r.last_note.startsWith("error") ? r.last_note : r.last_note ? t(`ai.review.note.${r.last_note.includes("/") ? "done" : r.last_note}`, (() => { const [n, d, x] = r.last_note.split(" / "); return { n, d, x }; })()) : "";
+  return (
+    <div className={`ai-auto ai-review ${r.mode !== "off" ? "on" : ""}`}>
+      <span className="small" title={t("ai.review.hint")}>🔎 <b>{t("ai.review.title")}</b></span>
+      <select name="ai-review-mode" value={r.mode} onChange={(e) => void set(e.target.value as Review["mode"])} aria-label={t("ai.review.title")}>
+        {(["off", "advise", "act"] as const).map((m) => <option key={m} value={m}>{t(`ai.review.mode.${m}`)}</option>)}
+      </select>
+      <select name="ai-review-every" value={r.every_s} onChange={(e) => void set(r.mode, +e.target.value)} aria-label={t("ai.auto.every")}>
+        {[60, 120, 300, 600].map((s) => <option key={s} value={s}>{t("ai.auto.every_n", { n: t("ai.auto.minutes", { n: s / 60 }) })}</option>)}
+      </select>
+      <span className="muted small">{r.busy ? t("ai.review.busy") : r.last_at ? `${new Date(r.last_at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })} · ${note}` : ""}</span>
+    </div>
   );
 }

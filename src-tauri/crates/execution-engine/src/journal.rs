@@ -46,7 +46,7 @@ pub fn local_time(ms: i64, offset_min: i32) -> String {
 
 /// Who acted, from an order's reason.
 pub fn source_of(reason: &str) -> &str {
-    if reason.starts_with("strategy:") || reason == "scanner" { reason } else { "manual" }
+    if reason.starts_with("strategy:") || reason.starts_with("grid:") || reason == "scanner" { reason } else { "manual" }
 }
 
 /// Event rows grouped by local day (in order).

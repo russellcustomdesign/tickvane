@@ -60,7 +60,9 @@ export const layoutApi = {
 };
 
 export interface TickSlot { id: string; name: string; type: string; role: string; product: string; waiting: string; note: string; note_at: number; live: boolean; last_trade: number; warm: boolean }
-export interface TickStatus { slots: TickSlot[]; pairs: number }
+/** Live counters of one running strategy since start: pairs it may trade, pairs passing its filters now, signals, orders. */
+export interface TickDiag { cand: number; pass: number; sig: number; ord: number; last_sig: number }
+export interface TickStatus { slots: TickSlot[]; pairs: number; diag?: Record<string, TickDiag> }
 /** Tick strategies on the live market: which are enabled (`algo` = the Algorithms switch) and what they wait for. */
 export const ticksApi = {
   configure: (ids: string[], algo: boolean) => invoke<string>("ticks_configure", { ids, algo }).then((r) => JSON.parse(r) as TickStatus),
@@ -68,8 +70,22 @@ export const ticksApi = {
 };
 
 /** A closed trade of a strategy: why it entered and why it closed. */
-export interface ReportTrade { id: number; strategy: string; product: string; qty: string; entry: string; exit: string; pnl: string; opened: number; closed: number; exit_reason: string; entry_reason: string }
-export interface ReportOpen { id: number; strategy: string; product: string; qty: string; entry: string; opened: number; entry_reason: string }
-export interface Report { trades: ReportTrade[]; open: ReportOpen[] }
-/** Strategy results from the demo account (kept in a file, survive restarts). */
-export const reportApi = { get: () => invoke<string>("strategy_report").then((r) => JSON.parse(r) as Report) };
+/** `in` / `out`: the coin's market-analysis numbers when the position opened / closed; `mfe` / `mae`: how far the
+ * price went for / against the position while it was open, % of the entry (null = not known). */
+export interface ReportTrade { id: number; source?: string; strategy: string; product: string; qty: string; entry: string; exit: string; pnl: string; opened: number; closed: number; exit_reason: string; entry_reason: string;
+  short?: boolean; mfe?: number | null; mae?: number | null; in?: Record<string, number>; out?: Record<string, number> }
+export interface ReportOpen { id: number; strategy: string; product: string; qty: string; entry: string; opened: number; entry_reason: string; mfe?: number | null; mae?: number | null; in?: Record<string, number> }
+/** `file`: the analysis CSV of this session (every closed trade with its numbers at open and close). */
+export interface Report { trades: ReportTrade[]; open: ReportOpen[]; session?: string; file?: string; /** byte offset to ask from next time */ next?: number; /** the file was cut: start again */ reset?: boolean }
+/** Strategy results from the demo account (kept in a file, survive restarts). `clear` starts a new session: the old
+ * trades and analysis file stay on disk. */
+export const reportApi = {
+  /** `from`: only trades written after this byte offset (Report.next); `fields`: analysis numbers to keep in in/out. */
+  get: (from = 0, fields?: string[]) => invoke<string>("strategy_report", { from, fields: fields ?? null }).then((r) => JSON.parse(r) as Report),
+  /** One trade with every analysis number ("<id>-<closed>"). */
+  deal: (key: string) => invoke<string>("report_deal", { key }).then((r) => JSON.parse(r) as ReportTrade | null),
+  clear: () => invoke<string>("report_clear"),
+  /** Delete these closed trades ("<id>-<closed>"); returns how many went (kept in reports\archive). */
+  remove: (keys: string[]) => invoke<number>("report_delete", { keys }),
+  openFolder: () => invoke<void>("report_open_folder"),
+};
