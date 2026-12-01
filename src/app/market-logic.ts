@@ -11,6 +11,8 @@ export interface ScanRow {
   at: number;
   /** futures: what one contract costs now (contract size × price) */
   cv?: number | null;
+  /** Kraken: highest margin leverage of the pair (null: no margin) */
+  lev?: number | null;
   /** extra metrics in EXT_FIELDS order (null = not known yet) */
   x?: (number | null)[];
 }
@@ -23,7 +25,8 @@ export interface ScanCond { f: string; op: ">" | "<"; v: number }
 /** market: "spot" (pairs of the spot quote the table loads, USD by default) or "futures" (US futures, …-CDE). */
 export interface ScanFilter { id: string; name: string; alerts: boolean; market?: "spot" | "futures"; conds: ScanCond[] }
 /** What the table shows: spot pairs to USD or USDC, or US futures. */
-export type ScanMarket = "USD" | "USDC" | "FUT";
+/** «MARGIN»: Kraken spot USD pairs that can be traded on margin. */
+export type ScanMarket = "USD" | "USDC" | "FUT" | "MARGIN";
 /** The table to show for a filter: futures → FUT; spot → the current spot quote (USD if the table shows futures). */
 export function marketFor(f: ScanFilter, view: ScanMarket): ScanMarket { return f.market === "futures" ? "FUT" : view === "FUT" ? "USD" : view; }
 

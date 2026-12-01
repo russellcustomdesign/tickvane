@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n.tsx";
 import { ALL_FILTER_FIELDS, COL_GROUPS, compact, EXT_FIELDS, extText, hintKey, marketFor, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanMarket, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
 
-interface Props { onClose: () => void; onOpenPair: (p: string) => void; timeZone: string }
+interface Props { venue?: string; onClose: () => void; onOpenPair: (p: string) => void; timeZone: string }
 
 let lastQuote: ScanMarket = "USD";
 let lastSort: ScanSort = { key: "vol24", dir: "desc" };
@@ -16,9 +16,9 @@ let lastCols = "base";
 const TF = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const MAXW = ["1m", "15m", "1h", "4h"] as const;
 
-export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
+export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZone }: Props) {
   const { t, locale } = useI18n();
-  const [quote, setQuoteState] = useState(lastQuote);
+  const [quote, setQuoteState] = useState<ScanMarket>(venue === "kraken" && (lastQuote === "USDC" || lastQuote === "FUT") ? "USD" : lastQuote);
   const [data, setData] = useState<ScanTable | null>(null);
   const [err, setErr] = useState("");
   const [name, setName] = useState("");
@@ -107,7 +107,12 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
         <div className="modal-head">
           <h2>{t("scan.title")}</h2>
           <span className="quote-filter" role="group">
-            {(["USD", "USDC", "FUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "FUT" ? t("scan.fut_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "FUT" ? t("scan.m.futures") : `${t("scan.m.spot")} ${q}`}</button>)}
+            {venue === "kraken" ? <>
+              {/* Kraken (owner 2026-11-30): spot, margin, perpetuals, futures; the margin pairs load first */}
+              {(["USD", "MARGIN"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "MARGIN" ? t("scan.margin_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "MARGIN" ? t("scan.m.margin") : t("scan.m.spot")}</button>)}
+              <button type="button" className="ghost small q-PERP" disabled title={t("scan.later_hint")}>{t("scan.m.perps")}</button>
+              <button type="button" className="ghost small q-KFUT" disabled title={t("scan.later_hint")}>{t("scan.m.futures")}</button>
+            </> : (["USD", "USDC", "FUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "FUT" ? t("scan.fut_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "FUT" ? t("scan.m.futures") : `${t("scan.m.spot")} ${q}`}</button>)}
           </span>
           <input className="scan-name" name="scan-name" placeholder={t("scan.filter")} value={name} onChange={(e) => setName(e.target.value)} />
           <label className="small muted">{t("scan.min_vol")}<input className="scan-vol" name="scan-vol" inputMode="decimal" value={minVol} placeholder="0" onChange={(e) => setMinVol(e.target.value)} /></label>
@@ -189,7 +194,7 @@ export function MarketAnalysis({ onClose, onOpenPair, timeZone }: Props) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td><button type="button" className="linklike pair-link" onClick={() => { onOpenPair(r.id); onClose(); }}>{r.id}</button></td>
+                  <td><button type="button" className="linklike pair-link" onClick={() => { onOpenPair(r.id); onClose(); }}>{r.id}</button>{r.lev ? <span className="muted small scan-lev" title={t("scan.lev_hint")}> {r.lev}x</span> : null}</td>
                   <td className="r mono">{r.price.toLocaleString(locale, { maximumSignificantDigits: 6 })}</td>
                   <td className={`r mono ${r.chg > 0 ? "up" : r.chg < 0 ? "down" : ""}`}>{r.chg.toFixed(2)}%</td>
                   <td className="r mono">{n(r.vol24)}</td>

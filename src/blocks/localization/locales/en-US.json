@@ -2299,5 +2299,13 @@
   "venue.running": "open",
   "venue.running.hint": "This venue runs in a window of its own: its own data, demo account, strategies and settings.",
   "venue.opened": "opening in a window of its own…",
-  "venue.already_open": "already open — its window is shown (it was in the tray if you could not see it)"
+  "venue.already_open": "already open — its window is shown (it was in the tray if you could not see it)",
+  "scan.m.margin": "Margin",
+  "scan.m.perps": "Perpetuals",
+  "scan.margin_hint": "Kraken pairs with margin trading for US clients (list in margin-pairs.txt in the Kraken folder). They load first, the others after them.",
+  "scan.later_hint": "Coming in step 4 (Kraken futures).",
+  "scan.lev_hint": "Highest leverage for Kraken margin trading",
+  "market.soon": "soon",
+  "algo_limits.max_spread": "Max spread to enter, %",
+  "algo_limits.h.max_spread": "A strategy places no order while the book's best bid and ask are further apart than this (otherwise the stop sells through the gap: a 2 % stop becomes −8 %). Default 0.5 %. Empty or 0 — no check."
 }

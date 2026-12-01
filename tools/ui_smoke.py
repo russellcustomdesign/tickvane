@@ -323,7 +323,7 @@ with sync_playwright() as p:
         # algorithm limits: common to all strategies (owner 2026-11-28), saved apart from the manual risk limits
         pg.fill(".modal input[name=algo-all_day_loss]", "20"); pg.fill(".modal input[name=algo-strat_streak]", "4"); pg.fill(".modal input[name=algo-per_strategy]", "10"); pg.fill(".modal input[name=algo-loss_pause_min]", "30"); pg.fill(".modal input[name=algo-per_coin]", "3"); pg.fill(".modal input[name=algo-coin_day]", "5"); pg.click(".algo-limits-save"); pg.wait_for_timeout(150)
         al = pg.evaluate("window.__algoLimits || {}")
-        algo_ok = al.get("all_day_loss") == 20 and al.get("strat_streak") == 4 and al.get("per_strategy") == 10 and al.get("loss_pause_min") == 30 and al.get("per_coin") == 3 and al.get("coin_day") == 5 and al.get("max_positions") == 0
+        algo_ok = al.get("all_day_loss") == 20 and al.get("strat_streak") == 4 and al.get("per_strategy") == 10 and al.get("loss_pause_min") == 30 and al.get("per_coin") == 3 and al.get("coin_day") == 5 and al.get("max_positions") == 0 and al.get("max_spread") == 0.5
         if not algo_ok: print("algo limits debug", loc, al, file=sys.stderr)
         demo_ok = demo_ok and algo_ok
         pg.fill(".modal input[name=max-order]", "10"); pg.click(".modal button.primary"); pg.wait_for_timeout(100)

@@ -252,7 +252,7 @@ function ManualPane({ prefs }: { prefs: TradePrefs }) {
 export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runtime, onAlgoStart, onAlgoStop, market, products }: Props) {
   // market-analysis filters for «Пары: из фильтра» (read without starting the scanner)
   const [scanFilters, setScanFilters] = useState<{ id: string; name: string }[]>([]);
-  useEffect(() => { invoke<string>("scan_table").then((r) => setScanFilters((JSON.parse(r) as { filters?: { id: string; name: string }[] }).filters ?? [])).catch(() => undefined); }, []);
+  useEffect(() => { invoke<string>("scan_filters").then((r) => setScanFilters(JSON.parse(r) as { id: string; name: string }[])).catch(() => undefined); }, []);
   const { t, locale } = useI18n();
   // «ИИ» = the AI autopilot on / off (the same switch as in «Алгоритмы ИИ»)
   const [autoOn, setAutoOn] = useState(false);
@@ -341,7 +341,7 @@ export function StrategiesDialog({ onClose, product, incs, timeZone, prefs, runt
         const l = aiFolders(normLayout(raw, xs.map((y) => y.id)), Object.fromEntries(xs.map((y) => [y.id, y.name])));
         return layoutApi.set(l);
       }).catch(() => undefined).then(() => reload());
-      invoke<string>("scan_table").then((r2) => setScanFilters((JSON.parse(r2) as { filters?: { id: string; name: string }[] }).filters ?? [])).catch(() => undefined);
+      invoke<string>("scan_filters").then((r2) => setScanFilters(JSON.parse(r2) as { id: string; name: string }[])).catch(() => undefined);
     }).catch((e) => setHint(String(e)));
   };
   useEffect(() => { replayApi.days().then((d) => setDays(d)).catch(() => setDays([])); }, []);

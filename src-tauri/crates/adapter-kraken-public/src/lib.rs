@@ -53,7 +53,8 @@ pub fn subscribe(ch: Channel, ids: &[&str], on: bool) -> Option<String> {
     let params = match ch {
         Channel::Level2 => format!("\"channel\":\"book\",\"depth\":{BOOK_DEPTH}{}", if on { ",\"snapshot\":true" } else { "" }),
         Channel::MarketTrades => format!("\"channel\":\"trade\"{}", if on { ",\"snapshot\":true" } else { "" }),
-        Channel::Ticker => "\"channel\":\"ticker\"".to_string(),
+        // best bid / ask on every change of them (the default sends them only with trades: a quiet coin kept a stale spread)
+        Channel::Ticker => format!("\"channel\":\"ticker\"{}", if on { ",\"event_trigger\":\"bbo\"" } else { "" }),
         _ => return None,
     };
     Some(format!("{{\"method\":\"{method}\",\"params\":{{{params},\"symbol\":[{}]}}}}", syms.join(",")))
@@ -207,7 +208,9 @@ fn rest_json(body: &str) -> Result<Json, VenueError> {
 /// One tradable pair: the REST key (for REST calls), the program's id, the v2 symbol, and its steps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pair { pub key: String, pub id: String, pub symbol: String, pub base: String, pub quote: String, pub status: String,
-    pub tick: Option<Decimal>, pub lot_decimals: u32, pub ordermin: Option<Decimal> }
+    pub tick: Option<Decimal>, pub lot_decimals: u32, pub ordermin: Option<Decimal>,
+    /// highest margin leverage of the pair (its `leverage_buy` list); 1 = no margin trading
+    pub leverage: u32 }
 
 pub fn asset_pairs_url() -> String { format!("{REST_BASE}/AssetPairs") }
 pub fn parse_asset_pairs(body: &str) -> Result<Vec<Pair>, VenueError> {
@@ -221,7 +224,8 @@ pub fn parse_asset_pairs(body: &str) -> Result<Vec<Pair>, VenueError> {
         let dec = |k: &str| num_text(p.get(k)).and_then(|x| Decimal::parse(x).ok());
         out.push(Pair { key: key.clone(), id: id_of(&symbol), symbol: symbol.clone(), base: base.into(), quote: quote.into(),
             status: p.get("status").and_then(Json::str).unwrap_or("online").into(), tick: dec("tick_size"),
-            lot_decimals: p.get("lot_decimals").and_then(Json::u64).unwrap_or(8) as u32, ordermin: dec("ordermin") });
+            lot_decimals: p.get("lot_decimals").and_then(Json::u64).unwrap_or(8) as u32, ordermin: dec("ordermin"),
+            leverage: p.get("leverage_buy").and_then(Json::arr).map(|a| a.iter().filter_map(Json::u64).max().unwrap_or(1)).unwrap_or(1).max(1) as u32 });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
@@ -252,7 +256,7 @@ pub fn products(pairs: &[Pair], ticker: &HashMap<String, Tick>) -> Vec<ProductIn
             product_type: "SPOT".into(), status: p.status.clone(), trading_disabled: p.status != "online",
             price: last, change_24h_pct: change, volume_24h: vol, quote_increment: p.tick,
             base_increment: Decimal::new(1, p.lot_decimals).ok(), market: "spot".into(),
-            contract_size: None, funding_rate: None, open_interest: None, max_leverage: None,
+            contract_size: None, funding_rate: None, open_interest: None, max_leverage: (p.leverage > 1).then_some(p.leverage),
         }
     }).collect()
 }

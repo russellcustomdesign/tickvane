@@ -146,7 +146,7 @@ export async function invoke(cmd, args) {
   if (cmd === "review_log") return JSON.stringify(args.product === "ETH-USD" ? [{ at: 1795376400000, key: "p1", product: "ETH-USD", strategy: "drop-1", mode: "act", action: "move", chance: 64, tp: null, sl: 1631.2, why: "покупатели вернулись, стоп в безубыток", refused: null, done: true }] : []);
   if (cmd === "algo_limits_get" || cmd === "algo_limits_set") {
     if (cmd === "algo_limits_set") window.__algoLimits = JSON.parse(args.limits);
-    return JSON.stringify({ limits: window.__algoLimits ?? { strat_day_loss: 0, strat_streak: 0, all_day_loss: 0, all_streak: 0, max_positions: 0 }, all_stop: "" });
+    return JSON.stringify({ limits: window.__algoLimits ?? { strat_day_loss: 0, strat_streak: 0, all_day_loss: 0, all_streak: 0, max_positions: 0, max_spread: 0.5 }, all_stop: "" });
   }
   if (cmd === "strategy_report") return JSON.stringify({ next: 100, trades: window.__repCleared || (args.from ?? 0) >= 100 ? [] : [{ id: 2, source: "", strategy: "", product: "BTC-USD", qty: "0.001", entry: "60000", exit: "59500", pnl: "-0.62", opened: 1795370000000, closed: 1795372000000, exit_reason: "sl", entry_reason: "", short: false, mfe: 0.2, mae: -0.9, in: { vol24: 1.2e9, dlt5m: -3000 }, out: {} }, { id: 1, strategy: "drop-1", product: "ETH-USD", qty: "0.01", entry: "3000", exit: "3060", pnl: "0.31", opened: 1795376000000, closed: 1795377000000, exit_reason: "tp", mfe_s: 40, mae_s: 12, entry_reason: "drop|pct=2.31;from=3070",
     mfe: 2.4, mae: -0.8, in: { vol24: 5.2e8, dlt5m: 125000, bsh5m: 58.2, vwap: -1.3, atr5m: 0.42, tr1h: 12.5 }, out: { vol24: 5.3e8, dlt5m: -20000, bsh5m: 47.1, vwap: 0.6, atr5m: 0.39, tr1h: 18 } }].filter((x) => !(window.__repDeleted ?? []).includes(`${x.id}-${x.closed}`)), open: [],
@@ -174,10 +174,12 @@ export async function invoke(cmd, args) {
     let ri = 0;
     const row = (id, v, p) => ({ x: extRow(id, ri++), cv: id.endsWith("-CDE") ? p * 0.01 : null, id, price: p, chg: -1.2, vol24: v, vol4h: v / 6, vol5m: v / 300, vol1m: v / 1500, max: [[5000, 12000], [50000, 100000], [80000, 120000], [150000, 400000]], span: 37,
       trends: [tr(-49.4, -1), tr(-12, -1), tr(4, 0), tr(22, 1), tr(31, 1), null], at: Date.now() });
+    const sq = q === "MARGIN" ? "USD" : q;
     const rows = q === "FUT" ? [row("BIP-20DEC30-CDE", 9e8, 60010), row("ETP-20DEC30-CDE", 2.1e8, 1702), row("SLP-20DEC30-CDE", 4e7, 71.1)]
-      : [row(`BTC-${q}`, 1.2e9, 60000), row(`ETH-${q}`, 4.4e8, 1700), row(`SOL-${q}`, 1.3e8, 71)];
+      : [row(`BTC-${sq}`, 1.2e9, 60000), row(`ETH-${sq}`, 4.4e8, 1700), row(`SOL-${sq}`, 1.3e8, 71)];
     return JSON.stringify({ breadth: 35, quote: q, total: 3, done: 3, live: true, now: Date.now(), error: "", rows, filters: window.__scanFilters ?? [], pass: scanPass(rows, q) });
   }
+  if (cmd === "scan_filters") return JSON.stringify(window.__scanFilters ?? []);
   if (cmd === "scan_filters_save") { window.__scanFilters = JSON.parse(args.json); return invoke("scan_table", {}); }
   if (cmd === "notify_get" || cmd === "notify_set" || cmd === "notify_test") {
     const n = (window.__notify ??= { cfg: { toast: true, telegram: false, chat_id: "", cooldown_s: 300, tray_close: true }, token: null, sent: 0 });

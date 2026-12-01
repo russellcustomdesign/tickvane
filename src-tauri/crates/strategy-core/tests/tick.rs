@@ -412,6 +412,10 @@ fn the_terminal_loss_limits_stop_new_entries_for_the_day() {
     assert!(!one(0, 1), "0 = the strategy's own «Макс. активных» (1)");
     assert!(one(10, 9) && !one(10, 10));
     // a coin: a pause after a loss, all strategies in one coin, trades of one strategy in one coin a day
+    // the spread limit: 0.5 % when the file has none, the owner's value (0 = off) otherwise
+    assert_eq!(AlgoLimits::parse("{}").unwrap().max_spread, 0.5);
+    assert_eq!(AlgoLimits::parse(r#"{"max_spread":0}"#).unwrap().max_spread, 0.0);
+    assert_eq!(AlgoLimits::parse(&AlgoLimits { max_spread: 0.8, ..Default::default() }.to_json()).unwrap().max_spread, 0.8);
     let l = AlgoLimits { loss_pause_min: 30, per_coin: 3, coin_day: 5, ..Default::default() };
     let now = 10_000_000;
     assert_eq!(l.coin_block(now, Some(now - 29 * 60_000), 0, 0), Some("loss_pause"));

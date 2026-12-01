@@ -101,7 +101,7 @@ fn main() {
             storage::storage_info, storage::storage_clean,
             strategy::strategy_list, strategy::strategy_save, strategy::ai_presets_install, strategy::strategy_delete, strategy::backtest_run, strategy::indicator_list, strategy::indicator_save, strategy::indicator_delete, strategy::indicator_check,
             strategy::strategy_layout_get, strategy::strategy_layout_set, strategy::strategy_changes_add, strategy::strategy_changes_read,
-            ticks::ticks_configure, ticks::ticks_status, ticks::algo_limits_get, ticks::algo_limits_set, review::review_get, review::review_set, review::review_log, ticks::ticks_schema, reports::strategy_report, patterns::patterns_get, reports::report_clear, reports::report_delete, reports::report_deal, reports::report_open_folder, scanner::scan_open, scanner::scan_refresh, scanner::scan_table, scanner::scan_filters_save,
+            ticks::ticks_configure, ticks::ticks_status, ticks::algo_limits_get, ticks::algo_limits_set, review::review_get, review::review_set, review::review_log, ticks::ticks_schema, reports::strategy_report, patterns::patterns_get, reports::report_clear, reports::report_delete, reports::report_deal, reports::report_open_folder, scanner::scan_open, scanner::scan_refresh, scanner::scan_table, scanner::scan_filters, scanner::scan_filters_save,
             runtime::runtime_configure, runtime::runtime_start, runtime::runtime_stop, runtime::runtime_status, runtime::runtime_inspect])
         .run(tauri::generate_context!())
         .expect("error while running Tickvane");

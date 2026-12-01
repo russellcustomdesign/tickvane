@@ -711,7 +711,12 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         {/* market / account / trading type: only spot, demo and manual exist yet; the rest is shown as coming */}
         <select className="mode-select mode-market" value={prefs.market} aria-label={t("mode.market")} title={t("futures.market_hint")} onChange={(e) => prefs.onMarket(e.target.value as Market)}>
           <option value="spot">{t("market.spot")}</option>
-          <option value="futures">{t("mode.futures")}</option>
+          {venue === "kraken" ? <>
+            {/* Kraken (owner 2026-11-30): spot, margin, perpetuals, futures; only spot works yet */}
+            <option value="margin" disabled>{t("scan.m.margin")} — {t("market.soon")}</option>
+            <option value="perps" disabled>{t("scan.m.perps")} — {t("market.soon")}</option>
+            <option value="kfut" disabled>{t("mode.futures")} — {t("market.soon")}</option>
+          </> : <option value="futures">{t("mode.futures")}</option>}
         </select>
         <select className={`mode-select mode-account ${account === "real" ? "real" : ""}`} value={account} aria-label={t("mode.account")} title={cbKeys.trade ? t("real.switch_hint") : t("real.no_key")}
           onChange={(e) => { const v = e.target.value as "demo" | "real"; setAccount(v); if (v === "real") loadReal(); }}>
@@ -839,7 +844,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         incs={(pair) => { const p = products?.find((x) => x.id === pair); return p?.base_inc && p.quote_inc ? { base: p.base_inc, quote: p.quote_inc, contract: p.contract_size ?? undefined } : null; }}
         market={prefs.market} products={products} />}
       {replayOpen && <ReplayDialog onClose={() => setReplayOpen(false)} onPick={pickReplay} />}
-      {marketOpen && <MarketAnalysis onClose={() => setMarketOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
+      {marketOpen && <MarketAnalysis venue={venue} onClose={() => setMarketOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
       {reportsOpen && <ReportsWindow onClose={() => setReportsOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
       {settingsOpen && (
         <SettingsDialog venue={venue} initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}

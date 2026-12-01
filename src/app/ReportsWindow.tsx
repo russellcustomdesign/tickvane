@@ -50,7 +50,7 @@ export function ReportsWindow({ onClose, onOpenPair, timeZone }: Props) {
   // saved filter names by id (the common ones shown short: «рынок растёт», «узкий спред» …)
   const [fltNames, setFltNames] = useState<Record<string, string>>({});
   useEffect(() => {
-    invoke<string>("scan_table").then((r) => setFltNames(Object.fromEntries(((JSON.parse(r) as { filters?: { id: string; name: string }[] }).filters ?? [])
+    invoke<string>("scan_filters").then((r) => setFltNames(Object.fromEntries((JSON.parse(r) as { id: string; name: string }[])
       .map((f) => [f.id, f.name.replace(/^ИИ\s+/, "").replace(/^(Общий|Common|Común):\s*/i, "").replace(/\s*\(.*$/, "")])))).catch(() => undefined);
   }, []);
   const [err, setErr] = useState("");

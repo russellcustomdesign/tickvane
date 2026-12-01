@@ -54,25 +54,33 @@ pub struct Env<'a> {
 /// самом терминале»). 0 = off. Per strategy: no new entries for the rest of the day after it lost `strat_day_loss` USD
 /// (net) or `strat_streak` trades in a row. All strategies together: no new entries for anyone after `all_day_loss` USD
 /// or `all_streak` losing trades in a row today, or while `max_positions` positions + entry orders are open.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 /// `per_strategy` (owner 2026-11-29): positions + entry orders of ONE strategy over all its pairs; 0 = each strategy's
 /// own «Макс. активных».
 /// `loss_pause_min`, `per_coin`, `coin_day` (owner 2026-11-30, the runtime applies them): after a losing trade a strategy
 /// does not enter that coin for so many minutes; positions + entry orders of ALL strategies in one coin; trades of one
 /// strategy in one coin per day. 0 = off.
+/// `max_spread` (owner 2026-11-30, EVAA on Kraken: a 2 % stop became −8 % through a 5 % spread): no entry while the
+/// pair's spread is wider than this, % (0 = off; 0.5 when not set).
 pub struct AlgoLimits { pub strat_day_loss: f64, pub strat_streak: u32, pub all_day_loss: f64, pub all_streak: u32, pub max_positions: u32, pub per_strategy: u32,
-    pub loss_pause_min: u32, pub per_coin: u32, pub coin_day: u32 }
+    pub loss_pause_min: u32, pub per_coin: u32, pub coin_day: u32, pub max_spread: f64 }
+/// The spread limit when the owner has not set one, %.
+pub const MAX_SPREAD_DEFAULT: f64 = 0.5;
+impl Default for AlgoLimits {
+    fn default() -> Self { AlgoLimits { strat_day_loss: 0.0, strat_streak: 0, all_day_loss: 0.0, all_streak: 0, max_positions: 0, per_strategy: 0, loss_pause_min: 0, per_coin: 0, coin_day: 0, max_spread: MAX_SPREAD_DEFAULT } }
+}
 impl AlgoLimits {
     pub fn to_json(&self) -> String {
-        format!("{{\"strat_day_loss\":{},\"strat_streak\":{},\"all_day_loss\":{},\"all_streak\":{},\"max_positions\":{},\"per_strategy\":{},\"loss_pause_min\":{},\"per_coin\":{},\"coin_day\":{}}}",
-            crate::json::num(self.strat_day_loss), self.strat_streak, crate::json::num(self.all_day_loss), self.all_streak, self.max_positions, self.per_strategy, self.loss_pause_min, self.per_coin, self.coin_day)
+        format!("{{\"strat_day_loss\":{},\"strat_streak\":{},\"all_day_loss\":{},\"all_streak\":{},\"max_positions\":{},\"per_strategy\":{},\"loss_pause_min\":{},\"per_coin\":{},\"coin_day\":{},\"max_spread\":{}}}",
+            crate::json::num(self.strat_day_loss), self.strat_streak, crate::json::num(self.all_day_loss), self.all_streak, self.max_positions, self.per_strategy, self.loss_pause_min, self.per_coin, self.coin_day, crate::json::num(self.max_spread))
     }
     pub fn parse(text: &str) -> Result<AlgoLimits, String> {
         let j = crate::json::parse(text)?;
         let n = |k: &str, hi: f64| j.num(k).filter(|x| x.is_finite()).map(|x| x.clamp(0.0, hi)).unwrap_or(0.0);
         Ok(AlgoLimits { strat_day_loss: n("strat_day_loss", 1e9), strat_streak: n("strat_streak", 1000.0) as u32, all_day_loss: n("all_day_loss", 1e9),
             all_streak: n("all_streak", 1000.0) as u32, max_positions: n("max_positions", 10_000.0) as u32, per_strategy: n("per_strategy", 1000.0) as u32,
-            loss_pause_min: n("loss_pause_min", 1440.0) as u32, per_coin: n("per_coin", 1000.0) as u32, coin_day: n("coin_day", 1000.0) as u32 })
+            loss_pause_min: n("loss_pause_min", 1440.0) as u32, per_coin: n("per_coin", 1000.0) as u32, coin_day: n("coin_day", 1000.0) as u32,
+            max_spread: j.num("max_spread").filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 100.0)).unwrap_or(MAX_SPREAD_DEFAULT) })
     }
     /// Is everyone stopped? (today's net loss of all strategies, their losing streak, open positions + entry orders)
     pub fn all_stopped(&self, loss_today: f64, streak: u32, open: usize) -> Option<&'static str> {

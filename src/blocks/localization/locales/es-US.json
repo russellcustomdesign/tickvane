@@ -2300,5 +2300,13 @@
   "venue.running": "abierta",
   "venue.running.hint": "Esta plataforma funciona en su propia ventana.",
   "venue.opened": "se abre en una ventana propia…",
-  "venue.already_open": "ya abierta — se muestra su ventana"
+  "venue.already_open": "ya abierta — se muestra su ventana",
+  "scan.m.margin": "Margen",
+  "scan.m.perps": "Perpetuos",
+  "scan.margin_hint": "Pares de Kraken con trading con margen para clientes de EE. UU. (lista en margin-pairs.txt en la carpeta de Kraken). Se cargan primero, los demás después.",
+  "scan.later_hint": "Llegará en el paso 4 (futuros de Kraken).",
+  "scan.lev_hint": "Apalancamiento máximo en el trading con margen de Kraken",
+  "market.soon": "pronto",
+  "algo_limits.max_spread": "Spread máx. para entrar, %",
+  "algo_limits.h.max_spread": "La estrategia no coloca la orden si la mejor compra y venta del libro están más separadas que esto (si no, el stop vende a través del hueco: un stop del 2 % se vuelve −8 %). Por defecto 0,5 %. Vacío o 0 — sin comprobar."
 }

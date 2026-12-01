@@ -83,6 +83,9 @@ fn trades_heartbeats_and_errors() {
     let h = kr::parse_message(&mut books, r#"{"channel":"heartbeat"}"#).unwrap();
     assert!(matches!(h.events[0], Event::Heartbeat { .. }));
     assert!(kr::parse_message(&mut books, r#"{"method":"subscribe","success":false,"error":"Currency pair not supported"}"#).is_err());
+    // quotes on every best bid / ask change, not only with trades
+    assert!(kr::subscribe(Channel::Ticker, &["EVAA-USD"], true).unwrap().contains("\"event_trigger\":\"bbo\""));
+    assert!(!kr::subscribe(Channel::Ticker, &["EVAA-USD"], false).unwrap().contains("event_trigger"));
     let tk = kr::tickers(r#"{"channel":"ticker","type":"update","data":[{"symbol":"BTC/USD","bid":100.1,"bid_qty":1,"ask":100.3,"ask_qty":2,"last":100.2,"volume":55.5}]}"#);
     assert_eq!(tk[0].0, "BTC-USD");
     assert_eq!((tk[0].1, tk[0].2, tk[0].4), (100.1, 100.3, 55.5));
@@ -90,7 +93,7 @@ fn trades_heartbeats_and_errors() {
 
 #[test]
 fn rest_pairs_ticker_products() {
-    let pairs = r#"{"error":[],"result":{"XXBTZUSD":{"altname":"XBTUSD","wsname":"XBT/USD","base":"XXBT","quote":"ZUSD","pair_decimals":1,"lot_decimals":8,"ordermin":"0.0001","tick_size":"0.1","status":"online"},
+    let pairs = r#"{"error":[],"result":{"XXBTZUSD":{"altname":"XBTUSD","wsname":"XBT/USD","base":"XXBT","quote":"ZUSD","pair_decimals":1,"lot_decimals":8,"ordermin":"0.0001","tick_size":"0.1","status":"online","leverage_buy":[2,3,4,5]},
         "ETHUSDC":{"altname":"ETHUSDC","wsname":"ETH/USDC","lot_decimals":8,"tick_size":"0.01","status":"cancel_only"},"WEIRD":{"altname":"X"}}}"#;
     let ps = kr::parse_asset_pairs(pairs).unwrap();
     assert_eq!(ps.len(), 2, "pairs without a websocket name are left out");
@@ -102,6 +105,9 @@ fn rest_pairs_ticker_products() {
     assert_eq!((b.price, b.change_24h_pct, b.volume_24h), (Some(d("110.0")), Some(d("10")), Some(d("1234.5"))));
     assert_eq!(b.base_increment, Some(d("0.00000001")));
     assert!(pr.iter().find(|p| p.id == "ETH-USDC").unwrap().trading_disabled);
+    // margin: the highest leverage of `leverage_buy`; a pair without the list has none
+    assert_eq!((btc.leverage, b.max_leverage), (5, Some(5)));
+    assert_eq!(pr.iter().find(|p| p.id == "ETH-USDC").unwrap().max_leverage, None);
     assert!(kr::parse_asset_pairs(r#"{"error":["EGeneral:Too many requests"]}"#).is_err());
 }
 

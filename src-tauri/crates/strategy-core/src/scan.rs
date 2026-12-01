@@ -327,15 +327,21 @@ impl Flow {
 
 /// Spread of one pair: the last value and 10 minutes of history (% of the price).
 #[derive(Debug, Clone, Default)]
-pub struct SpreadTrack { pub cur: Option<f64>, hist: VecDeque<(i64, f64)> }
+pub struct SpreadTrack { pub cur: Option<f64>, /** when `cur` was read (ms) */ pub at: i64, hist: VecDeque<(i64, f64)> }
+/// How long a spread reading stays true (ms): past it the pair's spread is unknown (owner 2026-11-30: on Kraken the
+/// quote of a quiet coin came only with its trades and kept a stale, far too narrow spread).
+pub const SPREAD_FRESH_MS: i64 = 60_000;
 impl SpreadTrack {
     pub fn on_quote(&mut self, ts: i64, bid: f64, ask: f64) {
         if !(bid > 0.0 && ask >= bid) { return; }
         let s = (ask - bid) / ((ask + bid) / 2.0) * 100.0;
         self.cur = Some(s);
+        self.at = ts;
         self.hist.push_back((ts, s));
         while self.hist.front().map(|x| x.0 < ts - 600_000).unwrap_or(false) { self.hist.pop_front(); }
     }
+    /// The spread now, % (None when the last reading is older than `SPREAD_FRESH_MS`).
+    pub fn now(&self, now: i64) -> Option<f64> { self.cur.filter(|_| now - self.at <= SPREAD_FRESH_MS) }
     pub fn ratio(&self) -> Option<f64> {
         let c = self.cur?;
         if self.hist.len() < 5 { return None; }
@@ -460,7 +466,7 @@ pub fn ext(s: &LiveSeries, flow: Option<&Flow>, around: &Around, now: i64) -> Ex
         e.set("whl5m", w(300_000).and_then(|x| if x.0 + x.1 > 0.0 { Some(x.3 / (x.0 + x.1) * 100.0) } else { None }));
         e.set("tps1m", w(60_000).map(|x| x.2 as f64 / 60.0));
     }
-    if let Some(sp) = around.spread { e.set("spr", sp.cur); e.set("sprx", sp.ratio()); }
+    if let Some(sp) = around.spread.filter(|sp| sp.now(now).is_some()) { e.set("spr", sp.cur); e.set("sprx", sp.ratio()); }
     e.set("atr5m", atr_pct(&s.closed(1, now), 14));
     e.set("rv1h", realized_vol(&one, 60));
     e.set("sqz", match (realized_vol(&one, 15), realized_vol(&one, 240)) { (Some(a), Some(b)) if b > 0.0 => Some(a / b), _ => None });

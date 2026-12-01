@@ -80,6 +80,12 @@ pub struct TickState { inner: Mutex<Inner> }
 fn f(d: &Decimal) -> f64 { d.to_string().parse().unwrap_or(0.0) }
 fn dec(x: f64) -> Option<Decimal> { if x.is_finite() && x > 0.0 { Decimal::parse(&format!("{x:.10}")).ok() } else { None } }
 
+/// Spread of a book, % of the mid (None without both sides).
+fn spread_of(asks: &[(Decimal, Decimal)], bids: &[(Decimal, Decimal)]) -> Option<f64> {
+    let (a, b) = (f(&asks.first()?.0), f(&bids.first()?.0));
+    (a > 0.0 && b > 0.0 && a >= b).then(|| (a - b) / ((a + b) / 2.0) * 100.0)
+}
+
 /// Pairs of one strategy now.
 fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String], filters: &BTreeMap<String, Vec<String>>) -> Vec<String> {
     let black = s.list("blacklist");
@@ -314,9 +320,9 @@ pub async fn run(app: AppHandle) {
                 };
             }
         }
-        // pairs from market-analysis filters and the strategies' «Фильтры» gates (every second): the scanner says
-        // which pairs pass now
-        if now - st.inner.lock().map(|g| g.last_filters).unwrap_or(0) >= 1_000 {
+        // pairs from market-analysis filters and the strategies' «Фильтры» gates (every 3 s): the scanner says
+        // which pairs pass now (owner 2026-11-30: every second with ~170 strategies loaded the computer)
+        if now - st.inner.lock().map(|g| g.last_filters).unwrap_or(0) >= 3_000 {
             let keys: BTreeSet<String> = st.inner.lock().map(|g| g.enabled.iter().filter(|s| s.text("pairs") == "filter").map(|s| s.text("pairs_filter").to_string()).collect()).unwrap_or_default();
             let mut fp: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for k in &keys { if let Some(v) = crate::scanner::passing(&app, k) { fp.insert(k.clone(), v.into_iter().take(MAX_PAIRS).collect()); } }
@@ -446,9 +452,11 @@ pub async fn run(app: AppHandle) {
         // run the bots
         let mut todo: Vec<(String, String, String, Cmd)> = vec![];
         let mut placed: Vec<String> = vec![];
+        let mut max_spread = 0.0;
         if let Ok(mut g) = st.inner.lock() {
             let g = &mut *g;
             let limits = limits_of(&app, g);
+            max_spread = limits.max_spread;
             g.all_stop = limits.all_stopped(all_loss, all_streak, orders.len() + positions.len()).unwrap_or("");
             let blocked = blocked || !g.all_stop.is_empty();
             for m in g.markets.values_mut() { m.set_now(now); }
@@ -542,6 +550,15 @@ pub async fn run(app: AppHandle) {
                 Cmd::Buy { market, price, usd, tp, sl, short, note } => {
                     if short { continue; }
                     let (asks, bids) = if market { match crate::runtime::book(&app, &product, Some(client)).await { Some(b) => b, None => continue } } else { window.clone().unwrap_or((empty.clone(), empty.clone())) };
+                    // the spread limit (Risk tab): no entry through a wide spread — the stop would sell far below it
+                    if max_spread > 0.0 {
+                        let mut sp = spread_of(&asks, &bids).or_else(|| crate::scanner::spread_now(&app, &product));
+                        if sp.is_none() { sp = crate::runtime::book(&app, &product, Some(client)).await.and_then(|(a, b)| spread_of(&a, &b)); }
+                        if let Some(x) = sp.filter(|x| *x > max_spread) {
+                            if let Ok(mut e) = demo.engine.lock() { e.log_note(now, "skip", &product, format!("{label}: спред {x:.2} % > {max_spread} % — вход пропущен")); }
+                            continue;
+                        }
+                    }
                     let px = if market { asks.first().map(|l| l.0) } else { dec(price).and_then(|p| p.quantize(&qi, Rounding::Floor).ok()).filter(|p| *p > Decimal::ZERO) };
                     let Some(px) = px else { continue };
                     let Some(size) = dec(usd).and_then(|q| q.div(&px, 18, Rounding::Floor).ok()).and_then(|q| q.quantize(&bi, Rounding::Floor).ok()).filter(|s| *s > Decimal::ZERO) else { continue };

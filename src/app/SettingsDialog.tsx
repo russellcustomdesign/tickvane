@@ -277,8 +277,8 @@ function MarkStylePane({ value: v, onChange }: { value: MarkStyle; onChange: (s:
 
 /** «Лимиты алгоритмов» (owner 2026-11-28): the strategies have no loss limits of their own any more — these are common to
  * every strategy. 0 or empty = off. */
-interface AlgoLimits { strat_day_loss: number; strat_streak: number; all_day_loss: number; all_streak: number; max_positions: number; per_strategy: number; loss_pause_min: number; per_coin: number; coin_day: number }
-const ALGO_KEYS: (keyof AlgoLimits)[] = ["strat_day_loss", "strat_streak", "per_strategy", "loss_pause_min", "coin_day", "per_coin", "all_day_loss", "all_streak", "max_positions"];
+interface AlgoLimits { strat_day_loss: number; strat_streak: number; all_day_loss: number; all_streak: number; max_positions: number; per_strategy: number; loss_pause_min: number; per_coin: number; coin_day: number; max_spread: number }
+const ALGO_KEYS: (keyof AlgoLimits)[] = ["strat_day_loss", "strat_streak", "per_strategy", "loss_pause_min", "coin_day", "per_coin", "max_spread", "all_day_loss", "all_streak", "max_positions"];
 function AlgoLimitsForm() {
   const { t } = useI18n();
   const [v, setV] = useState<Record<keyof AlgoLimits, string> | null>(null);

@@ -185,6 +185,7 @@ fn audit(app: &AppHandle, line: &str) {
 /// margin (Coinbase does it).
 #[tauri::command]
 pub async fn cb_sweep(app: AppHandle, usd: String, confirm: String) -> Result<String, String> {
+    coinbase_window()?;
     let v: f64 = usd.trim().replace(',', ".").parse().map_err(|_| "bad_amount")?;
     if v.is_nan() || v <= 0.0 || usd.trim() != confirm.trim() { return Err("confirm: type the same amount twice".into()); }
     let amount = format!("{v:.2}");
@@ -241,9 +242,16 @@ fn dec_ok(s: &str) -> bool { !s.is_empty() && s.len() <= 32 && s.chars().all(|c|
 
 /// Place a real order. `size`: coins (spot) or contracts (futures); `price`: the limit price (limit) or the
 /// reference price (market, for the value check); `mult`: base units per contract (futures, else 1).
+/// Real Coinbase orders only from the Coinbase window (owner 2026-11-30 «не переплетаются ли Kraken и Coinbase»): the
+/// keys live in Windows for every window, so another venue's window must never reach the Coinbase account.
+fn coinbase_window() -> Result<(), String> {
+    if crate::venue::id() == Some("coinbase") { Ok(()) } else { Err("real Coinbase orders only from the Coinbase window".into()) }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn cb_order(app: AppHandle, product: String, side: String, kind: String, size: String, price: String, mult: Option<f64>, post_only: Option<bool>) -> Result<String, String> {
+    coinbase_window()?;
     let product = product.to_uppercase();
     if product.is_empty() || product.len() > 40 || !product.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("bad product".into()); }
     let side_u = match side.as_str() { "buy" => "BUY", "sell" => "SELL", _ => return Err("bad side".into()) };
@@ -311,6 +319,7 @@ pub async fn cb_orders(product: Option<String>, status: Option<String>) -> Resul
 /// cancel + a new order when Coinbase refuses the edit.
 #[tauri::command]
 pub async fn cb_edit(app: AppHandle, id: String, price: String, size: String, mult: Option<f64>) -> Result<String, String> {
+    coinbase_window()?;
     if id.is_empty() || id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("bad id".into()); }
     if !dec_ok(&size) || !dec_ok(&price) { return Err("bad size or price".into()); }
     let value = size.parse::<f64>().unwrap_or(0.0) * price.parse::<f64>().unwrap_or(0.0) * mult.filter(|m| *m > 0.0).unwrap_or(1.0);
@@ -332,6 +341,7 @@ pub async fn cb_edit(app: AppHandle, id: String, price: String, size: String, mu
 /// Cancel real orders by id (one or many).
 #[tauri::command]
 pub async fn cb_cancel(app: AppHandle, ids: Vec<String>) -> Result<String, String> {
+    coinbase_window()?;
     let ids: Vec<String> = ids.into_iter().filter(|i| !i.is_empty() && i.len() <= 80 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).take(100).collect();
     if ids.is_empty() { return Ok("0".into()); }
     let c = client()?;
