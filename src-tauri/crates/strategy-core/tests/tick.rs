@@ -516,20 +516,30 @@ fn zones_rest_an_order_in_the_support_and_cancel_it_when_the_zone_breaks() {
 
 #[test]
 fn the_ai_preset_bundle_loads_completely() {
-    // owner 2026-11-29/30: 86 strategies × 2 market regimes (↑ rising, = calm) + 86 mirrored shorts (↓ falling, a folder of
-    // their own; on spot a short is only a signal), each on 3 filters: its own, the regime's and one common extra
+    // owner 2026-11-29/30: strategies × 2 market regimes (↑ rising, = calm) + mirrored shorts (↓ falling, a folder of
+    // their own; on spot a short is only a signal), each on 3 filters: its own, the regime's and one common extra.
+    // v4 (2026-12-03): top / activity / volumes removed (73 left); «Паттерн», «Дельта», «Падение» get the new exit and
+    // a copy for small coins (22 «мал.об.», longs only)
     let text = include_str!("../../../src/ai-presets.json");
     let j = strategy_core::json::parse(text).unwrap();
     let strats = j.arr("strategies");
-    assert_eq!(strats.len(), 258);
+    assert_eq!(strats.len(), 263);
     let fl = j.get("filters").cloned().expect("filters");
     let parsed = strategy_core::scan::parse_filters(&strategy_core::json::to_string(&fl)).unwrap();
-    assert_eq!(parsed.len(), 188);
+    assert_eq!(parsed.len(), 184);
     let mut ids = std::collections::BTreeSet::new();
     let mut regimes = std::collections::BTreeMap::new();
     for x in strats {
         let s = TickStrategy::from_json(x).unwrap_or_else(|e| panic!("{:?}: {e}", x.str("id")));
-        assert!(s.name.starts_with("ИИ ↑ (") || s.name.starts_with("ИИ = (") || s.name.starts_with("ИИ ↓ шорт ("), "{}", s.name);
+        assert!(["ИИ ↑ (", "ИИ = (", "ИИ ↓ шорт (", "ИИ ↑ мал.об. (", "ИИ = мал.об. ("].iter().any(|p| s.name.starts_with(p)), "{}", s.name);
+        assert!(!["top", "activity", "volumes"].contains(&s.ty.as_str()), "{}: a removed type", s.id);
+        // the new exit: stop 0.8 % / take 3.5 % (small coins 1 / 4), no trailing, out after 3 h
+        let fam = s.id.trim_start_matches("ai-").split('-').find(|w| !["up", "flat", "sh", "low"].contains(w)).unwrap_or("").to_string();
+        if ["pat", "delta", "drop"].contains(&fam.as_str()) {
+            let low = s.id.contains("-low-");
+            assert_eq!((s.num("stop_pct"), s.num("sell_pct"), s.num("time_stop_s"), s.num("trailing_pct"), s.flag("use_target")),
+                (if low { 1.0 } else { 0.8 }, if low { 4.0 } else { 3.5 }, 10_800.0, 0.0, false), "{}", s.id);
+        }
         assert!(s.name.chars().count() <= 80);
         assert!(ids.insert(s.id.clone()));
         let reg = s.id.split('-').nth(1).unwrap().to_string();
@@ -545,7 +555,12 @@ fn the_ai_preset_bundle_loads_completely() {
             assert!(s.p.contains_key(k.as_str()), "{}: {k}", s.id);
         }
     }
-    assert_eq!(regimes.values().copied().collect::<Vec<_>>(), vec![86, 86, 86]);
+    assert_eq!(regimes.values().copied().collect::<Vec<_>>(), vec![95, 73, 95]);
+    // small coins: $200 K – 5 M a day; the others of the three types from $5 M
+    let vol = |id: &str| parsed.iter().find(|f| f.id == id).unwrap().conds.iter().filter(|c| c.field == "vol24").map(|c| (c.gt, c.value)).collect::<Vec<_>>();
+    assert_eq!(vol("ai-low-pat-14"), vec![(true, 200_000.0), (false, 5_000_000.0)]);
+    assert_eq!(vol("ai-pat-14"), vec![(true, 5_000_000.0)]);
+    assert_eq!(vol("ai-zone-04"), vec![(true, 100_000.0)]);
     for f in &parsed { assert!(!f.conds.is_empty(), "{}: conditions dropped", f.id); }
     // a short's own filter is the long one turned over
     let long = parsed.iter().find(|f| f.id == "ai-drop-a").unwrap();
@@ -555,6 +570,6 @@ fn the_ai_preset_bundle_loads_completely() {
     assert_eq!(bsh(long), (true, 55.0));
     assert_eq!(bsh(short), (false, 45.0));
     // the old set goes away
-    assert_eq!(j.arr("retire").len(), 86);
+    assert_eq!(j.arr("retire").len(), 138);
     assert!(j.arr("retire").iter().all(|x| matches!(x, strategy_core::json::Json::Str(s) if s.starts_with("ai-") && !ids.contains(s))));
 }

@@ -584,7 +584,13 @@ pub async fn run(app: AppHandle) {
                 }
                 Cmd::Cancel { order, .. } => { if let Ok(mut e) = demo.engine.lock() { if e.cancel(order).is_ok() { demo.save(&mut e); } }; }
                 Cmd::SetExit { pos, tp, sl } => {
-                    if let Ok(mut e) = demo.engine.lock() { if e.set_tp_sl(pos, Some(tp.and_then(dec)), Some(sl.and_then(dec))).is_ok() { demo.save(&mut e); } };
+                    if let Ok(mut e) = demo.engine.lock() {
+                        // a strategy that follows its target may move it under the entry: a «take-profit» there sells at a
+                        // loss (owner 2026-11-30, #25 closed «by TP» at −2 %) — such a target is dropped, the old one stays
+                        let entry = e.positions().iter().find(|p| p.id == pos).and_then(|p| if p.is_short() { None } else { p.entry() });
+                        let tp = match (tp.and_then(dec), entry) { (Some(t), Some(en)) if t <= en => None, (t, _) => Some(t) };
+                        if e.set_tp_sl(pos, tp, Some(sl.and_then(dec))).is_ok() { demo.save(&mut e); }
+                    };
                 }
                 Cmd::Close { pos, why } => {
                     let Some((_asks, bids)) = crate::runtime::book(&app, &product, Some(client)).await else { continue };

@@ -101,7 +101,7 @@ pub fn load(text: &str) -> Result<Engine, String> {
                 liquidity: if *liq == "maker" { Liquidity::Maker } else { Liquidity::Taker }, ts_ms: int(ts)? }),
             // older files have no source column: those positions are manual
             ["pos", id, product, qty, cost, notional, opened, tp, sl, realized, rest @ ..] if rest.len() <= 1 => positions.push(Position {
-                id: int(id)? as u64, product: product.to_string(), qty: dec(qty)?, cost: dec(cost)?, notional: dec(notional)?, opened_ms: int(opened)?, tp: odec(tp)?, sl: odec(sl)?, realized: dec(realized)?,
+                id: int(id)? as u64, product: product.to_string(), qty: dec(qty)?, cost: dec(cost)?, notional: dec(notional)?, opened_ms: int(opened)?, tp: odec(tp)?, sl: odec(sl)?, realized: dec(realized)?, sold_qty: Decimal::ZERO, sold_notional: Decimal::ZERO,
                 source: rest.first().map(|x| text_of(x)).filter(|x| !x.is_empty()).unwrap_or_else(|| "manual".into()), fut: None }),
             ["posclosed", id, product, qty, entry, exit, realized, opened, closed_ms, reason, rest @ ..] if rest.len() <= 1 => closed_pos.push(ClosedPosition {
                 id: int(id)? as u64, product: product.to_string(), qty: dec(qty)?, entry: dec(entry)?, exit: dec(exit)?, realized: dec(realized)?, opened_ms: int(opened)?, closed_ms: int(closed_ms)?, reason: text_of(reason),
@@ -114,7 +114,7 @@ pub fn load(text: &str) -> Result<Engine, String> {
         next_pos = 1;
         for (p, l) in &lots {
             if l.qty > Decimal::ZERO {
-                positions.push(Position { id: next_pos, product: p.clone(), qty: l.qty, cost: l.cost, notional: l.cost, opened_ms: 0, tp: None, sl: None, realized: Decimal::ZERO, source: "manual".into(), fut: None });
+                positions.push(Position { id: next_pos, product: p.clone(), qty: l.qty, cost: l.cost, notional: l.cost, opened_ms: 0, tp: None, sl: None, realized: Decimal::ZERO, sold_qty: Decimal::ZERO, sold_notional: Decimal::ZERO, source: "manual".into(), fut: None });
                 next_pos += 1;
             }
         }

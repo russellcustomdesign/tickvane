@@ -183,13 +183,17 @@ impl Engine {
             let fee_share = share(&fee, &take, &q);
             bal = add(&bal, &add(&margin_out, &pnl));
             p.realized = r8(sub(&sub(&add(&p.realized, &pnl), &fee_share), &cost_out));
+            p.sold_qty = add(&p.sold_qty, &take).normalize();
+            p.sold_notional = r8(add(&p.sold_notional, &mul(&price, &take)));
             p.qty = sub(&p.qty, &take).normalize();
             p.cost = r8(sub(&p.cost, &cost_out));
             p.notional = r8(sub(&p.notional, &notional_out));
             if let Some(pf) = p.fut.as_mut() { pf.margin = r8(sub(&pf.margin, &margin_out)); }
             left = sub(&left, &take);
             if p.qty.is_zero() {
-                done.push(ClosedPosition { id: p.id, product: p.product.clone(), qty: take, entry, exit: price, realized: p.realized, opened_ms: p.opened_ms, closed_ms: ts, reason: o.reason.clone(), source: p.source.clone(), short: f.short });
+                // the whole position and its average exit (it may have closed in several fills)
+                let exit = p.sold_notional.div(&p.sold_qty, 8, Rounding::HalfEven).unwrap_or(price).normalize();
+                done.push(ClosedPosition { id: p.id, product: p.product.clone(), qty: p.sold_qty, entry, exit, realized: p.realized, opened_ms: p.opened_ms, closed_ms: ts, reason: o.reason.clone(), source: p.source.clone(), short: f.short });
                 emptied.push(i);
             }
         }
@@ -211,7 +215,7 @@ impl Engine {
                     let id = self.next_pos;
                     self.next_pos += 1;
                     self.positions.push(Position { id, product: o.product.clone(), qty: Decimal::ZERO, cost: Decimal::ZERO, notional: Decimal::ZERO, opened_ms: ts, tp: None, sl: None, realized: Decimal::ZERO,
-                        source: src, fut: Some(FutPos { short, margin: Decimal::ZERO, lev: t.lev, contract: t.contract }) });
+                        sold_qty: Decimal::ZERO, sold_notional: Decimal::ZERO, source: src, fut: Some(FutPos { short, margin: Decimal::ZERO, lev: t.lev, contract: t.contract }) });
                     self.positions.len() - 1
                 }
             };

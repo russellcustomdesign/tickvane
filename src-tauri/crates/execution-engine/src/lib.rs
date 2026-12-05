@@ -135,6 +135,10 @@ pub struct Position {
     pub sl: Option<Decimal>,
     /// realized so far on partial closes
     pub realized: Decimal,
+    /// sold so far (base, and quote before fees): the closed record shows the whole position, not only the last fill
+    /// (owner 2026-12-02: a stop that walked the book in pieces reported «1 coin for $0.35»)
+    pub sold_qty: Decimal,
+    pub sold_notional: Decimal,
     /// who opened it: "manual" or "strategy:<id>" (a strategy manages only its own positions)
     pub source: String,
     /// futures: side, margin, leverage, contract size (None = spot long). For futures `cost` = entry fees and
@@ -599,7 +603,7 @@ impl Engine {
             let (c, nn) = (share(&src.cost, &piece), share(&src.notional, &piece));
             let fut = src.fut.clone().map(|mut f| { f.margin = share(&f.margin, &piece); f });
             if let (Some(nf), Some(ff)) = (fut.as_ref(), self.positions[i].fut.as_mut()) { ff.margin = r8(sub(&ff.margin, &nf.margin)); }
-            news.push(Position { id, product: src.product.clone(), qty: piece, cost: c, notional: nn, opened_ms: src.opened_ms, tp: src.tp, sl: src.sl, realized: Decimal::ZERO, source: src.source.clone(), fut });
+            news.push(Position { id, product: src.product.clone(), qty: piece, cost: c, notional: nn, opened_ms: src.opened_ms, tp: src.tp, sl: src.sl, realized: Decimal::ZERO, sold_qty: Decimal::ZERO, sold_notional: Decimal::ZERO, source: src.source.clone(), fut });
             rest_qty = sub(&rest_qty, &piece).normalize(); rest_cost = r8(sub(&rest_cost, &c)); rest_notional = r8(sub(&rest_notional, &nn));
             ids.push(id);
         }
@@ -655,12 +659,42 @@ impl Engine {
         let hits: Vec<(u64, &'static str)> = self.positions.iter().filter(|p| p.product == product).filter_map(|p| {
             if p.fut.is_some() { futures::fut_hit(p, last).map(|w| (p.id, w)) }
             else if p.sl.map(|sl| last <= sl).unwrap_or(false) { Some((p.id, "sl")) }
-            else if p.tp.map(|tp| last >= tp).unwrap_or(false) { Some((p.id, "tp")) }
+            else if p.tp.map(|tp| last > tp).unwrap_or(false) { Some((p.id, "tp")) }
             else { None }
         }).collect();
         let mut n = 0;
-        for (id, why) in hits { if self.close_position_book(id, base_increment, quote_increment, asks, bids, now_ms, why).is_ok() { n += 1; } }
+        for (id, why) in hits {
+            // spot take-profit (owner 2026-12-03): a resting limit sell at the TP price — trades printed above it, so it
+            // fills there as maker; at market it paid the taker fee and, through a wide spread, sold below the entry
+            let tp_at = if why == "tp" { self.positions.iter().find(|p| p.id == id && !p.is_short()).and_then(|p| p.tp) } else { None };
+            let done = match tp_at {
+                Some(tp) => self.close_position_limit(id, tp, base_increment, quote_increment, now_ms).is_ok(),
+                None => self.close_position_book(id, base_increment, quote_increment, asks, bids, now_ms, why).is_ok(),
+            };
+            if done { n += 1; }
+        }
         n
+    }
+
+    /// Close a long position with a limit sell at `price` that fills at once as maker (the take-profit: trades
+    /// already printed through that price).
+    fn close_position_limit(&mut self, id: u64, price: Decimal, base_increment: Decimal, quote_increment: Decimal, now_ms: i64) -> Result<u64, Reject> {
+        let p = self.positions.iter().find(|p| p.id == id).ok_or(Reject::UnknownPosition)?;
+        let mut req = OrderRequest::new(&p.product.clone(), OrderSide::Sell, OrderKind::Limit(price), p.qty, base_increment, quote_increment);
+        req.position = Some(id);
+        req.reason = "tp".to_string();
+        let oid = self.place(&req, &[], &[], now_ms)?;
+        if let Some(i) = self.open.iter().position(|o| o.id == oid) {
+            let mut o = self.open[i].clone();
+            let q = o.remaining();
+            self.apply_fill(&mut o, price, q, Liquidity::Maker, now_ms);
+            self.note(now_ms, "filled", &o.product.clone(), format!("#{} {} {q} @ {price}", o.id, o.side.as_str()));
+            o.status = Status::Filled;
+            self.open.remove(i);
+            self.close(o);
+            self.version += 1;
+        }
+        Ok(oid)
     }
 
     /// A public trade printed on the venue: resting limit orders of that product may fill (maker).
@@ -756,7 +790,7 @@ impl Engine {
                 opened = true;
                 let id = self.next_pos;
                 self.next_pos += 1;
-                self.positions.push(Position { id, product: o.product.clone(), qty: Decimal::ZERO, cost: Decimal::ZERO, notional: Decimal::ZERO, opened_ms: ts, tp: None, sl: None, realized: Decimal::ZERO, source: src.clone(), fut: None });
+                self.positions.push(Position { id, product: o.product.clone(), qty: Decimal::ZERO, cost: Decimal::ZERO, notional: Decimal::ZERO, opened_ms: ts, tp: None, sl: None, realized: Decimal::ZERO, sold_qty: Decimal::ZERO, sold_notional: Decimal::ZERO, source: src.clone(), fut: None });
                 self.positions.len() - 1
             }
         };
@@ -797,14 +831,16 @@ impl Engine {
             let notional_out = share(&p.notional, &p.qty);
             let proceeds = share(&net, &q);
             let entry = p.entry().unwrap_or(Decimal::ZERO);
+            p.sold_qty = add(&p.sold_qty, &take).normalize();
+            p.sold_notional = r8(add(&p.sold_notional, &share(&notional, &q)));
             p.realized = r8(add(&p.realized, &sub(&proceeds, &cost_out)));
             p.qty = sub(&p.qty, &take).normalize();
             p.cost = r8(sub(&p.cost, &cost_out));
             p.notional = r8(sub(&p.notional, &notional_out));
             left = sub(&left, &take);
             if p.qty.is_zero() {
-                let exit = notional.div(&q, 8, Rounding::HalfEven).unwrap_or(Decimal::ZERO).normalize();
-                let qty_total = add(&take, &Decimal::ZERO);
+                let qty_total = p.sold_qty;
+                let exit = p.sold_notional.div(&qty_total, 8, Rounding::HalfEven).unwrap_or(Decimal::ZERO).normalize();
                 done.push(ClosedPosition { id: p.id, product: p.product.clone(), qty: qty_total, entry, exit, realized: p.realized, opened_ms: p.opened_ms, closed_ms: ts, reason: o.reason.clone(), source: p.source.clone(), short: false });
                 emptied.push(i);
             }

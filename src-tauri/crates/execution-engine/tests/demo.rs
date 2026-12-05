@@ -475,3 +475,41 @@ fn a_resting_orders_tp_and_sl_can_be_changed_before_it_fills() {
     assert_eq!(e.set_order_tp_sl(id, None, Some(Some(d("0")))), Err(Reject::BadPrice));
     assert_eq!(e.set_order_tp_sl(999, None, None), Err(Reject::UnknownOrder));
 }
+
+#[test]
+fn take_profit_fills_at_its_price_as_maker_even_through_a_wide_spread() {
+    // owner 2026-12-03: TP closed at market paid the taker fee and, with bids far below, sold under the entry
+    let mut e = demo();
+    let (a, b) = book();
+    let mut r = req(OrderSide::Buy, OrderKind::Market, "1");
+    r.tp_pct = Some(d("0.03"));
+    e.place(&r, &a, &b, 1).unwrap();
+    let p = e.positions()[0].clone();
+    let entry = p.entry().unwrap();
+    let tp = p.tp.unwrap();
+    let inc = (d("0.00000001"), d("0.01"));
+    // a trade exactly at the TP leaves it in the queue; one above it fills it
+    assert_eq!(e.check_triggers("BTC-USD", tp, inc.0, inc.1, &lv(&[("90", "5")]), 2), 0);
+    assert_eq!(e.check_triggers("BTC-USD", d("200"), inc.0, inc.1, &lv(&[("90", "5")]), 3), 1);
+    assert!(e.positions().is_empty());
+    let c = e.closed_positions().last().unwrap().clone();
+    assert_eq!((c.reason.as_str(), c.exit), ("tp", tp));
+    assert!(c.realized > d("0"), "TP above the entry {entry} must not lose");
+    let f = e.fills().last().unwrap();
+    assert_eq!((f.price, f.liquidity), (tp, Liquidity::Maker));
+}
+
+#[test]
+fn a_position_closed_in_several_fills_is_reported_whole_with_its_average_exit() {
+    // owner 2026-12-02: the record of a stop that walked the book showed only its last piece («1 coin for $0.35»)
+    let mut e = demo();
+    let (a, b) = book();
+    let mut r = req(OrderSide::Buy, OrderKind::Market, "3");
+    r.sl_pct = Some(d("0.01"));
+    e.place(&r, &a, &b, 1).unwrap();
+    let inc = (d("0.00000001"), d("0.01"));
+    let bids = lv(&[("99", "1"), ("98", "1"), ("97", "5")]);
+    assert_eq!(e.check_triggers("BTC-USD", d("98"), inc.0, inc.1, &bids, 2), 1);
+    let c = e.closed_positions().last().unwrap().clone();
+    assert_eq!((c.qty, c.exit, c.reason.as_str()), (d("3"), d("98"), "sl"));
+}

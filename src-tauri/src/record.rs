@@ -28,12 +28,16 @@ pub struct RecState {
     /// Pairs passing the market-analysis filters (the scanner's watched pairs) are recorded too — history the AI
     /// studies (owner 2026-11-25: «сохранение графиков тиковых, чтобы модель могла обучатся»).
     filters_on: AtomicBool,
+    /// Pairs the tick strategies watch and pairs with demo orders or positions (refreshed every few seconds): always
+    /// recorded, so the tick chart shows the history around the entries (owner 2026-12-03 «не вижу всю историю тиков,
+    /// на входящие монеты хочу посмотреть где были входы»).
+    traded: Mutex<(i64, BTreeSet<String>)>,
 }
 
 impl RecState {
     pub fn new(app: &AppHandle) -> RecState {
         let rec = crate::venue::dir(app).map(|d| TradeRecorder::new(d.join("recordings")));
-        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0), fav_on: AtomicBool::new(true), fav: Mutex::new(BTreeSet::new()), filters_on: AtomicBool::new(false) }
+        RecState { rec: Mutex::new(rec), on: AtomicBool::new(false), samplers: Mutex::new(HashMap::new()), keep_days: AtomicU32::new(30), last_prune: AtomicI64::new(0), fav_on: AtomicBool::new(true), fav: Mutex::new(BTreeSet::new()), filters_on: AtomicBool::new(false), traded: Mutex::new((0, BTreeSet::new())) }
     }
 }
 
@@ -52,8 +56,22 @@ pub fn scan_trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
 pub fn trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
     let Some(st) = app.try_state::<RecState>() else { return };
     if trades.is_empty() { return; }
-    if !st.on.load(Ordering::Relaxed) && !is_fav(&st, product) { return; }
+    if !st.on.load(Ordering::Relaxed) && !is_fav(&st, product) && !is_traded(app, &st, product) { return; }
     write(&st, product, trades);
+}
+
+/// Does a strategy watch the pair, or is there a demo order or position on it?
+fn is_traded(app: &AppHandle, st: &RecState, product: &str) -> bool {
+    let now = crate::feed::now_ms();
+    let stale = st.traded.lock().map(|g| now - g.0 > 5_000).unwrap_or(false);
+    if stale {
+        let mut set: BTreeSet<String> = crate::ticks::pairs(app).into_iter().collect();
+        if let Some(d) = app.try_state::<crate::demo::DemoState>() {
+            if let Ok(e) = d.engine.lock() { set.extend(e.active_products()); }
+        }
+        if let Ok(mut g) = st.traded.lock() { *g = (now, set); }
+    }
+    st.traded.lock().map(|g| g.1.contains(product)).unwrap_or(false)
 }
 
 fn write(st: &RecState, product: &str, trades: &[TradeEvent]) {
