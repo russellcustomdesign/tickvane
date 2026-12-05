@@ -18,7 +18,8 @@ const MAXW = ["1m", "15m", "1h", "4h"] as const;
 
 export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZone }: Props) {
   const { t, locale } = useI18n();
-  const [quote, setQuoteState] = useState<ScanMarket>(venue === "kraken" && (lastQuote === "USDC" || lastQuote === "FUT") ? "USD" : lastQuote);
+  // owner 2026-12-05: only USD pairs (no USDC tab on any exchange)
+  const [quote, setQuoteState] = useState<ScanMarket>(lastQuote === "USDC" || (venue === "kraken" && lastQuote === "FUT") ? "USD" : lastQuote);
   const [data, setData] = useState<ScanTable | null>(null);
   const [err, setErr] = useState("");
   const [name, setName] = useState("");
@@ -112,7 +113,7 @@ export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZo
               {(["USD", "MARGIN"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "MARGIN" ? t("scan.margin_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "MARGIN" ? t("scan.m.margin") : t("scan.m.spot")}</button>)}
               <button type="button" className="ghost small q-PERP" disabled title={t("scan.later_hint")}>{t("scan.m.perps")}</button>
               <button type="button" className="ghost small q-KFUT" disabled title={t("scan.later_hint")}>{t("scan.m.futures")}</button>
-            </> : (["USD", "USDC", "FUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "FUT" ? t("scan.fut_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "FUT" ? t("scan.m.futures") : `${t("scan.m.spot")} ${q}`}</button>)}
+            </> : (["USD", "FUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "FUT" ? t("scan.fut_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "FUT" ? t("scan.m.futures") : `${t("scan.m.spot")} ${q}`}</button>)}
           </span>
           <input className="scan-name" name="scan-name" placeholder={t("scan.filter")} value={name} onChange={(e) => setName(e.target.value)} />
           <label className="small muted">{t("scan.min_vol")}<input className="scan-vol" name="scan-vol" inputMode="decimal" value={minVol} placeholder="0" onChange={(e) => setMinVol(e.target.value)} /></label>

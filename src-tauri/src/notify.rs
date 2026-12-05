@@ -99,7 +99,9 @@ pub fn send(app: &AppHandle, key: &str, title: &str, body: &str) {
         g.last.insert(key.to_string(), now);
         g.last.retain(|_, t| now - *t < 86_400_000);
     }
-    let (app2, title, body) = (app.clone(), title.to_string(), body.to_string());
+    // which exchange window sent it (owner 2026-12-05): «[Kraken Pro] …», «[Coinbase Advanced] …»
+    let title = match crate::venue::id() { Some(_) => format!("[{}] {title}", crate::venue::name()), None => title.to_string() };
+    let (app2, body) = (app.clone(), body.to_string());
     tauri::async_runtime::spawn(async move {
         let mut err = String::new();
         if c.toast { if let Err(e) = toast(&title, &body) { err = format!("toast: {e}"); } }

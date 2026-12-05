@@ -100,7 +100,8 @@ export function TickEditor({ docs, saved, others, filters = [], onChange, onMeta
       input = (
         <select id={id} name={id} value={v === undefined ? "" : String(v)} onChange={(e) => onChange(p.key, e.target.value)}>
           {v === undefined && <option value="">…</option>}
-          {p.opts?.map((o) => <option key={o} value={o}>{t(`tick.c.${p.key}.${o}`)}</option>)}
+          {/* owner 2026-12-05: trade only USD pairs — «все пары USDC» is not offered (a strategy that has it keeps it) */}
+          {p.opts?.filter((o) => !(p.key === "pairs" && o === "usdc" && v !== "usdc")).map((o) => <option key={o} value={o}>{t(`tick.c.${p.key}.${o}`)}</option>)}
         </select>
       );
     } else if (p.key === "pairs_filter") {

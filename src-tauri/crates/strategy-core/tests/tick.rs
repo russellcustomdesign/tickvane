@@ -556,10 +556,10 @@ fn the_ai_preset_bundle_loads_completely() {
         }
     }
     assert_eq!(regimes.values().copied().collect::<Vec<_>>(), vec![95, 73, 95]);
-    // small coins: $200 K – 5 M a day; the others of the three types from $5 M
+    // small coins: $200 K – 5 M a day; the others from $100 K (v4.1: the $5 M floor went)
     let vol = |id: &str| parsed.iter().find(|f| f.id == id).unwrap().conds.iter().filter(|c| c.field == "vol24").map(|c| (c.gt, c.value)).collect::<Vec<_>>();
     assert_eq!(vol("ai-low-pat-14"), vec![(true, 200_000.0), (false, 5_000_000.0)]);
-    assert_eq!(vol("ai-pat-14"), vec![(true, 5_000_000.0)]);
+    assert_eq!(vol("ai-pat-14"), vec![(true, 100_000.0)]);
     assert_eq!(vol("ai-zone-04"), vec![(true, 100_000.0)]);
     for f in &parsed { assert!(!f.conds.is_empty(), "{}: conditions dropped", f.id); }
     // a short's own filter is the long one turned over

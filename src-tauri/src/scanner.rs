@@ -573,14 +573,22 @@ pub async fn run(app: AppHandle) {
         let one = candles(&client, &id, rest::Granularity::OneMinute, 300, m).await; tokio::time::sleep(pause).await;
         // 200 × 15 m and 300 × 1 h (→ 75 × 4 h): enough for the pattern zones (one request each, as before)
         let q15 = candles(&client, &id, rest::Granularity::FifteenMinute, 200, m).await; tokio::time::sleep(pause).await;
-        let h1 = candles(&client, &id, rest::Granularity::OneHour, 300, m).await; tokio::time::sleep(pause).await;
-        let d1 = candles(&client, &id, rest::Granularity::OneDay, 40, m).await; tokio::time::sleep(pause).await;
+        // Kraken (owner 2026-12-05 «загрузка на 25 % быстрее»): 720 × 1 h in one request (30 days) give the daily
+        // candles too, so 3 requests a pair instead of 4 (Kraken allows about one a second)
+        let kr = crate::md::kraken();
+        let h1 = candles(&client, &id, rest::Granularity::OneHour, if kr { 720 } else { 300 }, m).await; tokio::time::sleep(pause).await;
+        let d1 = if kr { h1.as_ref().map(|h| aggregate(h, 3_600_000, 24, false)) } else {
+            let d = candles(&client, &id, rest::Granularity::OneDay, 40, m).await; tokio::time::sleep(pause).await; d
+        };
         let Ok(mut g) = st.inner.lock() else { continue };
         if !g.ids.contains(&id) { continue; }
         let s = g.series.entry(id.clone()).or_default();
         if let Some(one) = &one { s.seed(0, one); s.seed(1, &aggregate(one, 60_000, 5, false)); }
         if let Some(q) = &q15 { s.seed(2, q); }
-        if let Some(h) = &h1 { s.seed(3, h); s.seed(4, &aggregate(h, 3_600_000, 4, false)); }
+        if let Some(h) = &h1 {
+            let h = if h.len() > 300 { &h[h.len() - 300..] } else { &h[..] };
+            s.seed(3, h); s.seed(4, &aggregate(h, 3_600_000, 4, false));
+        }
         if let Some(d) = &d1 { s.seed(5, d); }
         // a pair that failed is tried again in a minute
         let at = if one.is_some() { now_ms() } else { now_ms() - RESEED_MS + 60_000 };

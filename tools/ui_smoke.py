@@ -472,9 +472,8 @@ with sync_playwright() as p:
         pg.click(".topbar .market-open"); pg.wait_for_selector(".scan-table tbody tr", timeout=2000)
         mk_ok = pg.locator(".scan-table tbody tr").count() == 3 and "short | -49°" in pg.locator(".scan-table tbody tr >> nth=0").inner_text()
         if screens: pg.screenshot(path=f"{screens}/market-analysis-{loc}.png")
-        pg.click(".market-analysis .q-USDC"); pg.wait_for_timeout(300)
-        mk_ok = mk_ok and "ETH-USDC" in pg.locator(".scan-table").inner_text()
-        pg.click(".market-analysis .q-USD"); pg.wait_for_timeout(300)
+        # owner 2026-12-05: only USD pairs, no USDC tab
+        mk_ok = mk_ok and pg.locator(".market-analysis .q-USDC").count() == 0
         # a filter: 24h volume above 500m → only BTC passes; then back to all pairs
         pg.select_option(".market-analysis select[name=scan-filter]", "+"); pg.wait_for_timeout(100)
         pg.fill(".scan-filter-editor .scan-cond-v", "500m")
