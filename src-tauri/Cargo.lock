@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "crypto-terminal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adapter-coinbase-public",
  "adapter-kraken-public",

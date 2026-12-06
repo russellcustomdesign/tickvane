@@ -6,7 +6,7 @@ picker opens and filters, the price-step selector calls the backend, and no visi
 has clipped text (scrollWidth > clientWidth). Needs esbuild and Playwright with Chrome (sandbox tooling).
 Usage: python tools/ui_smoke.py [--screens out_dir]
 """
-import sys, http.server, json, os, shutil, socketserver, subprocess, sys, tempfile, threading
+import re, sys, http.server, json, os, shutil, socketserver, subprocess, sys, tempfile, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOCK = os.path.join(ROOT, "tools", "ui-mock")
@@ -628,6 +628,13 @@ with sync_playwright() as p:
         # reports: no tab in the strategies window any more; their own window next to «Анализ рынка»
         tick_ok = tick_ok and pg.locator(".modal.strategies .strat-tabs button").count() == 4
         pg.locator(".modal.strategies .modal-head button", has_text="×").click(); pg.wait_for_timeout(50)
+        # «Новости» (2026-12-05): USD events only by default (2 of 3), one estimated, «Оценить» fills the other
+        pg.click(".news-open"); pg.wait_for_selector(".news-window .news-row", timeout=2000)
+        tick_ok = tick_ok and pg.locator(".news-window .news-row").count() == 2 and pg.locator(".news-window .news-est").count() == 1
+        pg.locator(".news-window .news-row >> nth=1").locator("button", has_text=re.compile(".")).last.click(); pg.wait_for_timeout(150)
+        tick_ok = tick_ok and pg.locator(".news-window .news-est").count() == 2
+        if screens: pg.screenshot(path=f"{screens}/news-{loc}.png")
+        pg.locator(".news-window .modal-head button", has_text="×").click(); pg.wait_for_timeout(50)
         pg.click(".reports-open"); pg.wait_for_selector(".reports-window .deals-table tbody tr", timeout=2000)
         # «Сделки»: every closed trade (strategy and manual), sort by a column, filter, delete what the filter shows
         rep_ok = pg.locator(".deals-table tbody tr").count() == 2

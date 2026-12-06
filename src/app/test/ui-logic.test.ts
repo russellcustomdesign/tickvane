@@ -656,6 +656,13 @@ test("strategy tree: the AI set goes into folders by market regime and horizon",
   assert.ok(!l.folders.some((f) => f.parent === root.id && f.name === "ИИ — скальп 1–15м"), "the old empty horizon folder is gone");
   // a second run reuses the folders
   assert.equal(T.aiFolders(l, names).folders.length, l.folders.length);
+  // Kraken copies (2026-12-06): margin / perp top folders, longs and shorts inside
+  const l2 = T.aiFolders(T.normLayout(l, [...ids, "ai-sh-zone-01-mg", "ai-up-zone-01-pf"]), { ...names, "ai-sh-zone-01-mg": "[маржа] ИИ ↓ шорт (скальп 1–15м): Зона 01", "ai-up-zone-01-pf": "[перп] ИИ ↑ (скальп 1–15м): Зона 01" });
+  const f2 = (n: string, parent: string) => l2.folders.find((f) => f.name === n && f.parent === parent)!;
+  const mg = f2("ИИ маржа (Kraken)", T.ROOT), pf = f2("ИИ перпы — фьючерсы (Kraken)", T.ROOT);
+  assert.equal(l2.items["ai-sh-zone-01-mg"].folder, f2("ИИ — скальп 1–15м", f2("↓ Шорты — рынок падает", mg.id).id).id);
+  assert.equal(l2.items["ai-up-zone-01-pf"].folder, f2("ИИ — скальп 1–15м", f2("↑ Лонги — рынок растёт", pf.id).id).id);
+  assert.equal(l2.items["ai-sh-zone-01"].folder, l.items["ai-sh-zone-01"].folder, "spot ones stay in «ИИ тест»");
 });
 
 test("reports: every trade's values, filters, sorting and totals", async () => {

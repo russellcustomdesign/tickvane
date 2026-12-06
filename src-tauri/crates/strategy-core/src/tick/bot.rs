@@ -26,7 +26,7 @@ pub enum Cmd {
 pub struct OrderView { pub id: u64, pub price: f64, pub placed: i64 }
 /// The strategy's own open position on this pair.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PosView { pub id: u64, pub entry: f64, pub opened: i64, pub tp: Option<f64>, pub sl: Option<f64> }
+pub struct PosView { pub id: u64, pub entry: f64, pub opened: i64, pub tp: Option<f64>, pub sl: Option<f64>, pub short: bool }
 
 /// What the bot gets from outside on each step.
 #[derive(Clone, Copy, Default)]
@@ -149,31 +149,33 @@ impl Bot {
         for p in positions {
             if !self.seen_pos.contains(&p.id) { self.seen_pos.push(p.id); self.last_fill = now; }
             let Some(px) = last else { continue };
+            // short (margin / perp): the best price is the lowest; `peak` is the best price either way
+            let dir = if p.short { -1.0 } else { 1.0 };
             let peak = self.peaks.entry(p.id).or_insert(p.entry);
-            *peak = peak.max(px);
+            *peak = if p.short { peak.min(px) } else { peak.max(px) };
             let peak = *peak;
             if s.num("time_stop_s") > 0.0 && now - p.opened >= (s.num("time_stop_s") * 1000.0) as i64 { out.push(Cmd::Close { pos: p.id, why: "time_stop" }); continue; }
             let mut tp = p.tp;
             let mut sl = p.sl;
             let tr = s.num("trailing_pct");
-            if tr > 0.0 && peak >= p.entry * (1.0 + s.num("trailing_from") / 100.0) {
-                let want = peak * (1.0 - tr / 100.0);
-                if sl.map(|x| want > x * 1.000_001).unwrap_or(true) { sl = Some(want); }
+            if tr > 0.0 && (peak - p.entry * (1.0 + dir * s.num("trailing_from") / 100.0)) * dir >= 0.0 {
+                let want = peak * (1.0 - dir * tr / 100.0);
+                if sl.map(|x| (want - x * (1.0 + dir * 0.000_001)) * dir > 0.0).unwrap_or(true) { sl = Some(want); }
             }
             let step = s.num("price_down_s");
             if step > 0.0 && tp.is_some() {
                 let k = ((now - p.opened) as f64 / (step * 1000.0)).floor() as u32;
                 let done = self.lowered.entry(p.id).or_insert(0);
                 if k > *done {
-                    let floor = p.entry * (1.0 + s.num("price_down_min") / 100.0);
-                    let lowered = tp.unwrap() - p.entry * s.num("price_down_pct") / 100.0 * (k - *done) as f64;
-                    tp = Some(lowered.max(floor).max(f64::MIN_POSITIVE));
+                    let floor = p.entry * (1.0 + dir * s.num("price_down_min") / 100.0);
+                    let lowered = tp.unwrap() - dir * p.entry * s.num("price_down_pct") / 100.0 * (k - *done) as f64;
+                    tp = Some(if p.short { lowered.min(floor) } else { lowered.max(floor) }.max(f64::MIN_POSITIVE));
                     *done = k;
                 }
             }
             if s.ty == "pump" && s.num("pump_move_timer_s") > 0.0 && now - p.opened >= (s.num("pump_move_timer_s") * 1000.0) as i64 && !self.moved.get(&p.id).copied().unwrap_or(false) {
                 self.moved.insert(p.id, true);
-                if peak > p.entry { tp = Some(p.entry + (peak - p.entry) * s.num("pump_move_pct") / 100.0); }
+                if (peak - p.entry) * dir > 0.0 { tp = Some(p.entry + (peak - p.entry) * s.num("pump_move_pct") / 100.0); }
             }
             if tp != p.tp || sl != p.sl { out.push(Cmd::SetExit { pos: p.id, tp, sl }); }
         }

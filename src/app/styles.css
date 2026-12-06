@@ -655,3 +655,24 @@ button.manual-off:hover { color: var(--text); }
 .demo-fees { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; }
 .demo-fees input { width: 6em; }
 .demo-fees select { min-width: 22em; }
+
+/* «Новости» (owner 2026-12-05): economic calendar with the AI's long / short estimate */
+.modal.news-window { width: min(1100px, calc(100vw - 24px)); height: calc(100vh - 24px); display: flex; flex-direction: column; }
+.news-window .modal-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-start; }
+.news-window select { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); padding: 3px 6px; font: inherit; font-size: 12px; }
+.news-list { flex: 1; overflow: auto; }
+.news-day { font-size: 13px; margin: 12px 0 4px; text-transform: capitalize; }
+.news-window > p, .news-list { padding: 0 14px; }
+.news-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.news-table th:nth-child(1) { width: 110px; } .news-table th:nth-child(2) { width: 80px; }
+.news-table th:nth-child(4), .news-table th:nth-child(5) { width: 90px; } .news-table th:nth-child(6) { width: 330px; }
+.news-table th { text-align: left; color: var(--muted, #888); font-weight: normal; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.news-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.news-row.past { opacity: 0.55; }
+.news-imp.imp-high { color: var(--down); } .news-imp.imp-medium { color: var(--warn, #e0a030); } .news-imp.imp-low { color: var(--muted, #888); }
+.news-ai { min-width: 230px; }
+.news-est { display: inline-flex; align-items: center; gap: 6px; padding: 1px 4px; }
+.news-bar { display: inline-flex; width: 70px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.news-bar .up { background: var(--up); } .news-bar .down { background: var(--down); }
+.news-why { margin-top: 4px; max-width: 420px; }
+.news-next { margin: 2px 0 6px; }

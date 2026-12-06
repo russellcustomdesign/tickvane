@@ -78,6 +78,27 @@ struct Diag { cand: usize, pass: usize, sig: u32, ord: u32, last_sig: i64 }
 pub struct TickState { inner: Mutex<Inner> }
 
 fn f(d: &Decimal) -> f64 { d.to_string().parse().unwrap_or(0.0) }
+
+// ── margin and perpetuals (owner 2026-12-06, Kraken demo) ──
+// A strategy with «Рынок: маржа» trades its spot pair with leverage, long and short; «перп» takes the signal of the
+// spot pair and trades its Kraken perpetual (PF_…). Leverage 0 = the most allowed: the pair's margin leverage, 10× on
+// perpetuals. The order's size is the strategy's sum × the leverage (the sum is the collateral).
+/// Kraken perpetuals by their spot pair: (perp id, size step, price step).
+static PERPS: Mutex<BTreeMap<String, (String, Decimal, Decimal)>> = Mutex::new(BTreeMap::new());
+/// Kraken margin pairs and their leverage.
+static MARGIN: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+/// Leverage on perpetuals when the strategy asks for the most (Kraken's US perpetuals: up to 10×).
+pub const PERP_MAX_LEV: u32 = 10;
+
+fn perp_of(spot: &str) -> Option<(String, Decimal, Decimal)> { PERPS.lock().ok()?.get(spot).cloned() }
+fn margin_lev(spot: &str) -> Option<u32> { MARGIN.lock().ok()?.get(spot).copied() }
+/// The spot pair a strategy works on for an order / position product (a perpetual → its spot pair).
+fn spot_of(product: &str) -> String {
+    if !adapter_kraken_public::futures::is_futures(product) { return product.to_string(); }
+    PERPS.lock().ok().and_then(|m| m.iter().find(|(_, v)| v.0 == product).map(|(k, _)| k.clone())).unwrap_or_else(|| product.to_string())
+}
+/// Where a strategy's orders go: "spot", "margin" or "perp" (margin and perp only in the Kraken window).
+fn market_of(s: &TickStrategy) -> &str { if crate::md::kraken() { s.text("market") } else { "spot" } }
 fn dec(x: f64) -> Option<Decimal> { if x.is_finite() && x > 0.0 { Decimal::parse(&format!("{x:.10}")).ok() } else { None } }
 
 /// Spread of a book, % of the mid (None without both sides).
@@ -93,7 +114,7 @@ fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String], f
     if s.text("pairs") == "filter" {
         let mut out: Vec<String> = filters.get(s.text("pairs_filter")).cloned().unwrap_or_default();
         out.retain(|p| !black.contains(p) && !strategy_core::scan::is_stable(p));
-        return out;
+        return restrict(s, out);
     }
     // "usd" / "usdc": every online pair quoted in that currency
     let quote = match s.text("pairs") { "usd" => Some("-USD"), "usdc" => Some("-USDC"), _ => None };
@@ -105,6 +126,18 @@ fn pairs_of(s: &TickStrategy, products: &[(String, f64)], listings: &[String], f
     // never stablecoins (owner 2026-11-29): their price barely moves, a trade cannot pay its fees
     out.retain(|p| !black.contains(p) && !strategy_core::scan::is_stable(p));
     out.dedup();
+    restrict(s, out)
+}
+
+/// Margin strategies: only the margin pairs; perp strategies: only pairs with a perpetual; in the Coinbase window
+/// (no margin, no Kraken perpetuals) such strategies get no pairs.
+fn restrict(s: &TickStrategy, mut out: Vec<String>) -> Vec<String> {
+    match s.text("market") {
+        "margin" | "perp" if !crate::md::kraken() => out.clear(),
+        "margin" => out.retain(|p| margin_lev(p).is_some()),
+        "perp" => out.retain(|p| perp_of(p).is_some()),
+        _ => {}
+    }
     out
 }
 
@@ -305,6 +338,19 @@ pub async fn run(app: AppHandle) {
         // the product list: increments for orders, «all pairs», new listings (every minute)
         if now - last_products >= 60_000 {
             last_products = now;
+            if crate::md::kraken() {
+                if let Ok(mut m) = MARGIN.lock() { *m = crate::scanner::margin_pairs(&app); }
+                let want_perp = st.inner.lock().map(|g| g.enabled.iter().any(|s| s.text("market") == "perp")).unwrap_or(false);
+                let stale = PERPS.lock().map(|m| m.is_empty()).unwrap_or(true) || now % 600_000 < 60_000;
+                if want_perp && stale {
+                    if let Ok(list) = crate::md::products(client, Some("futures")).await {
+                        let map: BTreeMap<String, (String, Decimal, Decimal)> = list.into_iter()
+                            .filter(|p| adapter_kraken_public::futures::is_perp(&p.id) && !p.trading_disabled)
+                            .filter_map(|p| Some((format!("{}-{}", p.base, p.quote), (p.id.clone(), p.base_increment?, p.quote_increment?)))).collect();
+                        if !map.is_empty() { if let Ok(mut m) = PERPS.lock() { *m = map; } }
+                    }
+                }
+            }
             if let Some(ps) = products(client).await {
                 if let Some(d) = app.try_state::<DemoState>() { for (id, _, bi, qi) in &ps { d.set_incs(id, *bi, *qi); } }
                 if let Ok(mut g) = st.inner.lock() {
@@ -333,8 +379,8 @@ pub async fn run(app: AppHandle) {
             let mut gates: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             for (id, c, saved, cand) in &gated { gates.insert(id.clone(), crate::scanner::gate(&app, c, saved, cand).into_iter().collect()); }
             let busy: BTreeSet<(String, String)> = app.try_state::<DemoState>().and_then(|d| d.engine.lock().ok().map(|e| {
-                e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:")).map(|o| (o.reason[9..].split(' ').next().unwrap_or("").to_string(), o.product.clone()))
-                    .chain(e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| (p.source[9..].to_string(), p.product.clone()))).collect()
+                e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:")).map(|o| (o.reason[9..].split(' ').next().unwrap_or("").to_string(), spot_of(&o.product)))
+                    .chain(e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| (p.source[9..].to_string(), spot_of(&p.product)))).collect()
             })).unwrap_or_default();
             // only strategies on filters need it (other pair lists do not change with the market)
             let busy = if keys.is_empty() && gated.is_empty() { BTreeSet::new() } else { busy };
@@ -380,10 +426,12 @@ pub async fn run(app: AppHandle) {
                 // the zone strategies' reward / risk check counts the account's fees now
                 strategy_core::tick::detect::set_fees(f(&e.fees.maker) * 100.0, f(&e.fees.taker) * 100.0);
                 (
-                e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:") && o.side == OrderSide::Buy)
-                    .filter_map(|o| match o.kind { OrderKind::Limit(p) => Some((o.reason[9..].to_string(), o.product.clone(), OrderView { id: o.id, price: f(&p), placed: o.created_ms })), _ => None }).collect(),
+                // entry orders: spot buys, margin / perp longs and shorts (the strategy closes positions at market, never by order)
+                e.open_orders().iter().filter(|o| o.reason.starts_with("strategy:") && (o.side == OrderSide::Buy || o.fut.is_some()))
+                    .filter_map(|o| match o.kind { OrderKind::Limit(p) => Some((o.reason[9..].to_string(), spot_of(&o.product), OrderView { id: o.id, price: f(&p), placed: o.created_ms })), _ => None }).collect(),
+                // a perpetual's prices differ from the spot pair's by the basis (a few hundredths of a %): the bot gets them as they are
                 e.positions().iter().filter(|p| p.source.starts_with("strategy:"))
-                    .map(|p| (p.source[9..].to_string(), p.product.clone(), PosView { id: p.id, entry: p.entry().map(|x| f(&x)).unwrap_or(0.0), opened: p.opened_ms, tp: p.tp.map(|x| f(&x)), sl: p.sl.map(|x| f(&x)) })).collect(),
+                    .map(|p| (p.source[9..].to_string(), spot_of(&p.product), PosView { id: p.id, entry: p.entry().map(|x| f(&x)).unwrap_or(0.0), opened: p.opened_ms, tp: p.tp.map(|x| f(&x)), sl: p.sl.map(|x| f(&x)), short: p.is_short() })).collect(),
                 e.loss_blocked(now), e.day_results(now))
             }
             Err(_) => continue,
@@ -396,8 +444,8 @@ pub async fn run(app: AppHandle) {
         let (fresh_closed, open_now, from): (Vec<(u64, String, String, i64, i64, f64)>, Vec<(u64, String, String, i64)>, i64) = match demo.engine.lock() {
             Ok(e) => {
                 (e.closed_positions().iter().filter(|c| c.id > seen && c.source.starts_with("strategy:"))
-                    .map(|c| (c.id, c.source[9..].to_string(), c.product.clone(), c.opened_ms, c.closed_ms, f(&c.realized))).collect(),
-                 e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| (p.id, p.source[9..].to_string(), p.product.clone(), p.opened_ms)).collect(),
+                    .map(|c| (c.id, c.source[9..].to_string(), spot_of(&c.product), c.opened_ms, c.closed_ms, f(&c.realized))).collect(),
+                 e.positions().iter().filter(|p| p.source.starts_with("strategy:")).map(|p| (p.id, p.source[9..].to_string(), spot_of(&p.product), p.opened_ms)).collect(),
                  e.day_start(now))
             }
             Err(_) => continue,
@@ -520,7 +568,7 @@ pub async fn run(app: AppHandle) {
                 let coin_block = limits.coin_block(now, last_loss.get(&key).copied(), coin_open.get(&slot.product).copied().unwrap_or(0), coin_trades.get(&key).copied().unwrap_or(0));
                 let held = blocked;
                 let blocked = blocked || coin_block.is_some();
-                let env = Env { ctx: Ctx { btc: btc.as_ref(), now, zones: zones.get(&slot.product) }, blocked, can_short: false, active_total: total, external: ext.as_ref(), loss_today: (-day).max(0.0), loss_streak: streak, limits, gate_out };
+                let env = Env { ctx: Ctx { btc: btc.as_ref(), now, zones: zones.get(&slot.product) }, blocked, can_short: market_of(&slot.s) != "spot", active_total: total, external: ext.as_ref(), loss_today: (-day).max(0.0), loss_streak: streak, limits, gate_out };
                 let cmds = slot.bot.step(&slot.s, m, &env, &ords, &poss);
                 if let Some(r) = coin_block.filter(|_| !held && slot.bot.waiting_for == "blocked") { slot.bot.waiting_for = r; }
                 for c in cmds {
@@ -539,6 +587,13 @@ pub async fn run(app: AppHandle) {
             for id in sigs { let d = g.diag.entry(id).or_default(); d.sig += 1; d.last_sig = now; }
         };
 
+        // margin / perp strategies: their market and leverage, and the spot pairs' last prices (a perp limit price
+        // keeps the same distance from the market as the spot one)
+        #[allow(clippy::type_complexity)]
+        let (meta, lasts): (BTreeMap<String, (String, f64)>, BTreeMap<String, f64>) = st.inner.lock().map(|g| (
+            g.enabled.iter().map(|s| (s.id.clone(), (market_of(s).to_string(), s.num("leverage")))).collect(),
+            todo.iter().filter_map(|t| Some((t.1.clone(), g.markets.get(&t.1)?.last()?))).collect(),
+        )).unwrap_or_default();
         // carry out the commands on the demo account
         for (id, product, name, c) in todo {
             let src = format!("strategy:{id}");
@@ -547,6 +602,52 @@ pub async fn run(app: AppHandle) {
             let window = window_book(&app, &product);
             let empty: Vec<(Decimal, Decimal)> = vec![];
             match c {
+                Cmd::Buy { market, price, usd, tp, sl, short, note } if meta.get(&id).is_some_and(|m| m.0 != "spot") => {
+                    let (mk, lev_want) = meta.get(&id).cloned().unwrap_or_default();
+                    let (exec, ebi, eqi, max_lev) = if mk == "margin" {
+                        let Some(l) = margin_lev(&product) else { continue };
+                        (product.clone(), bi, qi, l)
+                    } else {
+                        let Some((pid, b, q)) = perp_of(&product) else { continue };
+                        (pid, b, q, PERP_MAX_LEV)
+                    };
+                    let lev = if lev_want >= 1.0 { (lev_want as u32).min(max_lev) } else { max_lev }.max(1);
+                    let Some((asks, bids)) = crate::runtime::book(&app, &exec, Some(client)).await else { continue };
+                    if max_spread > 0.0 {
+                        if let Some(x) = spread_of(&asks, &bids).filter(|x| *x > max_spread) {
+                            if let Ok(mut e) = demo.engine.lock() { e.log_note(now, "skip", &exec, format!("{label}: спред {x:.2} % > {max_spread} % — вход пропущен")); }
+                            continue;
+                        }
+                    }
+                    // the entry price on the traded book: market — the far side; limit — the strategy's distance from the
+                    // spot price, put on the traded book's mid
+                    let mid = match (asks.first(), bids.first()) { (Some(a), Some(b)) => (f(&a.0) + f(&b.0)) / 2.0, _ => continue };
+                    let spot = lasts.get(&product).copied().unwrap_or(mid);
+                    let px = if market { if short { bids.first().map(|l| l.0) } else { asks.first().map(|l| l.0) } }
+                        else { dec(mid * price / spot).and_then(|p| p.quantize(&eqi, if short { Rounding::Ceiling } else { Rounding::Floor }).ok()) };
+                    let Some(px) = px.filter(|p| *p > Decimal::ZERO) else { continue };
+                    let Some(size) = dec(usd * lev as f64).and_then(|q| q.div(&px, 18, Rounding::Floor).ok()).and_then(|q| q.quantize(&ebi, Rounding::Floor).ok()).filter(|s| *s > Decimal::ZERO) else { continue };
+                    let dir = if short { -1.0 } else { 1.0 };
+                    let mut req = OrderRequest::new(&exec, if short { OrderSide::Sell } else { OrderSide::Buy }, if market { OrderKind::Market } else { OrderKind::Limit(px) }, size, ebi, eqi);
+                    // TP / SL as distances from the strategy's own price (they carry over to the perpetual's price)
+                    req.tp_pct = tp.map(|t| (t / price - 1.0) * dir).filter(|x| *x > 0.0).and_then(|x| Decimal::parse(&format!("{x:.6}")).ok());
+                    req.sl_pct = sl.map(|s| (1.0 - s / price) * dir).filter(|x| *x > 0.0 && *x < 1.0).and_then(|x| Decimal::parse(&format!("{x:.6}")).ok());
+                    req.fut = Some(execution_engine::FutTerms { lev, contract: Decimal::parse("1").unwrap_or(Decimal::ZERO) });
+                    req.reason = src.clone();
+                    if let Ok(mut e) = demo.engine.lock() {
+                        e.set_clock(now);
+                        match e.place(&req, &asks, &bids, now) {
+                            Ok(_) => {
+                                placed.push(id.clone());
+                                let side = if short { "шорт" } else { "лонг" };
+                                e.log_note(now, "detect", &exec, format!("{label}: {} {side} {lev}× · {note}", if mk == "margin" { "маржа" } else { "перп" }));
+                                crate::reports::remember(&app, &id, &exec, &note, now);
+                            }
+                            Err(r) => e.log_note(now, "skip", &exec, format!("{label}: вход не принят ({r:?})")),
+                        }
+                        demo.save(&mut e);
+                    };
+                }
                 Cmd::Buy { market, price, usd, tp, sl, short, note } => {
                     if short { continue; }
                     let (asks, bids) = if market { match crate::runtime::book(&app, &product, Some(client)).await { Some(b) => b, None => continue } } else { window.clone().unwrap_or((empty.clone(), empty.clone())) };
@@ -578,6 +679,16 @@ pub async fn run(app: AppHandle) {
                     };
                 }
                 Cmd::Move { order, price } => {
+                    // a perpetual's order keeps its distance from the spot price
+                    let exec = demo.engine.lock().ok().and_then(|e| e.open_orders().iter().find(|o| o.id == order).map(|o| o.product.clone())).unwrap_or_else(|| product.clone());
+                    if exec != product {
+                        let Some((pid, b, q)) = perp_of(&product) else { continue };
+                        let Some((asks, bids)) = crate::runtime::book(&app, &pid, Some(client)).await else { continue };
+                        let (Some(a), Some(bb), Some(spot)) = (asks.first(), bids.first(), lasts.get(&product)) else { continue };
+                        let Some(px) = dec((f(&a.0) + f(&bb.0)) / 2.0 * price / spot).and_then(|p| p.quantize(&q, Rounding::Floor).ok()) else { continue };
+                        if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); if e.move_order(order, px, b, q, &asks, &bids, now).is_ok() { demo.save(&mut e); } };
+                        continue;
+                    }
                     let Some(px) = dec(price).and_then(|p| p.quantize(&qi, Rounding::Floor).ok()).filter(|p| *p > Decimal::ZERO) else { continue };
                     let (asks, bids) = window.unwrap_or((empty.clone(), empty.clone()));
                     if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); if e.move_order(order, px, bi, qi, &asks, &bids, now).is_ok() { demo.save(&mut e); } };
@@ -587,14 +698,18 @@ pub async fn run(app: AppHandle) {
                     if let Ok(mut e) = demo.engine.lock() {
                         // a strategy that follows its target may move it under the entry: a «take-profit» there sells at a
                         // loss (owner 2026-11-30, #25 closed «by TP» at −2 %) — such a target is dropped, the old one stays
-                        let entry = e.positions().iter().find(|p| p.id == pos).and_then(|p| if p.is_short() { None } else { p.entry() });
-                        let tp = match (tp.and_then(dec), entry) { (Some(t), Some(en)) if t <= en => None, (t, _) => Some(t) };
+                        let (entry, short) = e.positions().iter().find(|p| p.id == pos).map(|p| (p.entry(), p.is_short())).unwrap_or((None, false));
+                        // a short's «take-profit» at or above its entry would buy back at a loss: dropped the same way
+                        let tp = match (tp.and_then(dec), entry) { (Some(t), Some(en)) if (!short && t <= en) || (short && t >= en) => None, (t, _) => Some(t) };
                         if e.set_tp_sl(pos, tp, Some(sl.and_then(dec))).is_ok() { demo.save(&mut e); }
                     };
                 }
                 Cmd::Close { pos, why } => {
-                    let Some((_asks, bids)) = crate::runtime::book(&app, &product, Some(client)).await else { continue };
-                    if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); if e.close_position(pos, bi, qi, &bids, now, &format!("{src} {why}")).is_ok() { demo.save(&mut e); } };
+                    // the position's own product (a perpetual for perp strategies); a short buys back from the asks
+                    let exec = demo.engine.lock().ok().and_then(|e| e.positions().iter().find(|p| p.id == pos).map(|p| p.product.clone())).unwrap_or_else(|| product.clone());
+                    let (cbi, cqi) = if exec == product { (bi, qi) } else { match perp_of(&product) { Some((_, b, q)) => (b, q), None => continue } };
+                    let Some((asks, bids)) = crate::runtime::book(&app, &exec, Some(client)).await else { continue };
+                    if let Ok(mut e) = demo.engine.lock() { e.set_clock(now); if e.close_position_book(pos, cbi, cqi, &asks, &bids, now, &format!("{src} {why}")).is_ok() { demo.save(&mut e); } };
                 }
                 Cmd::Signal { short, price, note } => {
                     if !manual { continue; }

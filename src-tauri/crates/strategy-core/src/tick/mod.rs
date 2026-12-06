@@ -36,6 +36,10 @@ pub const PARAMS: &[Param] = &[
     c("main", "role", &["trade", "signal", "detect"], "trade", ALL),
     c("main", "side", &["long", "short"], "long", ALL),
     c("main", "pairs", &["list", "usd", "usdc", "filter"], "list", ALL),
+    // where the orders go (owner 2026-12-06, Kraken demo): spot; margin — the same spot pair with leverage, long and
+    // short; perp — the signal of the spot pair, the trade on its perpetual. `leverage`: 0 = the most the market allows.
+    c("main", "market", &["spot", "margin", "perp"], "spot", ALL),
+    n("main", "leverage", 0.0, 50.0, 0.0, ALL),
     t("main", "pairs_filter", "", ALL),
     t("main", "whitelist", "BTC-USD", ALL),
     t("main", "blacklist", "", ALL),

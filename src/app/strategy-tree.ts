@@ -165,6 +165,10 @@ export function range(rows: Row[], a: Key, b: Key): Key[] {
 export const AI_HORIZONS: [string, string][] = [["скальп", "ИИ — скальп 1–15м"], ["интрадей", "ИИ — интрадей 15м–1ч"], ["свинг", "ИИ — свинг 1–24ч"]];
 export const AI_REGIMES: [string, string][] = [["ai-up-", "↑ Рынок растёт"], ["ai-flat-", "= Рынок спокойный"], ["ai-sh-", "↓ Рынок падает — шорты (только фьючерсы)"]];
 export const AI_ROOT = "ИИ тест";
+/** Kraken copies (owner 2026-12-06 «сделай папки так чтобы было понятно … чтобы не путаться»): «…-mg» margin and «…-pf»
+ *  perpetual strategies get their own top folders, inside them longs and shorts by market regime, then the horizon. */
+export const AI_MARKETS: [string, string][] = [["-mg", "ИИ маржа (Kraken)"], ["-pf", "ИИ перпы — фьючерсы (Kraken)"]];
+export const AI_SIDES: [string, string][] = [["ai-up-", "↑ Лонги — рынок растёт"], ["ai-flat-", "= Лонги — рынок спокойный"], ["ai-sh-", "↓ Шорты — рынок падает"]];
 export function aiFolders(l: Layout, names: Record<string, string>): Layout {
   const find = (name: string, parent: string): string => {
     const f = l.folders.find((x) => x.name === name && x.parent === parent);
@@ -178,17 +182,19 @@ export function aiFolders(l: Layout, names: Record<string, string>): Layout {
   const ai = Object.keys(items).filter((id) => id.startsWith("ai-")).sort();
   const groups = new Map<string, string[]>();
   for (const id of ai) {
-    const reg = AI_REGIMES.find(([pre]) => id.startsWith(pre));
+    const mk = AI_MARKETS.find(([suf]) => id.endsWith(suf));
+    const reg = (mk ? AI_SIDES : AI_REGIMES).find(([pre]) => id.startsWith(pre));
     const hz = AI_HORIZONS.find(([word]) => (names[id] ?? "").includes(`(${word}`));
     if (!hz) continue;
-    const parent = reg ? find(reg[1], root) : root;
+    const top = mk ? find(mk[1], ROOT) : root;
+    const parent = reg ? find(reg[1], top) : top;
     const fid = find(hz[1], parent);
     groups.set(fid, [...(groups.get(fid) ?? []), id]);
   }
   for (const [fid, ids] of groups) ids.forEach((id, i) => { items[id] = { ...items[id], folder: fid, order: i + 1 }; });
   l = { ...l, items };
   // AI folders left empty (an older set's) go away
-  const aiNames = new Set([AI_ROOT, ...AI_HORIZONS.map((x) => x[1]), ...AI_REGIMES.map((x) => x[1])]);
+  const aiNames = new Set([AI_ROOT, ...AI_HORIZONS.map((x) => x[1]), ...AI_REGIMES.map((x) => x[1]), ...AI_MARKETS.map((x) => x[1]), ...AI_SIDES.map((x) => x[1])]);
   for (;;) {
     const empty = l.folders.find((f) => aiNames.has(f.name) && f.name !== AI_ROOT && !l.folders.some((c) => c.parent === f.id) && !Object.values(l.items).some((p) => p.folder === f.id));
     if (!empty) break;

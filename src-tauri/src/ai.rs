@@ -383,7 +383,7 @@ async fn run(app: &AppHandle) -> Result<(), AiError> {
     Err(AiError { code: "rounds", message: format!("{} tool rounds", cfg.max_rounds) })
 }
 
-fn iso(ms: i64) -> String {
+pub fn iso(ms: i64) -> String {
     let s = ms / 1000;
     let (days, rem) = (s.div_euclid(86_400), s.rem_euclid(86_400));
     // civil date from days since 1970-01-01 (Howard Hinnant)

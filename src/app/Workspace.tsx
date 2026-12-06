@@ -17,6 +17,7 @@ import { ReplayBar } from "./ReplayBar.tsx";
 import { StrategiesDialog } from "./StrategiesDialog.tsx";
 import { MarketAnalysis } from "./MarketAnalysis.tsx";
 import { ReportsWindow } from "./ReportsWindow.tsx";
+import { NewsWindow } from "./NewsWindow.tsx";
 import { errorCode } from "./demo-logic.ts";
 import { PairTabs } from "./PairTabs.tsx";
 import { TradeBar } from "./TradeBar.tsx";
@@ -389,6 +390,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
   const [replayOpen, setReplayOpen] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
   const [reportsOpen, setReportsOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(false);
   const [strategiesOpen, setStrategiesOpen] = useState(false);
   const [pendingReplay, setPendingReplay] = useState<{ product: string; day: string } | null>(null);
   const replayOn = !!replay?.active;
@@ -740,6 +742,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <button type="button" className="ghost small replay-open" onClick={() => setReplayOpen(true)} title={t("replay.help")}>⏪ {t("replay.button")}</button>
         <button type="button" className="ghost small market-open" onClick={() => setMarketOpen(true)} title={t("scan.button_hint")}>📊 {t("scan.button")}</button>
         <button type="button" className="ghost small reports-open" onClick={() => setReportsOpen(true)} title={t("deals.button_hint")}>📑 {t("deals.button")}</button>
+        <button type="button" className="ghost small news-open" onClick={() => setNewsOpen(true)} title={t("news.button_hint")}>📰 {t("news.button")}</button>
         <span className="spacer" />
         <span className="meta">{t("app.source.label", { source: replayOn ? t("replay.source") : t("app.source.live") })}</span>
         <span className={`meta fresh-${fresh?.state ?? "no_data"}`}>{freshText}</span>
@@ -852,6 +855,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         market={prefs.market} products={products} />}
       {replayOpen && <ReplayDialog onClose={() => setReplayOpen(false)} onPick={pickReplay} />}
       {marketOpen && <MarketAnalysis venue={venue} onClose={() => setMarketOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
+      {newsOpen && <NewsWindow onClose={() => setNewsOpen(false)} timeZone={timeZone} />}
       {reportsOpen && <ReportsWindow onClose={() => setReportsOpen(false)} onOpenPair={onProduct} timeZone={timeZone} />}
       {settingsOpen && (
         <SettingsDialog venue={venue} initialTab={settingsTab} onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }} themeSetting={themeSetting} onTheme={(th) => onTheme?.(th)}

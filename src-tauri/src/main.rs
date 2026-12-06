@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod demo;
+mod news;
 mod feed;
 mod record;
 mod replay;
@@ -52,6 +53,7 @@ fn main() {
     venue::init_from_args();
     tauri::Builder::default()
         .manage(feed::FeedState::default())
+        .manage(news::NewsState::default())
         .manage(replay::ReplayState::default())
         .manage(runtime::RuntimeState::default())
         .manage(ticks::TickState::default())
@@ -85,6 +87,7 @@ fn main() {
             if venue::id().is_none() { return Ok(()); }
             tauri::async_runtime::spawn(watch::run(app.handle().clone()));
             tauri::async_runtime::spawn(demo::funding_loop(app.handle().clone()));
+            tauri::async_runtime::spawn(news::run(app.handle().clone()));
             tauri::async_runtime::spawn(runtime::run(app.handle().clone()));
             tauri::async_runtime::spawn(ticks::run(app.handle().clone()));
             tauri::async_runtime::spawn(reports::run(app.handle().clone()));
@@ -94,7 +97,7 @@ fn main() {
             if tray(app).is_ok() { TRAY.store(true, std::sync::atomic::Ordering::SeqCst); }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![venue::venue_self, venue::venue_open, ai::ai_models, ai::ai_approve, ai::ai_autopilot_get, ai::ai_autopilot_set, ai::ai_autopilot_now, exchange::cb_keys, exchange::cb_key_set, exchange::cb_key_clear, exchange::cb_account, exchange::cb_sweep, exchange::cb_limits_get, exchange::cb_limits_set, exchange::cb_order, exchange::cb_orders, exchange::cb_cancel, exchange::cb_audit, exchange::cb_edit, record::record_filters, notify::notify_get, notify::notify_set, notify::notify_test, strata::strata_run, ai::ai_state, ai::ai_config_set, ai::ai_send, ai::ai_stop, ai::ai_clear, tickhist::tick_history_set, record::record_favorites, feed::start_feed, feed::stop_feed, feed::venues, feed::set_book_step, feed::set_chart_mode, feed::products,
+        .invoke_handler(tauri::generate_handler![venue::venue_self, venue::venue_open, ai::ai_models, ai::ai_approve, ai::ai_autopilot_get, ai::ai_autopilot_set, ai::ai_autopilot_now, exchange::cb_keys, exchange::cb_key_set, exchange::cb_key_clear, exchange::cb_account, exchange::cb_sweep, exchange::cb_limits_get, exchange::cb_limits_set, exchange::cb_order, exchange::cb_orders, exchange::cb_cancel, exchange::cb_audit, exchange::cb_edit, record::record_filters, notify::notify_get, notify::notify_set, notify::notify_test, strata::strata_run, ai::ai_state, ai::ai_config_set, ai::ai_send, ai::ai_stop, ai::ai_clear, tickhist::tick_history_set, record::record_favorites, feed::start_feed, feed::stop_feed, feed::venues, feed::set_book_step, feed::set_chart_mode, feed::products, news::news_list, news::news_estimate,
             settings::settings_read, settings::settings_write, settings::settings_backup, settings::settings_dir,
             demo::demo_state, demo::demo_place, demo::demo_cancel, demo::demo_cancel_all, demo::demo_cloud_add, demo::demo_cloud_cancel, demo::demo_reset, demo::demo_move, demo::demo_panic,
             demo::demo_close_position, demo::demo_set_tpsl, demo::demo_merge, demo::demo_set_merge, demo::demo_set_fees, demo::demo_split, demo::demo_set_risk,

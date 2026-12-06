@@ -285,7 +285,7 @@ fn bot_manages_positions_and_cancels_old_orders() {
     feed(&mut m, T0, 20, 1.0, |_| 102.0);
     let mut b = Bot::new();
     let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, ..Default::default() };
-    let pos = PosView { id: 7, entry: 100.0, opened: m.now - 125_000, tp: Some(103.0), sl: Some(98.0) };
+    let pos = PosView { id: 7, entry: 100.0, opened: m.now - 125_000, tp: Some(103.0), sl: Some(98.0), short: false };
     let old = OrderView { id: 9, price: 99.0, placed: m.now - 31_000 };
     let cmds = b.step(&s, &m, &env, &[old], &[pos]);
     assert!(cmds.contains(&Cmd::Cancel { order: 9, why: "auto_cancel" }));
@@ -348,7 +348,7 @@ fn grid_modes_and_busy_pair() {
     let det = detect::Detect::at(false, 100.0, "top|pair=X-USD".into());
     let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, external: Some(&det), ..Default::default() };
     let o1 = OrderView { id: 1, price: 99.0, placed: m.now }; let o2 = OrderView { id: 2, price: 98.0, placed: m.now };
-    let p0 = PosView { id: 10, entry: 100.0, opened: m.now, tp: Some(101.0), sl: None };
+    let p0 = PosView { id: 10, entry: 100.0, opened: m.now, tp: Some(101.0), sl: None, short: false };
     // cancel the rest: one order filled → the other entries go
     let s = strat("top", r#""grid_mode": "cancel_rest", "one_per_pair": false, "max_active": 10"#);
     let c = Bot::new().step(&s, &m, &env, &[o1, o2], &[p0]);
@@ -356,8 +356,8 @@ fn grid_modes_and_busy_pair() {
     // keep until a target: one position closed at its TP → the others close, the orders go
     let s = strat("top", r#""grid_mode": "keep_until_tp", "one_per_pair": false, "max_active": 10"#);
     let mut b = Bot::new();
-    let p1 = PosView { id: 11, entry: 99.0, opened: m.now, tp: Some(100.98), sl: None };
-    let p2 = PosView { id: 12, entry: 98.0, opened: m.now, tp: Some(99.96), sl: None };
+    let p1 = PosView { id: 11, entry: 99.0, opened: m.now, tp: Some(100.98), sl: None, short: false };
+    let p2 = PosView { id: 12, entry: 98.0, opened: m.now, tp: Some(99.96), sl: None, short: false };
     assert!(!b.step(&s, &m, &env, &[o2], &[p1, p2]).iter().any(|c| matches!(c, Cmd::Close { .. })));
     m.on_trade(m.now + 100, 101.0, 1.0);
     let env2 = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, ..env };
@@ -523,7 +523,7 @@ fn the_ai_preset_bundle_loads_completely() {
     let text = include_str!("../../../src/ai-presets.json");
     let j = strategy_core::json::parse(text).unwrap();
     let strats = j.arr("strategies");
-    assert_eq!(strats.len(), 263);
+    assert_eq!(strats.len(), 439);
     let fl = j.get("filters").cloned().expect("filters");
     let parsed = strategy_core::scan::parse_filters(&strategy_core::json::to_string(&fl)).unwrap();
     assert_eq!(parsed.len(), 184);
@@ -531,7 +531,15 @@ fn the_ai_preset_bundle_loads_completely() {
     let mut regimes = std::collections::BTreeMap::new();
     for x in strats {
         let s = TickStrategy::from_json(x).unwrap_or_else(|e| panic!("{:?}: {e}", x.str("id")));
-        assert!(["ИИ ↑ (", "ИИ = (", "ИИ ↓ шорт (", "ИИ ↑ мал.об. (", "ИИ = мал.об. ("].iter().any(|p| s.name.starts_with(p)), "{}", s.name);
+        // 2026-12-06: «[маржа] …» / «[перп] …» copies of delta / drop / waves / pump for Kraken margin and perpetuals
+        let mk = s.text("market");
+        assert_eq!(mk != "spot", s.id.ends_with("-mg") || s.id.ends_with("-pf"), "{}", s.id);
+        if mk != "spot" {
+            assert!(["delta", "drop", "waves", "pump"].contains(&s.ty.as_str()) && s.num("leverage") == 0.0, "{}", s.id);
+            assert_eq!(mk == "margin", s.name.starts_with("[маржа] ") && s.id.ends_with("-mg"), "{}", s.id);
+        }
+        let name = s.name.trim_start_matches("[маржа] ").trim_start_matches("[перп] ");
+        assert!(["ИИ ↑ (", "ИИ = (", "ИИ ↓ шорт (", "ИИ ↑ мал.об. (", "ИИ = мал.об. ("].iter().any(|p| name.starts_with(p)), "{}", s.name);
         assert!(!["top", "activity", "volumes"].contains(&s.ty.as_str()), "{}: a removed type", s.id);
         // the new exit: stop 0.8 % / take 3.5 % (small coins 1 / 4), no trailing, out after 3 h
         let fam = s.id.trim_start_matches("ai-").split('-').find(|w| !["up", "flat", "sh", "low"].contains(w)).unwrap_or("").to_string();
@@ -543,7 +551,7 @@ fn the_ai_preset_bundle_loads_completely() {
         assert!(s.name.chars().count() <= 80);
         assert!(ids.insert(s.id.clone()));
         let reg = s.id.split('-').nth(1).unwrap().to_string();
-        *regimes.entry(reg.clone()).or_insert(0) += 1;
+        if mk == "spot" { *regimes.entry(reg.clone()).or_insert(0) += 1; }
         assert_eq!(s.short(), reg == "sh", "{}", s.id);
         let (_, saved) = s.gate().expect("every preset has its filters");
         assert_eq!(saved.len(), 3, "{}", s.id);
@@ -572,4 +580,19 @@ fn the_ai_preset_bundle_loads_completely() {
     // the old set goes away
     assert_eq!(j.arr("retire").len(), 138);
     assert!(j.arr("retire").iter().all(|x| matches!(x, strategy_core::json::Json::Str(s) if s.starts_with("ai-") && !ids.contains(s))));
+}
+
+// margin / perp shorts (owner 2026-12-06): trailing follows the lowest price, the target is raised toward the entry
+#[test]
+fn bot_manages_short_positions() {
+    let s = strat("top", r#""trailing_pct": 1, "trailing_from": 0.5, "price_down_s": 60, "price_down_pct": 0.5, "price_down_min": 0, "market": "perp""#);
+    assert_eq!((s.text("market"), s.num("leverage")), ("perp", 0.0));
+    let mut m = TickMarket::new("X-USD");
+    feed(&mut m, T0, 20, 1.0, |_| 98.0);
+    let env = Env { ctx: Ctx { btc: None, now: m.now, zones: None }, can_short: true, ..Default::default() };
+    let pos = PosView { id: 7, entry: 100.0, opened: m.now - 125_000, tp: Some(97.0), sl: Some(102.0), short: true };
+    let cmds = Bot::new().step(&s, &m, &env, &[], &[pos]);
+    let exit = cmds.iter().find_map(|c| if let Cmd::SetExit { tp, sl, .. } = c { Some((*tp, *sl)) } else { None }).unwrap();
+    assert!((exit.1.unwrap() - 98.0 * 1.01).abs() < 1e-9, "trailing 1 % above the 98 low");
+    assert!((exit.0.unwrap() - 98.0).abs() < 1e-9, "two 60 s steps raise the target by 2 × 0.5 %");
 }

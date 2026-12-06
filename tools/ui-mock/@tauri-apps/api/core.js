@@ -179,6 +179,16 @@ export async function invoke(cmd, args) {
       : [row(`BTC-${sq}`, 1.2e9, 60000), row(`ETH-${sq}`, 4.4e8, 1700), row(`SOL-${sq}`, 1.3e8, 71)];
     return JSON.stringify({ breadth: 35, quote: q, total: 3, done: 3, live: true, now: Date.now(), error: "", rows, filters: window.__scanFilters ?? [], pass: scanPass(rows, q) });
   }
+  // «Новости»: two USD events (the first already estimated); «Оценить» estimates the second
+  if (cmd === "news_list") {
+    const h = 3_600_000, t0 = Date.now();
+    window.__news = window.__news ?? [
+      { id: "a", title: "CPI m/m", country: "USD", at: t0 + 3 * h, impact: "High", forecast: "0.3%", previous: "0.2%", est: { long: 35, short: 65, why: "Hot CPI would lift the dollar.", at: t0 } },
+      { id: "b", title: "Unemployment Claims", country: "USD", at: t0 + 5 * h, impact: "Medium", forecast: "220K", previous: "218K", est: null },
+      { id: "c", title: "German Ifo", country: "EUR", at: t0 + 6 * h, impact: "Medium", forecast: "", previous: "", est: null }];
+    return JSON.stringify({ fetched: t0, error: "", busy: [], events: window.__news });
+  }
+  if (cmd === "news_estimate") { const e = (window.__news ?? []).find((x) => x.id === args.id); if (e) e.est = { long: 55, short: 45, why: "Mild.", at: Date.now() }; return JSON.stringify(e?.est ?? null); }
   if (cmd === "scan_filters") return JSON.stringify(window.__scanFilters ?? []);
   if (cmd === "scan_filters_save") { window.__scanFilters = JSON.parse(args.json); return invoke("scan_table", {}); }
   if (cmd === "notify_get" || cmd === "notify_set" || cmd === "notify_test") {
