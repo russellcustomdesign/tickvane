@@ -143,3 +143,55 @@ fn futures_state_survives_save_and_load() {
     let json = state_json(&back);
     assert!(json.contains("\"short\":true") && json.contains("\"liq\":\"70800\"") && json.contains("\"margin_used\":\"240\""));
 }
+
+// Kraken Futures demo (owner 2026-12-05): fees as shares of the value (0.02 % maker / 0.05 % taker), hourly funding
+#[test]
+fn kraken_rates_and_funding() {
+    let mut e = demo();
+    e.fut_rates = Some((d("0.0002"), d("0.0005")));
+    let (a, b) = book();
+    let usd0 = e.balance("USD");
+    e.place(&fut(OrderSide::Buy, OrderKind::Market, "2", 5), &a, &b, 1).unwrap();
+    let p = e.positions()[0].clone();
+    let value = p.notional;
+    // taker fee = value × 0.05 %, nothing per contract
+    let fee = e.closed_orders()[0].fees;
+    assert_eq!((value, fee), (d("1200.1"), d("0.60005")));
+    // funding 0.001 %/h for 3 h on a long at mark 60 000: pays value × 0.00003
+    let before = e.balance("USD");
+    let paid = e.accrue_funding(P, d("0.00001"), d("60000"), d("3"), 2);
+    assert_eq!(paid, d("0.036")); // 60000 × 2 × 0.01 × 0.00001 × 3
+    assert_eq!(e.balance("USD"), before.sub(&d("0.036")).unwrap());
+    assert_eq!(e.positions()[0].realized, d("-0.036"));
+    // a short receives when the rate is positive
+    let mut s = demo();
+    s.place(&fut(OrderSide::Sell, OrderKind::Market, "1", 5), &a, &b, 1).unwrap();
+    assert_eq!(s.accrue_funding(P, d("0.00001"), d("60000"), d("1"), 2), d("-0.006"));
+    assert!(usd0 > d("0"));
+}
+
+// Kraken spot margin (owner 2026-12-05): spot trade fee + 0.02 % opening and 0.02 % per 4 h on the borrowed part
+#[test]
+fn kraken_margin_long_short() {
+    let mut e = demo();
+    e.fees = execution_engine::Fees { maker: d("0.0025"), taker: d("0.004") };
+    e.margin_rates = Some((d("0.0002"), d("0.0002")));
+    let (a, b) = book();
+    let m = |side, size: &str| { let mut r = OrderRequest::new("BTC-USD", side, OrderKind::Market, d(size), d("0.0001"), d("0.01")); r.fut = Some(FutTerms { lev: 5, contract: d("1") }); r };
+    let usd0 = e.balance("USD");
+    // long 0.1 BTC at 60 005 ×5: value 6000.5, margin 1200.1, taker 0.4 % = 24.002, opening 0.02 % × 4800.4 = 0.96008
+    e.place(&m(OrderSide::Buy, "0.1"), &a, &b, 1).unwrap();
+    assert!(e.is_margin("BTC-USD") && !e.is_margin(P));
+    assert_eq!(e.balance("USD"), usd0.sub(&d("1225.06208")).unwrap());
+    let id = e.positions()[0].id;
+    // two 4 h periods: 2 × 0.02 % × 4800.4 = 1.92016
+    assert_eq!(e.margin_rollover(id, 2, 2), d("1.92016"));
+    // close at 60 000: −0.5 price, fee 0.4 % × 6000 = 24
+    e.place(&m(OrderSide::Sell, "0.1"), &a, &b, 3).unwrap();
+    assert!(e.positions().is_empty());
+    let r = e.closed_positions().last().unwrap().realized;
+    assert_eq!(r, d("-0.5").sub(&d("24.002")).unwrap().sub(&d("0.96008")).unwrap().sub(&d("1.92016")).unwrap().sub(&d("24")).unwrap());
+    // a short is a margin position too
+    e.place(&m(OrderSide::Sell, "0.1"), &a, &b, 4).unwrap();
+    assert!(e.positions()[0].is_short());
+}

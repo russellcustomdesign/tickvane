@@ -50,7 +50,7 @@ async function start() {
       { name: "futSize", default: 1, validate: (v): v is number => typeof v === "number" && v >= 1 && v <= 100_000 && Number.isInteger(v) },
       { name: "futPresets", default: () => [1, 2, 5, 10], validate: (v): v is number[] => Array.isArray(v) && v.length === 4 && v.every((x) => typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= 100_000) },
       { name: "orderType", default: "limit", validate: (v): v is string => v === "limit" || v === "market" },
-      { name: "market", default: "spot", validate: (v): v is string => v === "spot" || v === "futures" },
+      { name: "market", default: "spot", validate: (v): v is string => v === "spot" || v === "futures" || v === "margin" },
       { name: "leverage", default: () => ({}), validate: (v): v is Record<string, number> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length <= 200
         && Object.values(v).every((x) => typeof x === "number" && x >= 1 && x <= 100) },
       { name: "alertsSince", default: 0, validate: (v): v is number => typeof v === "number" && v >= 0 },

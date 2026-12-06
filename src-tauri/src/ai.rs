@@ -443,7 +443,7 @@ async fn exec(app: &AppHandle, client: &reqwest::Client, name: &str, args: &str)
             // depth within ±0.5 % / ±1 % of the mid and the slippage of market orders of 100 / 1 000 / 10 000 (quote)
             let fl = |v: &[(domain_types::Decimal, domain_types::Decimal)]| v.iter().map(|(a, b)| (f(a), f(b))).collect::<Vec<(f64, f64)>>();
             let (a, b) = (fl(&asks), fl(&bids));
-            let mult = if adapter_coinbase_public::is_futures(&p) { j.num("contract_size").unwrap_or(1.0) } else { 1.0 };
+            let mult = if crate::md::is_futures(&p) { j.num("contract_size").unwrap_or(1.0) } else { 1.0 };
             let mid = match (a.first(), b.first()) { (Some(x), Some(y)) => (x.0 + y.0) / 2.0, _ => 0.0 };
             let within = |v: &[(f64, f64)], pct: f64| v.iter().filter(|(px, _)| (px / mid - 1.0).abs() * 100.0 <= pct).map(|(px, q)| px * q * mult).sum::<f64>();
             let slip = |v: &[(f64, f64)], quote: f64| -> String {

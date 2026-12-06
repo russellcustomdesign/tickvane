@@ -27,6 +27,11 @@ pub const REST_BASE: &str = "https://api.kraken.com/0/public";
 /// Levels per side of a book subscription.
 pub const BOOK_DEPTH: usize = 100;
 
+/// Private REST (owner 2026-12-05, Kraken step 3: keys and real trading): signing and the answers' parsing.
+pub mod private;
+/// Kraken Futures public data (owner 2026-12-05, step 4).
+pub mod futures;
+
 fn bad(msg: &str) -> VenueError { VenueError::new(ErrorCode::InvalidRequest, VENUE).with_provider("PARSE", msg) }
 
 /// "BTC/USD" → "BTC-USD" (the program's pair id).
@@ -100,7 +105,7 @@ pub fn checksum_of(bids: &[(&str, &str)], asks: &[(&str, &str)]) -> u32 {
     checksum(&b)
 }
 
-fn num_text(j: Option<&Json>) -> Option<&str> { j.and_then(Json::text) }
+pub(crate) fn num_text(j: Option<&Json>) -> Option<&str> { j.and_then(Json::text) }
 
 impl Books {
     /// Apply one book message's levels; returns the levels for the session (with removals of the levels that fell
@@ -207,7 +212,7 @@ fn rest_json(body: &str) -> Result<Json, VenueError> {
 
 /// One tradable pair: the REST key (for REST calls), the program's id, the v2 symbol, and its steps.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Pair { pub key: String, pub id: String, pub symbol: String, pub base: String, pub quote: String, pub status: String,
+pub struct Pair { pub key: String, /** REST «altname», e.g. XBTUSD: the pair name orders come back with */ pub alt: String, pub id: String, pub symbol: String, pub base: String, pub quote: String, pub status: String,
     pub tick: Option<Decimal>, pub lot_decimals: u32, pub ordermin: Option<Decimal>,
     /// highest margin leverage of the pair (its `leverage_buy` list); 1 = no margin trading
     pub leverage: u32 }
@@ -222,7 +227,7 @@ pub fn parse_asset_pairs(body: &str) -> Result<Vec<Pair>, VenueError> {
         let symbol = v2_symbol(ws);
         let Some((base, quote)) = symbol.split_once('/') else { continue };
         let dec = |k: &str| num_text(p.get(k)).and_then(|x| Decimal::parse(x).ok());
-        out.push(Pair { key: key.clone(), id: id_of(&symbol), symbol: symbol.clone(), base: base.into(), quote: quote.into(),
+        out.push(Pair { key: key.clone(), alt: p.get("altname").and_then(Json::str).unwrap_or(key).to_string(), id: id_of(&symbol), symbol: symbol.clone(), base: base.into(), quote: quote.into(),
             status: p.get("status").and_then(Json::str).unwrap_or("online").into(), tick: dec("tick_size"),
             lot_decimals: p.get("lot_decimals").and_then(Json::u64).unwrap_or(8) as u32, ordermin: dec("ordermin"),
             leverage: p.get("leverage_buy").and_then(Json::arr).map(|a| a.iter().filter_map(Json::u64).max().unwrap_or(1)).unwrap_or(1).max(1) as u32 });

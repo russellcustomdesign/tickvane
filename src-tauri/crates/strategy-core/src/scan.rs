@@ -269,8 +269,8 @@ pub fn filters_json(fs: &[Filter]) -> String {
 pub const EXT_FIELDS: [&str; EXT_N] = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m",
     "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h",
     "fund", "basis", "oi", "oi1h", "dep05b", "dep05a", "bimb1",
-    "zsup", "zres", "zsups", "zress", "zin", "pfig", "pbrk", "pcnt", "btc1h", "btc4h"];
-pub const EXT_N: usize = 40;
+    "zsup", "zres", "zsups", "zress", "zin", "pfig", "pbrk", "pcnt", "btc1h", "btc4h", "bsh1h", "cdiv1h"];
+pub const EXT_N: usize = 42;
 
 /// Coins pegged to a currency (owner 2026-11-29: «убрать вообще торговлю стейблов» — their price barely moves, a
 /// trade cannot even pay its fees). By the base coin of a pair like "USDT-USD".
@@ -460,6 +460,15 @@ pub fn ext(s: &LiveSeries, flow: Option<&Flow>, around: &Around, now: i64) -> Ex
         for (k, ms) in [("dlt1m", 60_000), ("dlt5m", 300_000), ("dlt1h", 3_600_000), ("dlt4h", FLOW_KEEP)] { e.set(k, w(ms).map(|x| x.0 - x.1)); }
         let share = |x: Option<(f64, f64, u32, f64)>| x.and_then(|x| if x.0 + x.1 > 0.0 { Some(x.0 / (x.0 + x.1) * 100.0) } else { None });
         e.set("bsh1m", share(w(60_000)));
+        // CVD over the hour (owner 2026-12-05): buyers' share of the hour's market volume, and the price–CVD divergence:
+        // +1 the price fell ≥ 0.5 % while buyers took ≥ 55 % (they absorb the fall), −1 the price rose ≥ 0.5 % on ≤ 45 %
+        // buys (a rise without buyers), 0 otherwise
+        let s1h = share(w(3_600_000));
+        e.set("bsh1h", s1h);
+        e.set("cdiv1h", match (c1h, s1h) {
+            (Some(c), Some(sh)) => Some(if c <= -0.5 && sh >= 55.0 { 1.0 } else if c >= 0.5 && sh <= 45.0 { -1.0 } else { 0.0 }),
+            _ => None,
+        });
         let s5 = share(w(300_000));
         e.set("bsh5m", s5);
         e.set("abs5m", match (s5, c5) { (Some(sh), Some(c)) => { let imb = (sh - 50.0) * 2.0; Some(if c.abs() < 0.3 && imb.abs() >= 20.0 { imb } else { 0.0 }) } _ => None });

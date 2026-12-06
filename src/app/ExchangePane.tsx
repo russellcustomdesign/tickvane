@@ -20,7 +20,7 @@ export interface CbAccount {
 }
 
 /** Limits of the real account (Settings → «Биржи»); today = real orders sent today. */
-export interface RealLimits { max_order_usd: number; orders_per_day: number; today: number }
+export interface RealLimits { max_order_usd: number; orders_per_day: number; today: number; /** Kraken: the owner allowed real orders */ allowed?: boolean }
 /** A real order waiting to be sent: size in coins (spot) or contracts (futures). */
 export interface RealOrder { product: string; side: "buy" | "sell"; kind: "limit" | "market"; size: string; price: string; mult: number; fut: boolean; base: string }
 /** `avg`, `fees`, `done` (last fill time) and `tag` ("tickvane" when sent from here) come with closed orders. */
@@ -43,7 +43,7 @@ export function RealOrders({ orders, product, onCancel }: { orders: RealOpenOrde
 }
 
 /** Settings → «Биржи»: the limits of the real account. */
-function LimitsForm() {
+function LimitsForm({ venue }: { venue: string }) {
   const { t } = useI18n();
   const [l, setL] = useState<RealLimits | null>(null);
   const [max, setMax] = useState("");
@@ -51,7 +51,7 @@ function LimitsForm() {
   const [msg, setMsg] = useState("");
   useEffect(() => { invoke<string>("cb_limits_get").then((r) => { const x = JSON.parse(r) as RealLimits; setL(x); setMax(String(x.max_order_usd)); setDay(String(x.orders_per_day)); }).catch(() => undefined); }, []);
   if (!l) return null;
-  const save = () => invoke<string>("cb_limits_set", { maxOrderUsd: +max.replace(",", "."), ordersPerDay: Math.round(+day) })
+  const save = (allowed?: boolean) => invoke<string>("cb_limits_set", { maxOrderUsd: +max.replace(",", "."), ordersPerDay: Math.round(+day), allowed: allowed ?? null })
     .then((r) => { setL(JSON.parse(r) as RealLimits); setMsg(t("real.limits_saved")); }).catch((e) => setMsg(String(e)));
   return (
     <div className="cb-key real-limits">
@@ -61,6 +61,8 @@ function LimitsForm() {
         <label className="small">{t("real.max_order")}<input name="real-max-order" inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} onBlur={() => void save()} /></label>
         <label className="small">{t("real.per_day")}<input name="real-per-day" inputMode="numeric" value={day} onChange={(e) => setDay(e.target.value)} onBlur={() => void save()} /></label>
       </div>
+      {/* Kraken (owner 2026-12-05): real orders only after the owner allows them here */}
+      {venue === "kraken" && <label className="check small real-allowed"><input type="checkbox" name="real-allowed" checked={l.allowed === true} onChange={(e) => void save(e.target.checked)} /> {t("real.allowed")}</label>}
       <p className="muted xs">{t("real.today", { n: l.today })}{msg ? ` · ${msg}` : ""}</p>
     </div>
   );
@@ -72,7 +74,7 @@ const FUT_KEYS = ["total_usd_balance", "cbi_usd_balance", "cfm_usd_balance", "fu
 const num = (s: string | undefined, locale: string, d = 2) => (s && Number.isFinite(+s) ? (+s).toLocaleString(locale, { maximumFractionDigits: d }) : s ?? "—");
 
 /** The real account: balances, futures, positions, sweeps and the sweep form. */
-export function RealAccount({ acc, onReload, busy }: { acc: CbAccount | null; onReload: () => void; busy: boolean }) {
+export function RealAccount({ acc, onReload, busy, venue = "coinbase" }: { acc: CbAccount | null; onReload: () => void; busy: boolean; venue?: string }) {
   const { t, locale } = useI18n();
   const [amt, setAmt] = useState("");
   const [amt2, setAmt2] = useState("");
@@ -88,6 +90,7 @@ export function RealAccount({ acc, onReload, busy }: { acc: CbAccount | null; on
           <tbody>{(acc.spot ?? []).map((a) => <tr key={a.currency + a.type}><td>{a.currency}</td><td className="r">{num(a.available, locale, 8)}</td><td className="r">{num(a.hold, locale, 8)}</td></tr>)}
             {(acc.spot ?? []).length === 0 && <tr><td colSpan={3} className="muted">{t("real.spot_empty")}</td></tr>}</tbody></table>
       )}
+      {venue === "kraken" ? <p className="muted small">{t("kr.no_futures")}</p> : <>
       <b>{t("real.futures")}</b>
       {fut.error ? <p className="muted small">{t("real.no_futures")} <span className="xs">({fut.error})</span></p> : (
         <dl className="real-fut small">{FUT_KEYS.filter((k) => fut[k] !== undefined).map((k) => <div key={k}><dt>{t(`real.f.${k}`)}</dt><dd className="mono">{num(fut[k], locale)}</dd></div>)}</dl>
@@ -112,11 +115,14 @@ export function RealAccount({ acc, onReload, busy }: { acc: CbAccount | null; on
         ) : <p className="muted xs">{t("real.sweep_no_key")}</p>}
         {msg && <p className="small">{msg}</p>}
       </div>
+      </>}
     </div>
   );
 }
 
-function KeyForm({ slot, acc, onSaved }: { slot: "trade" | "transfer"; acc: CbAccount | null; onSaved: () => void }) {
+function KeyForm({ slot, acc, onSaved, venue }: { slot: "trade" | "transfer"; acc: CbAccount | null; onSaved: () => void; venue: string }) {
+  // Kraken (owner 2026-12-05): «API Key» + «Private Key», one trade key
+  const kr = venue === "kraken";
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [secret, setSecret] = useState("");
@@ -127,13 +133,13 @@ function KeyForm({ slot, acc, onSaved }: { slot: "trade" | "transfer"; acc: CbAc
   return (
     <div className={`cb-key cb-key-${slot}`}>
       <b>{t(`cb.slot.${slot}`)}</b> {k?.set && <span className="muted small">· {t("cb.saved")} …{k.hint}</span>}
-      <p className="muted xs">{t(`cb.slot_help.${slot}`)}</p>
+      <p className="muted xs">{t(kr ? "kr.slot_help" : `cb.slot_help.${slot}`)}</p>
       {p && "error" in p && <p className="down small">{p.error}</p>}
       {p && !("error" in p) && <div className="row">{chip(p.view, t("cb.perm.view"))}{chip(p.trade, t("cb.perm.trade"), slot === "transfer" && p.trade)}{chip(p.transfer, t("cb.perm.transfer"), slot === "trade" && p.transfer)}</div>}
-      {p && !("error" in p) && slot === "trade" && p.transfer && <p className="down small">{t("cb.warn_trade_transfer")}</p>}
+      {p && !("error" in p) && slot === "trade" && p.transfer && <p className="down small">{t(kr ? "kr.warn_withdraw" : "cb.warn_trade_transfer")}</p>}
       <div className="row">
-        <input name={`cb-${slot}-name`} placeholder={t("cb.name")} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
-        <input name={`cb-${slot}-secret`} type="password" placeholder={t("cb.secret")} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" />
+        <input name={`cb-${slot}-name`} placeholder={t(kr ? "kr.name" : "cb.name")} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+        <input name={`cb-${slot}-secret`} type="password" placeholder={t(kr ? "kr.secret" : "cb.secret")} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" />
         <button type="button" className="primary small cb-save" disabled={!name.trim() || !secret.trim()} onClick={() => {
           setErr("");
           invoke("cb_key_set", { slot, name, secret }).then(() => { setName(""); setSecret(""); onSaved(); }).catch((e) => setErr(String(e).startsWith("ecdsa_key") ? t("cb.err_ecdsa") : String(e)));
@@ -146,7 +152,7 @@ function KeyForm({ slot, acc, onSaved }: { slot: "trade" | "transfer"; acc: CbAc
 }
 
 /** Settings → «Биржи»: the keys and the real account. */
-export function ExchangePane() {
+export function ExchangePane({ venue = "coinbase" }: { venue?: string }) {
   const { t } = useI18n();
   const [acc, setAcc] = useState<CbAccount | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,12 +161,12 @@ export function ExchangePane() {
   useEffect(load, []);
   return (
     <div className="form exchange-pane">
-      <p className="muted small">{t("cb.help")}</p>
-      <KeyForm slot="trade" acc={acc} onSaved={load} />
-      <KeyForm slot="transfer" acc={acc} onSaved={load} />
-      <LimitsForm />
+      <p className="muted small">{t(venue === "kraken" ? "kr.help" : "cb.help")}</p>
+      <KeyForm slot="trade" acc={acc} onSaved={load} venue={venue} />
+      {venue !== "kraken" && <KeyForm slot="transfer" acc={acc} onSaved={load} venue={venue} />}
+      <LimitsForm venue={venue} />
       {err && <p className="down small">{err}</p>}
-      <RealAccount acc={acc} onReload={load} busy={busy} />
+      <RealAccount acc={acc} onReload={load} busy={busy} venue={venue} />
     </div>
   );
 }

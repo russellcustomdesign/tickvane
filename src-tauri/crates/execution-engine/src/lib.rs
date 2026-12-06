@@ -228,6 +228,13 @@ pub struct Engine {
     next_cloud: u64,
     /// most resting orders allowed per pair in the book (Coinbase allows 500 per product; the app keeps a margin)
     pub venue_max_open: u32,
+    /// futures fees as (maker, taker) shares of the value, no per-contract part (Kraken Futures tier 1: 0.02 % /
+    /// 0.05 %, owner 2026-12-05); None = the Coinbase demo rule (`futures::fut_fee`). Set by the app, not saved.
+    pub fut_rates: Option<(Decimal, Decimal)>,
+    /// Kraken spot margin (owner 2026-12-05): (opening fee, rollover fee per 4 h) as shares of the borrowed value;
+    /// a leveraged order on a spot pair is then a margin position (spot trade fees + these). None = no margin.
+    /// Set by the app, not saved.
+    pub margin_rates: Option<(Decimal, Decimal)>,
 }
 
 /// What happened since the journal files were last written.
@@ -252,7 +259,7 @@ impl Engine {
         balances.insert(quote.to_string(), start);
         Engine { fees, start_balance: (quote.to_string(), start), balances, lots: BTreeMap::new(), open: vec![], closed: vec![], fills: vec![], next_id: 1,
             positions: vec![], closed_positions: vec![], next_pos: 1, merge_positions: false, risk: RiskLimits::default(), log: vec![], marks: BTreeMap::new(), last_manual: None, version: 0,
-            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0, sandbox: false, clouds: vec![], next_cloud: 1, venue_max_open: cloud::VENUE_MAX_OPEN }
+            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0, sandbox: false, clouds: vec![], next_cloud: 1, venue_max_open: cloud::VENUE_MAX_OPEN, fut_rates: None, margin_rates: None }
     }
     /// Demo account as delivered: 10 000 USD, Coinbase US entry-tier fees.
     pub fn default_demo() -> Engine { Engine::new("USD", d("10000"), Fees::coinbase_us_entry()) }
@@ -262,9 +269,9 @@ impl Engine {
         let (ts, clock) = (self.now_or(0), self.clock);
         let (v, merge, risk, log) = (self.version, self.merge_positions, self.risk.clone(), std::mem::take(&mut self.log));
         let (total, journaled, pending) = (self.log_total, self.journaled, std::mem::take(&mut self.pending_closed));
-        let (sandbox, cap) = (self.sandbox, self.venue_max_open);
+        let (sandbox, cap, fr, mr) = (self.sandbox, self.venue_max_open, self.fut_rates, self.margin_rates);
         *self = Engine::new(&q, s, self.fees);
-        self.venue_max_open = cap;
+        (self.venue_max_open, self.fut_rates, self.margin_rates) = (cap, fr, mr);
         (self.clock, self.sandbox) = (clock, sandbox);
         self.merge_positions = merge;
         self.risk = risk;
@@ -737,7 +744,7 @@ impl Engine {
 
     fn apply_fill(&mut self, o: &mut Order, price: Decimal, q: Decimal, liq: Liquidity, ts: i64) {
         if let Some(t) = o.fut.clone() {
-            let (notional, fee) = self.fill_fut(o, &t, price, q, ts);
+            let (notional, fee) = self.fill_fut(o, &t, price, q, liq, ts);
             o.filled = add(&o.filled, &q).normalize();
             o.notional = r8(add(&o.notional, &notional));
             o.fees = r8(add(&o.fees, &fee));
@@ -867,7 +874,7 @@ impl Engine {
         positions: (Vec<Position>, Vec<ClosedPosition>, u64, bool), risk: RiskLimits, log: Vec<LogEntry>) -> Engine {
         let (positions, closed_positions, next_pos, merge_positions) = positions;
         Engine { fees, start_balance: start, balances, lots, open, closed, fills, next_id, positions, closed_positions, next_pos, merge_positions, risk, log, marks: BTreeMap::new(), last_manual: None, version: 0,
-            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0, sandbox: false, clouds: vec![], next_cloud: 1, venue_max_open: cloud::VENUE_MAX_OPEN }
+            log_total: 0, journaled: 0, pending_closed: vec![], clock: 0, sandbox: false, clouds: vec![], next_cloud: 1, venue_max_open: cloud::VENUE_MAX_OPEN, fut_rates: None, margin_rates: None }
     }
     pub(crate) fn next_pos(&self) -> u64 { self.next_pos }
     pub(crate) fn next_id(&self) -> u64 { self.next_id }

@@ -134,3 +134,66 @@ fn rest_candles_trades_depth() {
     let (b, a) = kr::parse_depth(dp).unwrap();
     assert_eq!((b[0].0, a[0].1), (d("30297.00000"), d("2.059")));
 }
+
+// ── private REST (step 3): signing and answers ──
+#[test]
+fn private_sign_matches_kraken_docs_example() {
+    use adapter_kraken_public::private as p;
+    // docs.kraken.com «Spot REST Authentication», the worked example
+    let secret = p::secret_of("kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg==").unwrap();
+    let body = "nonce=1616492376594&ordertype=limit&pair=XBTUSD&price=37500&type=buy&volume=1.25";
+    assert_eq!(p::sign("/0/private/AddOrder", "1616492376594", body, &secret), "4/dpxb3iT4tp/ZCVEwSnEsLxx0bqyhLpdfOpc6fn7OR8+UClSV5n9E6aSS8MPtnRfp32bAb0nmbRn6H8ndwLUQ==");
+    // SHA-256 test vector, base64
+    assert_eq!(p::sha256(b"abc").iter().map(|b| format!("{b:02x}")).collect::<String>(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(p::b64(b"Ma"), "TWE=");
+    assert!(p::secret_of("abc").is_err());
+}
+
+#[test]
+fn private_answers_parse() {
+    use adapter_kraken_public::private as p;
+    assert!(p::result(r#"{"error":["EAPI:Invalid key"]}"#).unwrap_err().starts_with("unauthorized"));
+    assert!(p::result(r#"{"error":["EGeneral:Permission denied"]}"#).unwrap_err().starts_with("forbidden"));
+    let r = p::result(r#"{"error":[],"result":{"XXBT":{"balance":"0.5","hold_trade":"0.1"},"ZUSD":{"balance":"100.25","hold_trade":"0"},"SOL":{"balance":"0","hold_trade":"0"}}}"#).unwrap();
+    assert_eq!(p::balances(&r), vec![("BTC".into(), "0.4".into(), "0.1".into()), ("USD".into(), "100.25".into(), "0".into())]);
+    let r = p::result(r#"{"error":[],"result":{"open":{"OABC-1":{"status":"open","opentm":1764950000.5,"userref":7476686,"vol":"0.01","vol_exec":"0","price":"0","fee":"0","descr":{"pair":"XBTUSD","type":"buy","ordertype":"limit","price":"90000.0"}}}}}"#).unwrap();
+    let o = &p::orders(&r, "open")[0];
+    assert_eq!((o.id.as_str(), o.pair_alt.as_str(), o.side.as_str(), o.kind.as_str(), o.price.as_str(), o.status.as_str(), o.ours), ("OABC-1", "XBTUSD", "BUY", "limit_limit_gtc", "90000.0", "OPEN", true));
+    assert_eq!(p::iso(1764950000.5), "2025-12-05T15:53:20Z");
+    assert_eq!(p::add_order_form("XXBTZUSD", "buy", "limit", "0.01", "90000", true, false).unwrap(), "ordertype=limit&type=buy&volume=0.01&pair=XXBTZUSD&userref=7476686&price=90000&oflags=post");
+    assert_eq!(p::txid(&p::result(r#"{"error":[],"result":{"txid":["OUF4EM-FRGI2-MQMWZD"]}}"#).unwrap()).as_deref(), Some("OUF4EM-FRGI2-MQMWZD"));
+}
+
+// ── futures (step 4): the Derivatives WebSocket and REST, examples of docs.kraken.com ──
+#[test]
+fn futures_ws_and_rest_parse() {
+    use adapter_coinbase_public::{Channel, Event};
+    use adapter_kraken_public::futures as kf;
+    assert!(kf::is_futures("PF_XBTUSD") && kf::is_perp("PF_XBTUSD") && !kf::is_perp("FF_XBTUSD_251226") && !kf::is_futures("BTC-USD"));
+    assert_eq!(kf::base_quote("PF_XBTUSD"), ("BTC".to_string(), "USD".to_string()));
+    assert_eq!(kf::base_quote("FF_ETHUSD_251226"), ("ETH".to_string(), "USD".to_string()));
+    assert_eq!(kf::subscribe(Channel::MarketTrades, &["PF_XBTUSD"], true).unwrap(), r#"{"event":"subscribe","feed":"trade","product_ids":["PF_XBTUSD"]}"#);
+    let m = kf::parse_message(r#"{"feed":"book_snapshot","product_id":"PF_XBTUSD","timestamp":1612269825817,"seq":326072249,"tickSize":null,"bids":[{"price":34892.5,"qty":6385}],"asks":[{"price":34911.5,"qty":20598}]}"#).unwrap();
+    let Event::Book(b) = &m.events[0] else { panic!() };
+    assert_eq!((b.levels.len(), b.levels[0].price.to_string(), b.levels[1].size.to_string()), (2, "34892.5".to_string(), "20598".to_string()));
+    let m = kf::parse_message(r#"{"feed":"book","product_id":"PF_XBTUSD","side":"sell","seq":326094134,"price":34981,"qty":0,"timestamp":1612269953629}"#).unwrap();
+    let Event::Book(b) = &m.events[0] else { panic!() };
+    assert!(b.levels[0].size.is_zero());
+    let m = kf::parse_message(r#"{"feed":"trade_snapshot","product_id":"PF_XBTUSD","trades":[{"feed":"trade","product_id":"PF_XBTUSD","uid":"b","side":"sell","type":"fill","seq":655508,"time":1612269657781,"qty":440,"price":34893},{"feed":"trade","product_id":"PF_XBTUSD","uid":"a","side":"buy","type":"fill","seq":655507,"time":1612269657000,"qty":1,"price":34890}]}"#).unwrap();
+    let Event::Trades { snapshot: true, trades } = &m.events[0] else { panic!() };
+    assert_eq!((trades.len(), trades[0].trade_id.as_str(), trades[1].ts_exchange), (2, "a", 1_612_269_657_781_000_000));
+    assert!(matches!(kf::parse_message(r#"{"event":"subscribed","feed":"trade","product_ids":["PF_XBTUSD"]}"#).unwrap().events[0], Event::Subscriptions));
+    // tickers + instruments → products (only linear USD contracts)
+    let ins = kf::parse_instruments(r#"{"result":"success","instruments":[{"symbol":"PF_XBTUSD","tickSize":1,"contractSize":1,"contractValueTradePrecision":4,"tradeable":true},{"symbol":"pf_ethusd","tickSize":0.1,"contractSize":1}]}"#).unwrap();
+    let ps = kf::products(&ins, r#"{"result":"success","tickers":[{"symbol":"PF_XBTUSD","last":90000,"markPrice":90010,"vol24h":1200.5,"openInterest":3000,"relativeFundingRate":1.2e-5,"change24h":-1.234,"suspended":false},{"symbol":"PI_XBTUSD","last":1}]}"#).unwrap();
+    assert_eq!(ps.len(), 1);
+    assert_eq!(ps[0].base_increment.map(|d| d.to_string()), Some("0.0001".to_string()));
+    assert_eq!((ps[0].base.as_str(), ps[0].market.as_str(), ps[0].funding_rate.as_ref().map(|d| d.to_string())), ("BTC", "futures", Some("0.0000120000".to_string())));
+    // candles: 2 h from 1 h
+    let cs = kf::parse_candles("PF_XBTUSD", adapter_coinbase_public::rest::Granularity::TwoHour,
+        r#"{"candles":[{"time":1764900000000,"open":"1","high":"3","low":"1","close":"2","volume":5},{"time":1764903600000,"open":"2","high":"4","low":"0.5","close":"3","volume":7}],"more_candles":false}"#, 1_864_900_000_000_000_000).unwrap();
+    assert_eq!(cs.len(), 1);
+    assert_eq!((cs[0].high.to_string(), cs[0].low.to_string(), cs[0].close.to_string(), cs[0].volume.to_string()), ("4".into(), "0.5".into(), "3".into(), "12".into()));
+    let (b, a) = kf::parse_orderbook(r#"{"result":"success","orderBook":{"bids":[[89990,2],[90000,1]],"asks":[[90020,3],[90010,4]]}}"#).unwrap();
+    assert_eq!((b[0].0.to_string(), a[0].0.to_string()), ("90000".into(), "90010".into()));
+}

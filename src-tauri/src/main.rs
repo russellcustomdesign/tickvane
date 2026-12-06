@@ -20,6 +20,7 @@ mod ai;
 mod strata;
 mod patterns;
 mod exchange;
+mod krex;
 mod notify;
 mod venue;
 mod md;
@@ -83,6 +84,7 @@ fn main() {
             // the platform window only chooses venues: no market, no strategies, no tray
             if venue::id().is_none() { return Ok(()); }
             tauri::async_runtime::spawn(watch::run(app.handle().clone()));
+            tauri::async_runtime::spawn(demo::funding_loop(app.handle().clone()));
             tauri::async_runtime::spawn(runtime::run(app.handle().clone()));
             tauri::async_runtime::spawn(ticks::run(app.handle().clone()));
             tauri::async_runtime::spawn(reports::run(app.handle().clone()));

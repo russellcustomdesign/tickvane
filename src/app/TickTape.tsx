@@ -37,6 +37,8 @@ interface Props {
   onHover?: ChartHover;
   onLineDrag?: ChartDrag;
   onLineClick?: ChartLineClick;
+  /** CVD line over the volume bars (default on). */
+  cvd?: boolean;
   /** Trades below this value (price × size, quote currency) are drawn as faint specks. */
   minNotional?: number;
 }
@@ -270,6 +272,32 @@ export function TickTape(props: Props) {
       const x = cx - bw / 2, hb = (buy / vmax) * (volB - volT), hs = (sell / vmax) * (volB - volT);
       g.fillStyle = P.up; g.fillRect(x, volB - hb, bw, hb);
       g.fillStyle = P.down; g.fillRect(x, volB - hb - hs, bw, hs);
+    }
+    // CVD (owner 2026-12-05): cumulative buys − sells over the loaded history, as a line over the volume bars (its own
+    // scale: the visible low and high); a rising line while the price stalls = buyers absorb, and the reverse
+    if (data.current.cvd !== false && end > start) {
+      let cum = 0;
+      for (let s = 0; s < start; s++) cum += slots[s].buy - slots[s].sell;
+      const pts = new Map<number, number>();
+      for (let s = start; s < end; s++) {
+        cum += slots[s].buy - slots[s].sell;
+        pts.set(v.px >= 1 ? s : Math.floor(xOf(s)), cum);
+      }
+      let lo = Infinity, hi = -Infinity;
+      for (const c of pts.values()) { lo = Math.min(lo, c); hi = Math.max(hi, c); }
+      if (hi > lo) {
+        const yc = (c: number) => volB - ((c - lo) / (hi - lo)) * (volB - volT - 4);
+        g.save(); g.strokeStyle = P.accent; g.lineWidth = 1.5; g.beginPath();
+        let first = true;
+        for (const [key, c] of pts) {
+          const x = v.px >= 1 ? xOf(key) : key + 0.5, y = yc(c);
+          if (first) { g.moveTo(x, y); first = false; } else g.lineTo(x, y);
+        }
+        g.stroke();
+        g.textAlign = "right"; g.fillStyle = P.accent;
+        g.fillText(`CVD ${compact(locale, cum)}`, plotR - 4, volT + 8);
+        g.restore();
+      }
     }
     g.strokeStyle = P.axis; g.beginPath(); g.moveTo(0, volT - 3.5); g.lineTo(plotR, volT - 3.5); g.stroke();
 

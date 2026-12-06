@@ -140,9 +140,13 @@ export interface ProductRow {
   /** futures: highest leverage the venue allows (null when the product does not say) */
   max_lev?: number | null;
 }
-export type Market = "spot" | "futures";
-/** Coinbase US futures ids end with -CDE (Coinbase Derivatives Exchange), e.g. BIP-20DEC30-CDE. */
-export const isFutures = (id: string) => id.endsWith("-CDE");
+/** "margin": Kraken spot pairs with leverage (demo only, owner 2026-12-05). */
+export type Market = "spot" | "futures" | "margin";
+/** Coinbase US futures ids end with -CDE (Coinbase Derivatives Exchange), e.g. BIP-20DEC30-CDE; Kraken futures are
+ *  PF_ (perpetuals) and FF_ (dated) symbols, e.g. PF_XBTUSD, FF_ETHUSD_251226 (owner 2026-12-05). */
+export const isFutures = (id: string) => id.endsWith("-CDE") || /^(PF|FF|PI|FI)_/.test(id);
+/** A Kraken perpetual (PF_ / PI_)? */
+export const isKrPerp = (id: string) => /^(PF|PI)_/.test(id);
 
 const productsCache: Partial<Record<Market, Promise<ProductRow[]>>> = {};
 /** Futures ids → their coin (filled when the futures list loads), for short labels like "BTC PERP". */
@@ -151,6 +155,11 @@ const futBase = new Map<string, string>();
 /** A short label for a pair: spot ids as they are, futures as "<coin> PERP". */
 export function pairLabel(id: string): string {
   if (!isFutures(id)) return id;
+  const kr = /^(PF|FF|PI|FI)_([A-Z0-9]+?)(USD)(?:_(\d{6}))?$/.exec(id);
+  if (kr) {
+    const coin = futBase.get(id) ?? (kr[2] === "XBT" ? "BTC" : kr[2] === "XDG" ? "DOGE" : kr[2]);
+    return kr[4] ? `${coin} ${kr[4].slice(4, 6)}.${kr[4].slice(2, 4)}.${kr[4].slice(0, 2)}` : `${coin} PERP`;
+  }
   const b = futBase.get(id);
   return b ? `${b} PERP` : id.replace(/-\d+[A-Z]{3}\d+-CDE$/, "") + " PERP";
 }

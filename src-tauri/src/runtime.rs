@@ -96,7 +96,7 @@ pub fn runtime_configure(app: AppHandle, st: State<'_, RuntimeState>, items: Vec
         let Ok(s) = Strategy::parse(&text) else { continue };
         let status = if s.needs_book() || s.needs_ticks() { "tick_only" } else if s.inds().count() == 0 { "no_indicators" }
             // signals never trade, so they already work on futures and for shorts
-            else if mode == "trade" && adapter_coinbase_public::is_futures(&product) { "futures_soon" } else if mode == "trade" && s.short { "short_needs_futures" } else { "stopped" };
+            else if mode == "trade" && crate::md::is_futures(&product) { "futures_soon" } else if mode == "trade" && s.short { "short_needs_futures" } else { "stopped" };
         next.push(Slot { id, name: s.name.clone(), product, mode, run: None, status: status.to_string(), waiting: vec![] });
     }
     // strategies switched off: their waiting entry orders go

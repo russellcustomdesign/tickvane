@@ -29,11 +29,20 @@ fn wanted(app: &AppHandle) -> BTreeSet<String> {
 }
 
 pub async fn run(app: AppHandle) {
+    // Kraken futures live on their own WebSocket (owner 2026-12-05): a second connection for them
+    if crate::md::kraken() { tauri::async_runtime::spawn(run_part(app.clone(), true)); }
+    run_part(app, false).await
+}
+
+/// The wanted pairs of one connection: Kraken futures (`fut`) or the rest.
+fn wanted_part(app: &AppHandle, fut: bool) -> Vec<String> { wanted(app).into_iter().filter(|p| crate::md::kr_fut(p) == fut).collect() }
+
+async fn run_part(app: AppHandle, fut: bool) {
     let client = reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(10)).build().ok();
     loop {
-        let set = wanted(&app);
+        let set = wanted_part(&app, fut);
         if set.is_empty() { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
-        let Ok((ws, _)) = connect_async(crate::md::ws_url()).await else { tokio::time::sleep(Duration::from_secs(5)).await; continue };
+        let Ok((ws, _)) = connect_async(crate::md::ws_url_for(&set[0])).await else { tokio::time::sleep(Duration::from_secs(5)).await; continue };
         let (mut tx, mut rx) = ws.split();
         let ids: Vec<&str> = set.iter().map(String::as_str).collect();
         let mut ok = true;
@@ -43,7 +52,7 @@ pub async fn run(app: AppHandle) {
         }
         if !ok { tokio::time::sleep(Duration::from_secs(5)).await; continue; }
         let mut check = tokio::time::interval(Duration::from_secs(2));
-        let mut parser = crate::md::Parser::default();
+        let mut parser = crate::md::Parser::for_product(&set[0]);
         let mut pinged = now_ms();
         loop {
             tokio::select! {
@@ -68,8 +77,15 @@ pub async fn run(app: AppHandle) {
                     Some(Ok(_)) => {}
                 },
                 _ = check.tick() => {
-                    if wanted(&app) != set { break; }
-                    if now_ms() - pinged > 30_000 { pinged = now_ms(); if let Some(p) = crate::md::ping() { let _ = tx.send(Message::Text(p.into())).await; } }
+                    if wanted_part(&app, fut) != set { break; }
+                    if now_ms() - pinged > 30_000 {
+                        pinged = now_ms();
+                        match crate::md::ping_for(&set[0]) {
+                            Some(p) => { let _ = tx.send(Message::Text(p.into())).await; }
+                            None if fut => { let _ = tx.send(Message::Ping(Default::default())).await; }
+                            None => {}
+                        }
+                    }
                 }
             }
         }

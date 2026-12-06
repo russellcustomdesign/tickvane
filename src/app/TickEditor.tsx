@@ -12,7 +12,7 @@ import { gateConds, gateSaved, setGateCond, type GateCond } from "./tick-logic.t
 /** Field groups of the «Фильтры» tab (the market-analysis numbers). */
 const GATE_GROUPS: [string, readonly string[]][] = [
   ["base", ALL_FILTER_FIELDS.filter((f) => !(EXT_FIELDS as readonly string[]).includes(f))],
-  ["flow", ["dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m"]],
+  ["flow", ["dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "bsh1h", "cdiv1h", "abs5m", "whl5m", "tps1m"]],
   ["vol", ["chg1m", "chg5m", "chg1h", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc"]],
   ["link", ["corr1h", "beta1h", "rs1h", "brd1h"]],
   ["fut", ["fund", "basis", "oi", "oi1h"]],

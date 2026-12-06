@@ -26,9 +26,11 @@ export interface ScanCond { f: string; op: ">" | "<"; v: number }
 export interface ScanFilter { id: string; name: string; alerts: boolean; market?: "spot" | "futures"; conds: ScanCond[] }
 /** What the table shows: spot pairs to USD or USDC, or US futures. */
 /** «MARGIN»: Kraken spot USD pairs that can be traded on margin. */
-export type ScanMarket = "USD" | "USDC" | "FUT" | "MARGIN";
+export type ScanMarket = "USD" | "USDC" | "FUT" | "MARGIN" | "PERP" | "KFUT";
+/** A futures view: Coinbase «Фьючерсы» (FUT), Kraken «Перпы» (PERP, PF_) and «Фьючерсы» (KFUT, FF_). */
+export const isFutView = (q: ScanMarket) => q === "FUT" || q === "PERP" || q === "KFUT";
 /** The table to show for a filter: futures → FUT; spot → the current spot quote (USD if the table shows futures). */
-export function marketFor(f: ScanFilter, view: ScanMarket): ScanMarket { return f.market === "futures" ? "FUT" : view === "FUT" ? "USD" : view; }
+export function marketFor(f: ScanFilter, view: ScanMarket): ScanMarket { return f.market === "futures" ? (isFutView(view) ? view : "FUT") : isFutView(view) ? "USD" : view; }
 
 /** Fields a condition can test (same as strategy_core::scan::FIELDS), grouped for the picker. Volumes and largest
  * trades are in the quote currency; tr* are trend angles in degrees (above 10 long, below −10 short). */
@@ -42,14 +44,14 @@ export const FILTER_FIELDS = ["vol24", "vol4h", "vol5m", "vol1m", "chg24", "pric
 export const EXT_FIELDS = ["chg1m", "chg5m", "chg1h", "dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m",
   "whl5m", "tps1m", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc", "corr1h", "beta1h", "rs1h", "brd1h",
   "fund", "basis", "oi", "oi1h", "dep05b", "dep05a", "bimb1",
-  "zsup", "zres", "zsups", "zress", "zin", "pfig", "pbrk", "pcnt", "btc1h", "btc4h"] as const;
+  "zsup", "zres", "zsups", "zress", "zin", "pfig", "pbrk", "pcnt", "btc1h", "btc4h", "bsh1h", "cdiv1h"] as const;
 /** Pattern fields (owner 2026-11-28): zones and figures from every pair's 15m / 1h / 4h candles. zsup, zres — %;
  * zsups, zress, zin — zone score 0–100; pfig, pbrk — ±score; pcnt — a count. */
 export const PAT_FIELDS: readonly ExtField[] = ["zsup", "zsups", "zres", "zress", "zin", "pfig", "pbrk", "pcnt"];
 export type ExtField = typeof EXT_FIELDS[number];
 /** Column groups of the table (beyond pair, price, 24 h change and 24 h volume). */
 export const COL_GROUPS: Record<string, readonly ExtField[]> = {
-  flow: ["dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "abs5m", "whl5m", "tps1m"],
+  flow: ["dlt1m", "dlt5m", "dlt1h", "dlt4h", "bsh1m", "bsh5m", "bsh1h", "cdiv1h", "abs5m", "whl5m", "tps1m"],
   vol: ["chg1m", "chg5m", "chg1h", "spr", "sprx", "atr5m", "rv1h", "sqz", "vwap", "poc"],
   link: ["corr1h", "beta1h", "rs1h", "chg1h", "brd1h", "btc1h", "btc4h"],
   fut: ["fund", "basis", "oi", "oi1h", "dlt5m", "bsh5m"],

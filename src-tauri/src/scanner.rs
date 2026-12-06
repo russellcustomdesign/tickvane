@@ -92,7 +92,7 @@ const KRAKEN_MARGIN: [(&str, u32); 29] = [("AAVE-USD", 5), ("ADA-USD", 10), ("AL
 
 /// The margin pairs from `margin-pairs.txt` (one «PAIR leverage» per line, # comments); the file is made from
 /// `KRAKEN_MARGIN` when missing.
-fn margin_pairs(app: &AppHandle) -> BTreeMap<String, u32> {
+pub(crate) fn margin_pairs(app: &AppHandle) -> BTreeMap<String, u32> {
     let Some(p) = crate::venue::dir(app).map(|d| d.join("margin-pairs.txt")) else { return BTreeMap::new() };
     if !p.exists() {
         let mut t = String::from("# Маржинальные пары Kraken для клиентов США (Kraken Pro → Маржа). Одна строка: пара и плечо.\n# Измените список, если Kraken добавит или уберёт пары; программа перечитывает его каждые 5 минут.\n");
@@ -143,7 +143,17 @@ pub fn spread_now(app: &AppHandle, id: &str) -> Option<f64> {
     g.spread.get(id).and_then(|s| s.now(now_ms()))
 }
 /// Is the pair in the table's view («Маржа»: the spot USD pairs with margin)?
-fn in_view(g: &Inner, id: &str) -> bool { if g.quote == "MARGIN" { market_of(id) == "USD" && g.margin.contains_key(id) } else { market_of(id) == g.quote } }
+/// Kraken (owner 2026-12-05): «Перпы» = its perpetuals (PF_), «Фьючерсы» = its dated futures (FF_).
+fn in_view(g: &Inner, id: &str) -> bool {
+    match g.quote.as_str() {
+        "MARGIN" => market_of(id) == "USD" && g.margin.contains_key(id),
+        "PERP" => market_of(id) == "FUT" && adapter_kraken_public::futures::is_perp(id),
+        "KFUT" => market_of(id) == "FUT" && !adapter_kraken_public::futures::is_perp(id),
+        q => market_of(id) == q,
+    }
+}
+/// The market of a view: «Маржа» shows spot USD pairs, «Перпы» / «Фьючерсы» of Kraken are futures.
+fn market_of_view(q: &str) -> &str { match q { "MARGIN" => "USD", "PERP" | "KFUT" => "FUT", x => x } }
 
 /// Live books kept by the scanner at most (the pairs of the owner's filters).
 const WATCH_MAX: usize = 30;
@@ -165,11 +175,11 @@ fn market_of(id: &str) -> &'static str { if crate::md::is_futures(id) { "FUT" } 
 /// Show `view` ("USD", "USDC", "FUT"; anything else is USD): a new spot quote drops the other quote's spot history
 /// (futures and the largest trades are kept); futures start loading.
 fn choose(g: &mut Inner, view: &str) {
-    let v = match view { "USDC" => "USDC", "FUT" | "futures" => "FUT", "MARGIN" => "MARGIN", _ => "USD" };
+    let v = match view { "USDC" => "USDC", "FUT" | "futures" => "FUT", "MARGIN" => "MARGIN", "PERP" => "PERP", "KFUT" => "KFUT", _ => "USD" };
     // «Маржа» shows spot USD pairs
-    let sv = if v == "MARGIN" { "USD" } else { v };
+    let sv = market_of_view(v);
     if g.spot.is_empty() { g.spot = "USD".into(); }
-    if v == "FUT" { g.fut = true; } else if g.spot != sv {
+    if sv == "FUT" { g.fut = true; } else if g.spot != sv {
         let old = std::mem::replace(&mut g.spot, sv.to_string());
         let gone = |id: &String| market_of(id) == old;
         g.ids.retain(|id| !gone(id));
@@ -253,7 +263,7 @@ fn table(st: &ScanState) -> Result<String, String> {
     let now = now_ms();
     let num = |x: f64| strategy_core::json::num(x);
     let tr = |t: &Option<Trend>| match t { Some(t) => format!("{{\"a\":{:.1},\"d\":{},\"c\":{:.2},\"w\":{:.2}}}", t.angle, t.dir, t.change_pct, t.width_pct), None => "null".into() };
-    let brd = brd_of(&g, if g.quote == "MARGIN" { "USD" } else { &g.quote }, now);
+    let brd = brd_of(&g, market_of_view(&g.quote), now);
     let rows: Vec<String> = g.ids.iter().filter(|id| in_view(&g, id)).filter_map(|id| {
         let s = g.series.get(id)?;
         if !g.seeded.contains_key(id) && s.last_trade == 0 { return None; }
@@ -378,9 +388,9 @@ pub fn ai_overview(app: &AppHandle, quote: Option<&str>, filter: Option<&str>, s
     // the market: asked, else the filter's, else the table's
     let market = match quote.map(|q| q.to_ascii_uppercase()) {
         Some(q) if q == "USDC" => "USDC".to_string(), Some(q) if q == "FUT" || q == "FUTURES" => "FUT".to_string(), Some(_) => "USD".to_string(),
-        None => match &f { Some(f) if f.futures => "FUT".to_string(), Some(_) => g.spot.clone(), None => if g.quote == "MARGIN" { "USD".into() } else { g.quote.clone() } },
+        None => match &f { Some(f) if f.futures => "FUT".to_string(), Some(_) => g.spot.clone(), None => market_of_view(&g.quote).to_string() },
     };
-    if market == "FUT" { if !g.fut { g.fut = true; g.listed = 0; } } else if market != g.spot { let view = g.quote.clone(); choose(&mut g, &market); if view == "FUT" { g.quote = view; } }
+    if market == "FUT" { if !g.fut { g.fut = true; g.listed = 0; } } else if market != g.spot { let view = g.quote.clone(); choose(&mut g, &market); if market_of_view(&view) == "FUT" { g.quote = view; } }
     let now = now_ms();
     let key = if strategy_core::scan::is_field(sort) { sort } else { "vol24" };
     let mut rows: Vec<(f64, String)> = g.ids.iter().filter(|id| market_of(id) == market).filter(|id| g.seeded.contains_key(*id)).filter_map(|id| {
@@ -495,8 +505,6 @@ pub async fn run(app: AppHandle) {
         if st.reseed.swap(false, Ordering::SeqCst) { if let Ok(mut g) = st.inner.lock() { g.seeded.clear(); g.listed = 0; } }
         // the pair list (the most traded first)
         let (listed, quote, fut) = match st.inner.lock() { Ok(mut g) => { settle(&mut g); (g.listed, g.spot.clone(), g.fut) }, Err(_) => continue };
-        // Kraken futures come in step 4: until then no futures list (and no error about it)
-        let fut = fut && !crate::md::kraken();
         if now - listed >= LIST_MS {
             // spot and futures lists are read separately: one failing keeps the other (and the pairs already known)
             let mut errs: Vec<String> = vec![];
@@ -527,7 +535,7 @@ pub async fn run(app: AppHandle) {
                             (p.id.clone(), p.volume_24h.map(|x| f(&x)).unwrap_or(0.0) * p.price.map(|x| f(&x)).unwrap_or(0.0) * cs, cs)
                         }).collect();
                         fs.sort_by(|a, b| b.1.total_cmp(&a.1));
-                        if fs.is_empty() { errs.push(format!("futures list: no -CDE products among {}", futs.len())); }
+                        if fs.is_empty() { errs.push(format!("futures list: no futures among {}", futs.len())); }
                         if let Ok(mut g) = st.inner.lock() { fut_info(&mut g, &futs, now); }
                         Some(fs)
                     }
@@ -543,7 +551,7 @@ pub async fn run(app: AppHandle) {
                 let mut ps = spot_list.clone().unwrap_or(keep_spot);
                 ps.extend(fut_list.clone().unwrap_or(keep_fut));
                 // the market the table shows is loaded first, then the pairs of the owner's filters
-                let view = if g.quote == "MARGIN" { "USD".to_string() } else { g.quote.clone() };
+                let view = market_of_view(&g.quote).to_string();
                 ps.sort_by_key(|p| market_of(&p.0) != view);
                 for p in &ps { if p.2 != 1.0 { g.mult.insert(p.0.clone(), p.2); } }
                 g.ids = ps.into_iter().map(|p| p.0).collect();
@@ -825,18 +833,29 @@ fn on_ticker(st: &ScanState, text: &str) {
     }
 }
 
-/// Trades of every pair of the table (one WebSocket, 50 pairs per subscribe message) → candles and largest trades.
+/// Trades of every pair of the table → candles and largest trades. Kraken's futures live on their own WebSocket
+/// (owner 2026-12-05), so Kraken gets a second connection for them.
 async fn trades(app: AppHandle) {
+    if crate::md::kraken() { tauri::async_runtime::spawn(trades_part(app.clone(), true)); }
+    trades_part(app, false).await
+}
+
+/// The pairs of one connection: Kraken futures (`fut`) or the rest.
+fn part_ids(g: &Inner, fut: bool) -> Vec<String> { g.ids.iter().filter(|id| crate::md::kr_fut(id) == fut).cloned().collect() }
+
+/// One WebSocket, 50 pairs per subscribe message.
+async fn trades_part(app: AppHandle, fut: bool) {
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(st) = app.try_state::<ScanState>() else { continue };
         if !st.active.load(Ordering::SeqCst) { continue; }
-        let ids: Vec<String> = st.inner.lock().map(|g| g.ids.clone()).unwrap_or_default();
+        let ids: Vec<String> = st.inner.lock().map(|g| part_ids(&g, fut)).unwrap_or_default();
         if ids.is_empty() { continue; }
         let set: BTreeSet<String> = ids.iter().cloned().collect();
-        let Ok((ws, _)) = connect_async(crate::md::ws_url()).await else { tokio::time::sleep(Duration::from_secs(3)).await; continue };
+        let Ok((ws, _)) = connect_async(crate::md::ws_url_for(&ids[0])).await else { tokio::time::sleep(Duration::from_secs(3)).await; continue };
         let (mut tx, mut rx) = ws.split();
-        let mut ok = match crate::md::sub(Channel::Heartbeats, &["BTC-USD"], true) { Some(m) => tx.send(Message::Text(m.into())).await.is_ok(), None => true };
+        let hb = if fut { ids[0].as_str() } else { "BTC-USD" };
+        let mut ok = match crate::md::sub(Channel::Heartbeats, &[hb], true) { Some(m) => tx.send(Message::Text(m.into())).await.is_ok(), None => true };
         for chunk in ids.chunks(50) {
             let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
             let Some(trades) = crate::md::sub(Channel::MarketTrades, &refs, true) else { continue };
@@ -845,13 +864,13 @@ async fn trades(app: AppHandle) {
             if let Some(tb) = crate::md::quotes_sub(&refs) { if tx.send(Message::Text(tb.into())).await.is_err() { ok = false; break; } }
         }
         if !ok { tokio::time::sleep(Duration::from_secs(3)).await; continue; }
-        if let Ok(mut g) = st.inner.lock() { g.connected = true; g.books.clear(); g.depth.clear(); };
+        if let Ok(mut g) = st.inner.lock() { g.connected = true; g.books.retain(|k, _| !set.contains(k)); g.depth.retain(|k, _| !set.contains(k)); };
         let mut check = tokio::time::interval(Duration::from_secs(5));
         let mut depth_tick = tokio::time::interval(Duration::from_secs(1));
         let mut lost = true;
         // live books of the watched pairs (subscribed / dropped as the filters' pairs change)
         let mut booked: BTreeSet<String> = BTreeSet::new();
-        let mut parser = crate::md::Parser::default();
+        let mut parser = crate::md::Parser::for_product(&ids[0]);
         let mut pinged = now_ms();
         loop {
             tokio::select! {
@@ -893,7 +912,7 @@ async fn trades(app: AppHandle) {
                 },
                 // the pair list changed (not just its order): subscribe again; the watched books follow the filters
                 _ = check.tick() => {
-                    if st.inner.lock().map(|g| g.ids.iter().cloned().collect::<BTreeSet<String>>() != set).unwrap_or(true) { lost = false; break; }
+                    if st.inner.lock().map(|g| part_ids(&g, fut).into_iter().collect::<BTreeSet<String>>() != set).unwrap_or(true) { lost = false; break; }
                     let (want, broken): (BTreeSet<String>, Vec<String>) = st.inner.lock().map(|g| (g.watch.intersection(&set).cloned().collect(),
                         g.books.iter().filter(|(_, b)| !b.is_synced() && b.updates_applied > 0).map(|(k, _)| k.clone()).collect())).unwrap_or_default();
                     // a book that lost sync: drop it and subscribe again (a fresh snapshot comes)
@@ -915,12 +934,21 @@ async fn trades(app: AppHandle) {
                 }
                 _ = depth_tick.tick() => {
                     if let Ok(mut g) = st.inner.lock() { book_depth(&mut g, now_ms()); }
-                    if now_ms() - pinged > 30_000 { pinged = now_ms(); if let Some(p) = crate::md::ping() { let _ = tx.send(Message::Text(p.into())).await; } }
+                    if now_ms() - pinged > 30_000 {
+                        pinged = now_ms();
+                        match crate::md::ping_for(&ids[0]) {
+                            Some(p) => { let _ = tx.send(Message::Text(p.into())).await; }
+                            None if fut => { let _ = tx.send(Message::Ping(Default::default())).await; }
+                            None => {}
+                        }
+                    }
                 }
             }
         }
         let _ = tx.close().await;
         // trades were missed while disconnected: every pair is checked against the venue again (oldest first)
-        if let Ok(mut g) = st.inner.lock() { g.connected = false; if lost { for v in g.seeded.values_mut() { *v = 0; } } };
+        if let Ok(mut g) = st.inner.lock() {
+            if !fut { g.connected = false; }
+            if lost { for (k, v) in g.seeded.iter_mut() { if set.contains(k) { *v = 0; } } } };
     }
 }

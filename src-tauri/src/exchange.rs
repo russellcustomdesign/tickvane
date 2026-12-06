@@ -1,4 +1,4 @@
-// Real Coinbase account, M4 steps 1–2 (owner 2026-11-25: «ключи Coinbase и реальный счёт: балансы и позиции в
+// Real Coinbase account, M4 steps 1–2 (and, through krex.rs, the real Kraken account: owner 2026-12-05) (owner 2026-11-25: «ключи Coinbase и реальный счёт: балансы и позиции в
 // программе, перевод денег с фьючерсов на спот, переключатель Демо / Реальный»).
 //
 // Two CDP API keys (Ed25519) in the Windows Credential Manager, never in files and never shown again:
@@ -28,6 +28,7 @@ fn slot_ok(slot: &str) -> Result<(), String> { if SLOTS.contains(&slot) { Ok(())
 /// Save a key (name like organizations/…/apiKeys/… or the key id; secret = the base64 text of an Ed25519 key).
 #[tauri::command]
 pub fn cb_key_set(slot: String, name: String, secret: String) -> Result<(), String> {
+    if kraken() { return crate::krex::key_set(&slot, &name, &secret); }
     slot_ok(&slot)?;
     let (name, secret) = (name.trim(), secret.trim());
     if name.is_empty() || name.len() > 300 { return Err("bad_name: paste the key name (id)".into()); }
@@ -39,6 +40,7 @@ pub fn cb_key_set(slot: String, name: String, secret: String) -> Result<(), Stri
 
 #[tauri::command]
 pub fn cb_key_clear(slot: String) -> Result<(), String> {
+    if kraken() { crate::krex::key_clear(); return Ok(()); }
     slot_ok(&slot)?;
     for w in ["name", "secret"] { if let Some(e) = entry(&slot, w) { let _ = e.delete_credential(); } }
     Ok(())
@@ -46,7 +48,10 @@ pub fn cb_key_clear(slot: String) -> Result<(), String> {
 
 /// Which keys are saved (no network): {"trade":true,"transfer":false}.
 #[tauri::command]
-pub fn cb_keys() -> String { format!("{{\"trade\":{},\"transfer\":{}}}", creds("trade").is_some(), creds("transfer").is_some()) }
+pub fn cb_keys() -> String {
+    if kraken() { return format!("{{\"trade\":{},\"transfer\":false}}", crate::krex::has_key()); }
+    format!("{{\"trade\":{},\"transfer\":{}}}", creds("trade").is_some(), creds("transfer").is_some())
+}
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().user_agent("tickvane/0.1").timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())
@@ -90,6 +95,7 @@ async fn perms(c: &reqwest::Client, slot: &str) -> String {
 /// Keys, their rights, spot balances, the futures balance summary, futures positions and pending sweeps.
 #[tauri::command]
 pub async fn cb_account() -> Result<String, String> {
+    if kraken() { return crate::krex::account().await; }
     let c = client()?;
     let keys: Vec<String> = SLOTS.iter().map(|s| {
         let name = entry(s, "name").and_then(|e| e.get_password().ok()).unwrap_or_default();
@@ -185,7 +191,8 @@ fn audit(app: &AppHandle, line: &str) {
 /// margin (Coinbase does it).
 #[tauri::command]
 pub async fn cb_sweep(app: AppHandle, usd: String, confirm: String) -> Result<String, String> {
-    coinbase_window()?;
+    if kraken() { return Err("kraken: no transfers from the program".into()); }
+    real_window()?;
     let v: f64 = usd.trim().replace(',', ".").parse().map_err(|_| "bad_amount")?;
     if v.is_nan() || v <= 0.0 || usd.trim() != confirm.trim() { return Err("confirm: type the same amount twice".into()); }
     let amount = format!("{v:.2}");
@@ -205,16 +212,19 @@ pub async fn cb_sweep(app: AppHandle, usd: String, confirm: String) -> Result<St
 
 const LIMITS_FILE: &str = "real-limits.json";
 
-struct Limits { max_order_usd: f64, orders_per_day: u32 }
+/// `allowed` (Kraken, owner 2026-12-05): real orders go out only after the owner ticked «разрешаю реальные заявки».
+struct Limits { max_order_usd: f64, orders_per_day: u32, allowed: bool }
 fn limits_load(app: &AppHandle) -> Limits {
     let j = crate::venue::dir(app).and_then(|d| std::fs::read_to_string(d.join(LIMITS_FILE)).ok()).and_then(|t| json::parse(&t).ok()).unwrap_or(Json::Null);
     Limits {
         max_order_usd: j.num("max_order_usd").filter(|x| *x > 0.0).unwrap_or(100.0),
         orders_per_day: j.num("orders_per_day").map(|x| x.clamp(1.0, 10_000.0) as u32).unwrap_or(100),
+        // Coinbase was allowed before this switch existed; Kraken starts closed
+        allowed: j.bool("allowed").unwrap_or(!kraken()),
     }
 }
 fn limits_json(l: &Limits, today: u32) -> String {
-    format!("{{\"max_order_usd\":{},\"orders_per_day\":{},\"today\":{}}}", l.max_order_usd, l.orders_per_day, today)
+    format!("{{\"max_order_usd\":{},\"orders_per_day\":{},\"allowed\":{},\"today\":{}}}", l.max_order_usd, l.orders_per_day, l.allowed, today)
 }
 
 /// Orders sent today (UTC day, from the audit file).
@@ -229,9 +239,10 @@ fn orders_today(app: &AppHandle) -> u32 {
 pub fn cb_limits_get(app: AppHandle) -> String { limits_json(&limits_load(&app), orders_today(&app)) }
 
 #[tauri::command]
-pub fn cb_limits_set(app: AppHandle, max_order_usd: f64, orders_per_day: u32) -> Result<String, String> {
+pub fn cb_limits_set(app: AppHandle, max_order_usd: f64, orders_per_day: u32, allowed: Option<bool>) -> Result<String, String> {
     if !(max_order_usd > 0.0 && max_order_usd <= 10_000_000.0) { return Err("bad max_order_usd".into()); }
-    let l = Limits { max_order_usd, orders_per_day: orders_per_day.clamp(1, 10_000) };
+    let allowed = allowed.unwrap_or_else(|| limits_load(&app).allowed);
+    let l = Limits { max_order_usd, orders_per_day: orders_per_day.clamp(1, 10_000), allowed };
     let d = crate::venue::dir_res(&app)?;
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     std::fs::write(d.join(LIMITS_FILE), limits_json(&l, 0)).map_err(|e| e.to_string())?;
@@ -242,24 +253,36 @@ fn dec_ok(s: &str) -> bool { !s.is_empty() && s.len() <= 32 && s.chars().all(|c|
 
 /// Place a real order. `size`: coins (spot) or contracts (futures); `price`: the limit price (limit) or the
 /// reference price (market, for the value check); `mult`: base units per contract (futures, else 1).
-/// Real Coinbase orders only from the Coinbase window (owner 2026-11-30 «не переплетаются ли Kraken и Coinbase»): the
-/// keys live in Windows for every window, so another venue's window must never reach the Coinbase account.
-fn coinbase_window() -> Result<(), String> {
-    if crate::venue::id() == Some("coinbase") { Ok(()) } else { Err("real Coinbase orders only from the Coinbase window".into()) }
+/// Real orders only from an exchange window, each with its own keys (owner 2026-11-30 «не переплетаются ли Kraken и
+/// Coinbase»): the Coinbase window reaches only the Coinbase account, the Kraken window only Kraken (krex.rs).
+fn real_window() -> Result<(), String> {
+    if matches!(crate::venue::id(), Some("coinbase") | Some("kraken")) { Ok(()) } else { Err("real orders only from an exchange window".into()) }
 }
+fn kraken() -> bool { crate::venue::id() == Some("kraken") }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn cb_order(app: AppHandle, product: String, side: String, kind: String, size: String, price: String, mult: Option<f64>, post_only: Option<bool>) -> Result<String, String> {
-    coinbase_window()?;
+    real_window()?;
     let product = product.to_uppercase();
     if product.is_empty() || product.len() > 40 || !product.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("bad product".into()); }
     let side_u = match side.as_str() { "buy" => "BUY", "sell" => "SELL", _ => return Err("bad side".into()) };
     if !dec_ok(&size) || !dec_ok(&price) { return Err("bad size or price".into()); }
     let value = size.parse::<f64>().unwrap_or(0.0) * price.parse::<f64>().unwrap_or(0.0) * mult.filter(|m| *m > 0.0).unwrap_or(1.0);
     let l = limits_load(&app);
+    if !l.allowed { return Err("real_not_allowed: real orders are not allowed yet — Settings → «Биржи» → «Разрешаю реальные заявки»".into()); }
     if value > l.max_order_usd { return Err(format!("real_limit_order: the order is about {value:.2} $, your largest real order is {:.2} $ (Settings → «Биржи»)", l.max_order_usd)); }
     if orders_today(&app) >= l.orders_per_day { return Err(format!("real_limit_day: {} real orders today — the daily limit (Settings → «Биржи»)", l.orders_per_day)); }
+    if kraken() {
+        // Kraken futures trade on another account with other keys: demo only for now (owner 2026-12-05)
+        if crate::md::is_futures(&product) { return Err("kraken_futures_later: Kraken perpetuals and futures trade on the demo account only for now".into()); }
+        let now = crate::feed::now_ms();
+        let r = crate::krex::order(&product, &side, &kind, &size, &price, post_only.unwrap_or(false)).await;
+        audit(&app, &format!("{{\"at\":{now},\"action\":\"order\",\"product\":{},\"side\":\"{side_u}\",\"kind\":{},\"size\":{},\"price\":{},\"value_usd\":{value:.2},\"ok\":{},\"result\":{}}}",
+            esc(&product), esc(&kind), esc(&size), esc(&price), r.is_ok(), esc(&r.clone().unwrap_or_else(|e| e))));
+        if let Ok(id) = &r { crate::notify::send(&app, &format!("real-order:{id}"), &format!("💵 {side_u} {product}"), &format!("{kind} {size} @ {price} ≈ {value:.2} $")); }
+        return r;
+    }
     let conf = match kind.as_str() {
         "limit" => format!("{{\"limit_limit_gtc\":{{\"base_size\":\"{size}\",\"limit_price\":\"{price}\",\"post_only\":{}}}}}", post_only.unwrap_or(false)),
         "market" => format!("{{\"market_market_ioc\":{{\"base_size\":\"{size}\"}}}}"),
@@ -287,6 +310,7 @@ pub async fn cb_order(app: AppHandle, product: String, side: String, kind: Strin
 /// Real orders (all pairs, or one): `status` "open" (default) or "closed" (filled, cancelled, expired, failed — the last 100).
 #[tauri::command]
 pub async fn cb_orders(product: Option<String>, status: Option<String>) -> Result<String, String> {
+    if kraken() { return crate::krex::orders(product, status).await; }
     let c = client()?;
     let mut path = if status.as_deref() == Some("closed") {
         "/api/v3/brokerage/orders/historical/batch?order_status=FILLED&order_status=CANCELLED&order_status=EXPIRED&order_status=FAILED&limit=100".to_string()
@@ -319,7 +343,7 @@ pub async fn cb_orders(product: Option<String>, status: Option<String>) -> Resul
 /// cancel + a new order when Coinbase refuses the edit.
 #[tauri::command]
 pub async fn cb_edit(app: AppHandle, id: String, price: String, size: String, mult: Option<f64>) -> Result<String, String> {
-    coinbase_window()?;
+    real_window()?;
     if id.is_empty() || id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("bad id".into()); }
     if !dec_ok(&size) || !dec_ok(&price) { return Err("bad size or price".into()); }
     let value = size.parse::<f64>().unwrap_or(0.0) * price.parse::<f64>().unwrap_or(0.0) * mult.filter(|m| *m > 0.0).unwrap_or(1.0);
@@ -327,12 +351,12 @@ pub async fn cb_edit(app: AppHandle, id: String, price: String, size: String, mu
     if value > l.max_order_usd { return Err(format!("real_limit_order: the order is about {value:.2} $, your largest real order is {:.2} $ (Settings → «Биржи»)", l.max_order_usd)); }
     let c = client()?;
     let body = format!("{{\"order_id\":{},\"price\":\"{price}\",\"size\":\"{size}\"}}", esc(&id));
-    let r = call(&c, "trade", "POST", "/api/v3/brokerage/orders/edit", Some(body)).await.and_then(|t| {
+    let r = if kraken() { crate::krex::edit(&id, &price, &size).await } else { call(&c, "trade", "POST", "/api/v3/brokerage/orders/edit", Some(body)).await.and_then(|t| {
         let j = json::parse(&t).map_err(|e| e.to_string())?;
         if j.bool("success").unwrap_or(false) { return Ok(id.clone()); }
         let why: Vec<String> = j.arr("errors").iter().map(|e| format!("{} {}", e.str("edit_failure_reason").unwrap_or(""), e.str("preview_failure_reason").unwrap_or("")).trim().to_string()).collect();
         Err(format!("edit_refused: {}", if why.is_empty() { t } else { why.join("; ") }))
-    });
+    }) };
     audit(&app, &format!("{{\"at\":{},\"action\":\"edit\",\"ids\":{},\"price\":{},\"size\":{},\"value_usd\":{value:.2},\"ok\":{},\"result\":{}}}",
         crate::feed::now_ms(), esc(&id), esc(&price), esc(&size), r.is_ok(), esc(&r.clone().unwrap_or_else(|e| e))));
     r
@@ -341,14 +365,14 @@ pub async fn cb_edit(app: AppHandle, id: String, price: String, size: String, mu
 /// Cancel real orders by id (one or many).
 #[tauri::command]
 pub async fn cb_cancel(app: AppHandle, ids: Vec<String>) -> Result<String, String> {
-    coinbase_window()?;
+    real_window()?;
     let ids: Vec<String> = ids.into_iter().filter(|i| !i.is_empty() && i.len() <= 80 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).take(100).collect();
     if ids.is_empty() { return Ok("0".into()); }
     let c = client()?;
     let body = format!("{{\"order_ids\":[{}]}}", ids.iter().map(|i| esc(i)).collect::<Vec<_>>().join(","));
-    let r = call(&c, "trade", "POST", "/api/v3/brokerage/orders/batch_cancel", Some(body)).await.map(|t| {
+    let r = if kraken() { crate::krex::cancel(&ids).await } else { call(&c, "trade", "POST", "/api/v3/brokerage/orders/batch_cancel", Some(body)).await.map(|t| {
         json::parse(&t).map(|j| j.arr("results").iter().filter(|x| x.bool("success").unwrap_or(false)).count()).unwrap_or(0)
-    });
+    }) };
     audit(&app, &format!("{{\"at\":{},\"action\":\"cancel\",\"ids\":{},\"ok\":{},\"result\":{}}}", crate::feed::now_ms(), esc(&ids.join(" ")), r.is_ok(), esc(&r.as_ref().map(|n| n.to_string()).unwrap_or_else(|e| e.clone()))));
     r.map(|n| n.to_string())
 }

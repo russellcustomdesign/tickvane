@@ -11,14 +11,14 @@ interface AuditLine { at?: number; action?: string; product?: string; side?: str
 const STABLE = new Set(["USD", "USDC", "USDT", "EUR", "GBP"]);
 
 interface Props {
-  acc: CbAccount | null; onReload: () => void; busy: boolean; banner: ReactNode;
+  acc: CbAccount | null; onReload: () => void; busy: boolean; banner: ReactNode; venue?: string;
   orders: RealOpenOrder[]; product: string; mark: number | null; onCancel: (ids: string[]) => void; onOpenPair: (p: string) => void;
   /** sell a held coin of the open pair by market (goes through the limits like any real order) */
   onSell?: (qty: string) => void;
   trades: ReactNode; timeZone: string;
 }
 
-export function RealTabs({ acc, onReload, busy, banner, orders, product, mark, onCancel, onOpenPair, onSell, trades, timeZone }: Props) {
+export function RealTabs({ acc, onReload, busy, banner, orders, product, mark, onCancel, onOpenPair, onSell, trades, timeZone, venue }: Props) {
   const { t, locale } = useI18n();
   const [tab, setTab] = useState<Tab>("orders");
   const [closed, setClosed] = useState<RealOpenOrder[] | null>(null);
@@ -47,7 +47,7 @@ export function RealTabs({ acc, onReload, busy, banner, orders, product, mark, o
       </div>
       <div className="tabbody">
         {err && <p className="small down">{err}</p>}
-        {tab === "balance" && <RealAccount acc={acc} onReload={onReload} busy={busy} />}
+        {tab === "balance" && <RealAccount acc={acc} onReload={onReload} busy={busy} venue={venue} />}
         {tab === "positions" && (
           <>
             {held.length === 0 && futPos.length === 0 && <p className="muted small">{t("real.no_positions")}</p>}

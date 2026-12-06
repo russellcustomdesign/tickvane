@@ -126,8 +126,16 @@ pub fn set_chart_mode(state: State<'_, FeedState>, mode: String) -> Result<(), S
 /// Products from the public REST list, as UI JSON (see adapter rest::products_json): `market` "spot" (default)
 /// or "futures" (US perpetual-style futures).
 #[tauri::command]
-pub async fn products(market: Option<String>) -> Result<String, String> {
+pub async fn products(app: AppHandle, market: Option<String>) -> Result<String, String> {
     let client = crate::md::client(20).ok_or("no http client")?;
+    // Kraken «Маржа» (owner 2026-12-05): the spot pairs Kraken lends on, with their leverage
+    if market.as_deref() == Some("margin") && crate::md::kraken() {
+        let m = crate::scanner::margin_pairs(&app);
+        let mut list = crate::md::products(&client, Some("spot")).await?;
+        list.retain(|p| m.contains_key(&p.id));
+        for p in list.iter_mut() { p.max_leverage = m.get(&p.id).copied(); p.contract_size = domain_types::Decimal::parse("1").ok(); p.market = "margin".into(); }
+        return Ok(rest::products_json(&list));
+    }
     // the window's venue; Coinbase futures: only the US contracts (ids ending in -CDE)
     let list = crate::md::products(&client, market.as_deref()).await?;
     Ok(rest::products_json(&list))
@@ -210,7 +218,7 @@ async fn run_connection(
     let mut first = true;
     while alive(&current) {
         status(&app, name, if first { "connecting" } else { "reconnecting" }, "");
-        let ws = match connect_async(crate::md::ws_url()).await {
+        let ws = match connect_async(crate::md::ws_url_for(&product)).await {
             Ok((ws, _)) => ws,
             Err(e) => {
                 status(&app, name, "disconnected", &e.to_string());
@@ -238,7 +246,7 @@ async fn run_connection(
         attempt = 0;
 
         let mut check = tokio::time::interval(Duration::from_millis(500));
-        let mut parser = crate::md::Parser::default();
+        let mut parser = crate::md::Parser::for_product(&product);
         let mut pinged = now_ms();
         loop {
             tokio::select! {
@@ -279,7 +287,14 @@ async fn run_connection(
                 }
                 _ = check.tick() => {
                     if !alive(&current) { let _ = tx.close().await; return; }
-                    if now_ms() - pinged > 30_000 { pinged = now_ms(); if let Some(p) = crate::md::ping() { let _ = tx.send(Message::Text(p.into())).await; } }
+                    if now_ms() - pinged > 30_000 {
+                        pinged = now_ms();
+                        match crate::md::ping_for(&product) {
+                            Some(p) => { let _ = tx.send(Message::Text(p.into())).await; }
+                            None if crate::md::kr_fut(&product) => { let _ = tx.send(Message::Ping(Default::default())).await; }
+                            None => {}
+                        }
+                    }
                 }
             }
         }

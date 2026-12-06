@@ -637,14 +637,14 @@ with sync_playwright() as p:
         rep_ok = rep_ok and "BTC-USD" in pg.locator(".deals-table tbody tr >> nth=0").inner_text()
         # «Все колонки»: every field of the list in one row; a column can be hidden and shown again
         n_all = pg.locator(".deals-table thead th").count()
-        rep_ok = rep_ok and n_all == 23 + 2 * 60
+        rep_ok = rep_ok and n_all == 23 + 2 * 62   # 62 coin fields at entry and at exit (2026-12-05: + bsh1h, cdiv1h)
         pg.click(".deals-table thead th >> nth=1 >> .col-hide"); pg.wait_for_timeout(30)
         rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == n_all - 1 and pg.locator(".deals-hidden").count() == 1
         if screens: pg.screenshot(path=f"{screens}/reports-all-{loc}.png")
         pg.locator(".deals-hidden button >> nth=1").click(); pg.wait_for_timeout(30)
         rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == n_all
         pg.select_option("select[name=deals-cols]", "flow"); pg.wait_for_timeout(30)
-        rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == 6 + 9
+        rep_ok = rep_ok and pg.locator(".deals-table thead th").count() == 6 + 11   # the «flow» group: 11 fields (2026-12-05: + bsh1h, cdiv1h)
         pg.select_option("select[name=deals-cols]", "trade"); pg.wait_for_timeout(30)
         pg.click(".deals-table tbody tr >> nth=0"); pg.wait_for_timeout(30)
         rep_ok = rep_ok and pg.locator(".deals-detail").count() == 1

@@ -152,10 +152,15 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     return () => { live = false; clearInterval(id); };
   }, [product, visualKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const fut = isFutures(product);
+  // Kraken «Маржа»: spot pairs with leverage, long and short (demo only)
+  const marg = venue === "kraken" && prefs.market === "margin" && !fut;
+  /** leverage applies: futures or margin */
+  const levOn = fut || marg;
   // switching the market: open the busiest pair of that market (futures) or BTC-USD (spot)
   useEffect(() => {
     if (prefs.market === "futures" && !fut && products?.length) onProduct(products.find((p) => !p.disabled)?.id ?? products[0].id);
-    if (prefs.market === "spot" && fut) onProduct("BTC-USD");
+    if ((prefs.market === "spot" || prefs.market === "margin") && fut) onProduct("BTC-USD");
+    if (prefs.market === "margin" && products?.length && !products.some((p) => p.id === product)) onProduct(products.some((p) => p.id === "BTC-USD") ? "BTC-USD" : products[0].id);
   }, [prefs.market, products]); // eslint-disable-line react-hooks/exhaustive-deps
   const info = products?.find((p) => p.id === product) ?? null;
   // futures: leverage of this pair (the venue's maximum when the product gives it, else 10×)
@@ -289,14 +294,15 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     // the grid switch on the bar: on — every order click places the active grid (with the grid's own settings)
     if (prefs.gridOn && account !== "real") { void placeGrid(side, px); return; }
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
+    if (marg && account === "real") { flash(false, t("margin.real_later")); return; }
     const kind = kindOverride ?? prefs.orderType;
     const ref = kind === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
     // futures: the order size is set in contracts (the trading bar shows contracts there); spot: in quote money
     const sz = fut ? String(Math.max(1, Math.floor(prefs.futSize))) : baseSize(prefs.orderSize, ref, info.base_inc);
     const oneNote = fut && contract > 0 ? " · " + t("futures.margin_of", { margin: Math.ceil(futMinMargin(lev, ref, contract) * +sz) }) : "";
     if (sz === "0") { fail("size_too_small"); return; }
-    // TP / SL go with every opening order: spot buys, futures longs and shorts
-    const stops = side === "buy" || fut;
+    // TP / SL go with every opening order: spot buys, futures and margin longs and shorts
+    const stops = side === "buy" || levOn;
     const tpPct = stops ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
     const slPct = stops ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
     if (account === "real") {
@@ -306,9 +312,10 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       return;
     }
     demoApi.place({ product, side, kind, price: kind === "limit" ? priceText(px) : null, size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct,
-      leverage: fut ? lev : null, contract: fut ? info.contract_size ?? null : null })
+      leverage: levOn ? lev : null, contract: levOn ? info.contract_size ?? (marg ? "1" : null) : null })
       .then((s) => done(s, fut
         ? t(side === "buy" ? "futures.placed_long" : "futures.placed_short", { size: sz, lev, type: t(`demo.type.${kind}`) }) + oneNote
+        : marg ? t(side === "buy" ? "margin.placed_long" : "margin.placed_short", { size: fmtSize(locale, sz), base, lev, type: t(`demo.type.${kind}`) })
         : t(side === "buy" ? "trade.placed_buy" : "trade.placed_sell", { size: fmtSize(locale, sz), base, type: t(`demo.type.${kind}`) }))).catch(fail);
   };
   /** The active grid at a price: limit orders one after another (buys go down from the price, sells go up). */
@@ -319,9 +326,9 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     const g = prefs.grids[prefs.activeGrid] ?? prefs.grids[0];
     if (!g) return;
     // futures grids go straight into the book (cloud orders are spot only)
-    if (fut && g.cloud) { flash(false, t("futures.no_cloud")); return; }
+    if (levOn && g.cloud) { flash(false, t("futures.no_cloud")); return; }
     // the grid's own TP / SL (Strategies → Manual trading → Grids), not the bar's; the tag ties its orders together
-    const stops = side === "buy" || fut;
+    const stops = side === "buy" || levOn;
     const gs = gridStops(g);
     const tpPct = stops ? pctRatio(gs.tpOn, gs.tp) : null;
     const slPct = stops ? pctRatio(gs.slOn, gs.sl) : null;
@@ -341,7 +348,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         const st = g.cloud
           ? await demoApi.cloudAdd({ product, side, price: priceText(o.price), trigger: priceText(cloudTrigger(side, o.price, g.trigger ?? 1)), size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct, expiresMin: g.ttl || null, reason })
           : await demoApi.place({ product, side, kind: "limit", price: priceText(o.price), size: sz, baseInc: info.base_inc, quoteInc: info.quote_inc, tpPct, slPct,
-            leverage: fut ? lev : null, contract: fut ? info.contract_size ?? null : null, reason });
+            leverage: levOn ? lev : null, contract: levOn ? info.contract_size ?? (marg ? "1" : null) : null, reason });
         ok++; last = st;
       } catch (e) { if (ok === 0) { fail(e); return; } break; }
     }
@@ -468,7 +475,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       const side = sideAt(px, last !== null ? +last : null);
       if (!side) { flash(false, t("trade.side_at_market")); return; }
       // spot has no shorts: a sell above the price only sells coins that are there
-      if (side === "sell" && !fut && !(+balanceOf(demo.state ?? null, base).available > 0)) { flash(false, t("trade.short_spot")); return; }
+      if (side === "sell" && !levOn && !(+balanceOf(demo.state ?? null, base).available > 0)) { flash(false, t("trade.short_spot")); return; }
       placeAt(side, px, "limit");
       return;
     }
@@ -712,17 +719,16 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <select className="mode-select mode-market" value={prefs.market} aria-label={t("mode.market")} title={t("futures.market_hint")} onChange={(e) => prefs.onMarket(e.target.value as Market)}>
           <option value="spot">{t("market.spot")}</option>
           {venue === "kraken" ? <>
-            {/* Kraken (owner 2026-11-30): spot, margin, perpetuals, futures; only spot works yet */}
-            <option value="margin" disabled>{t("scan.m.margin")} — {t("market.soon")}</option>
-            <option value="perps" disabled>{t("scan.m.perps")} — {t("market.soon")}</option>
-            <option value="kfut" disabled>{t("mode.futures")} — {t("market.soon")}</option>
+            {/* Kraken (owner 2026-11-30): spot, margin, perpetuals, futures; perpetuals and futures come as one list (2026-12-05) */}
+            <option value="margin">{t("scan.m.margin")}</option>
+            <option value="futures">{t("scan.m.perps")} / {t("mode.futures")}</option>
           </> : <option value="futures">{t("mode.futures")}</option>}
         </select>
         <select className={`mode-select mode-account ${account === "real" ? "real" : ""}`} value={account} aria-label={t("mode.account")} title={cbKeys.trade ? t("real.switch_hint") : t("real.no_key")}
           onChange={(e) => { const v = e.target.value as "demo" | "real"; setAccount(v); if (v === "real") loadReal(); }}>
           <option value="demo">● {t("app.mode.demo")}</option>
           {/* real trading: Coinbase only for now (Kraken keys come in a later step) */}
-          {venue === "coinbase" && <option value="real" disabled={!cbKeys.trade}>{t("mode.real")}{cbKeys.trade ? "" : ` · ${t("real.need_key")}`}</option>}
+          {(venue === "coinbase" || venue === "kraken") && <option value="real" disabled={!cbKeys.trade}>{t("mode.real")}{cbKeys.trade ? "" : ` · ${t("real.need_key")}`}</option>}
         </select>
         {replayOn && <span className="chip chip-replay">⏪ {t("replay.badge")}</span>}
         <button type="button" className="ghost small strategies-open" onClick={() => setStrategiesOpen(true)} title={t("strat.status_hint")}>
@@ -785,7 +791,8 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
             {sview.select}
             {prefs.onVisual && <VisualPicker prefs={visual} onPrefs={prefs.onVisual} patterns={pat.list} errors={pat.errors} loading={pat.loading} />}
             <span className="muted small">{t("chart.source_latency", { source: `${venueTitle(venue)} WebSocket`, ms: latencyText(snap?.latency_ms) })}</span>
-            {fut && (
+            {marg && <span className="chip small fut-chip" title={t("margin.chip_hint")}>{t("margin.chip", { lev, max: maxLev })}</span>}
+            {levOn && (
               <label className="lev-slider" title={t("futures.lev_hint", { max: maxLev, min: contract > 0 && snap?.trades[0] ? Math.ceil(futMinMargin(lev, +snap.trades[0][2], contract)) : "—" })}>
                 <span className="muted small">{t("futures.leverage")}</span>
                 <input type="range" min={1} max={maxLev} step={1} value={lev} aria-label={t("futures.leverage")} onChange={(e) => prefs.onLeverage(product, +e.target.value)} />
@@ -821,7 +828,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}><OrderBook snap={snap} onPick={setPicked} steps={steps} step={step} onStep={chooseStep} onTrade={onBookMouse} mine={mine} onHover={onHover} mult={contract > 0 ? contract : 1} orderQuote={fut ? prefs.futSize * contract * (+(snap?.book.mid ?? 0)) : prefs.orderSize} /></ErrorBoundary>
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
           <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
-            {account === "real" ? <RealTabs acc={realAcc} onReload={loadReal} busy={realBusy} orders={realOrders} product={product} mark={snap?.trades[0]?.[2] ? +snap.trades[0][2] : null}
+            {account === "real" ? <RealTabs venue={venue} acc={realAcc} onReload={loadReal} busy={realBusy} orders={realOrders} product={product} mark={snap?.trades[0]?.[2] ? +snap.trades[0][2] : null}
               banner={<p className="real-banner small">{t("real.banner2", { max: realLimits?.max_order_usd ?? "—", day: realLimits?.orders_per_day ?? "—", today: realLimits?.today ?? 0 })}</p>}
               onCancel={(ids) => void realCancel(ids)} onOpenPair={onProduct} timeZone={timeZone}
               onSell={fut ? undefined : () => void sellAllReal()}

@@ -109,7 +109,7 @@ export function SettingsDialog({ onClose, venue = "coinbase", themeSetting, onTh
     else setDraftPresets(presets.map(String));
   };
 
-  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["notify", t("notify.title")], ["data", t("settings.tab.data")], ["storage", t("settings.tab.storage")], ["demo", t("settings.tab.demo")], ...(venue === "coinbase" ? [["exchange", t("cb.tab")] as [Tab, string]] : [])];
+  const tabs: [Tab, string][] = [["general", t("settings.tab.general")], ["trading", t("settings.tab.trading")], ["risk", t("settings.tab.risk")], ["hotkeys", t("hotkeys.title")], ["notify", t("notify.title")], ["data", t("settings.tab.data")], ["storage", t("settings.tab.storage")], ["demo", t("settings.tab.demo")], ...(venue === "coinbase" || venue === "kraken" ? [["exchange", t("cb.tab")] as [Tab, string]] : [])];
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={t("settings.title")}>
@@ -191,7 +191,7 @@ export function SettingsDialog({ onClose, venue = "coinbase", themeSetting, onTh
             )}
             {tab === "storage" && <StoragePane />}
             {tab === "notify" && <NotifyPane />}
-            {tab === "exchange" && <ExchangePane />}
+            {tab === "exchange" && <ExchangePane venue={venue} />}
             {tab === "hotkeys" && (
               <div className="hk">
                 <p className="muted small">{t("hotkeys.help")}</p>

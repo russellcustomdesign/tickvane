@@ -28,10 +28,21 @@ pub struct DemoState {
     pub replay_clock: Arc<AtomicI64>,
 }
 
+/// Demo futures fees of this venue: Kraken Futures tier 1 — 0.02 % maker / 0.05 % taker of the value (owner
+/// 2026-12-05); Coinbase keeps its demo rule (0.02 % + 0.15 USD a contract).
+pub fn fut_rates() -> Option<(Decimal, Decimal)> { crate::md::kraken().then(|| (execution_engine::d("0.0002"), execution_engine::d("0.0005"))) }
+
+/// Kraken spot margin fees (support.kraken.com «What are the fees (opening and rollover) for trading using margin?»,
+/// checked 2026-12-05): 0.02 % to open and 0.02 % every 4 h (from the 4th hour) of the borrowed value, on top of the
+/// usual spot trade fee. Coinbase: no margin.
+pub fn margin_rates() -> Option<(Decimal, Decimal)> { crate::md::kraken().then(|| (execution_engine::d("0.0002"), execution_engine::d("0.0002"))) }
+
 /// A new demo account with this venue's entry fees (Kraken Pro spot tier 1: 0.40 % / 0.80 %; Coinbase US entry:
 /// 0.5 % / 0.9 %). The owner changes them in Settings → Demo.
 pub fn fresh_engine() -> Engine {
     let mut e = Engine::default_demo();
+    e.fut_rates = fut_rates();
+    e.margin_rates = margin_rates();
     if crate::md::kraken() { e.fees = execution_engine::Fees { maker: execution_engine::d("0.004"), taker: execution_engine::d("0.008") }; }
     e
 }
@@ -41,7 +52,9 @@ impl DemoState {
         let root = crate::venue::dir(app);
         let path = root.as_ref().map(|d| d.join("demo-account.txt"));
         let journal = root.map(|d| storage_audit::JournalFiles::new(d.join("journal")));
-        let engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(fresh_engine);
+        let mut engine = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| persist::load(&t).ok()).unwrap_or_else(fresh_engine);
+        engine.fut_rates = fut_rates();
+        engine.margin_rates = margin_rates();
         DemoState { engine: Mutex::new(engine), path, incs: Mutex::new(HashMap::new()), seen: Mutex::new(market_ingestion::Dedup::new(20_000)), journal,
             replay: Mutex::new(Engine::default_demo()), in_replay: AtomicBool::new(false), replay_clock: Arc::new(AtomicI64::new(0)) }
     }
@@ -134,10 +147,14 @@ pub fn demo_place(st: State<'_, DemoState>, feed: State<'_, FeedState>, product:
     req.sl_pct = pct(&sl_pct)?;
     req.reason = grid_tag(reason);
     // futures: contracts with leverage (long or short); spot never takes these terms
-    if adapter_coinbase_public::is_futures(&product) {
+    if crate::md::is_futures(&product) {
         let lev = leverage.filter(|l| (1..=execution_engine::futures::MAX_LEV).contains(l)).ok_or("bad_leverage")?;
         let c = contract.as_deref().and_then(|x| Decimal::parse(x.trim()).ok()).filter(|x| *x > Decimal::ZERO).ok_or("bad_product")?;
         req.fut = Some(execution_engine::FutTerms { lev, contract: c });
+    } else if let Some(lev) = leverage.filter(|l| *l > 1 && crate::md::kraken()) {
+        // Kraken «Маржа» (owner 2026-12-05): a spot pair with leverage is a margin position (long or short), 1 coin a unit
+        if lev > execution_engine::futures::MAX_LEV { return Err("bad_leverage".into()); }
+        req.fut = Some(execution_engine::FutTerms { lev, contract: Decimal::parse("1").map_err(|_| "bad_product")? });
     }
     if let Ok(mut m) = st.incs.lock() { m.insert(product.clone(), (req.base_increment, req.quote_increment)); }
     let (asks, bids) = live_book(&feed, &product)?;
@@ -294,7 +311,7 @@ pub fn demo_cancel(st: State<'_, DemoState>, id: u64) -> Result<String, String> 
 pub fn demo_cloud_add(st: State<'_, DemoState>, product: String, side: String, price: String, trigger: String, size: String, base_inc: String, quote_inc: String,
     tp_pct: Option<String>, sl_pct: Option<String>, expires_min: Option<u32>, reason: Option<String>) -> Result<String, String> {
     // cloud (trigger) orders keep spot terms only: a futures grid goes straight into the book
-    if adapter_coinbase_public::is_futures(&product) { return Err("futures_cloud".into()); }
+    if crate::md::is_futures(&product) { return Err("futures_cloud".into()); }
     let dec = |s: &str, code: &str| Decimal::parse(s.trim()).map_err(|_| code.to_string());
     let pct = |v: &Option<String>| -> Result<Option<Decimal>, String> { match v.as_deref().map(str::trim) { None | Some("") => Ok(None), Some(x) => Decimal::parse(x).map(Some).map_err(|_| "bad_price".to_string()) } };
     let now = st.now();
@@ -351,4 +368,64 @@ pub fn demo_reset(st: State<'_, DemoState>) -> Result<String, String> {
     e.reset();
     st.save(&mut e);
     Ok(state_json_at(&e, st.now()))
+}
+
+/// Kraken demo futures (owner 2026-12-05: «фандинг на демо-фьючерсах»): every minute the open futures positions pay
+/// or receive funding at Kraken's current relative rate (a share of the value per hour, from the public ticker list),
+/// for the minutes since the last charge. Demo assumption: charged continuously, pro rata, at the mark price.
+pub async fn funding_loop(app: AppHandle) {
+    if !crate::md::kraken() { return; }
+    let Some(client) = crate::md::client(20) else { return };
+    let mut last: HashMap<String, i64> = HashMap::new();
+    let mut sum: HashMap<String, (i64, f64)> = HashMap::new();
+    // margin rollover: 4 h periods charged per position (after a restart the periods already passed count as paid)
+    let mut rolled: HashMap<u64, u32> = HashMap::new();
+    const FOUR_H: i64 = 4 * 3_600_000;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        let Some(st) = app.try_state::<DemoState>() else { continue };
+        if let Ok(mut e) = st.engine.lock() {
+            let now = now_ms();
+            let ms: Vec<(u64, String, i64)> = e.positions().iter().filter(|p| p.fut.is_some() && e.is_margin(&p.product)).map(|p| (p.id, p.product.clone(), p.opened_ms)).collect();
+            rolled.retain(|id, _| ms.iter().any(|m| m.0 == *id));
+            let mut changed = false;
+            for (id, prod, opened) in ms {
+                let due = ((now - opened).max(0) / FOUR_H) as u32;
+                let done = *rolled.entry(id).or_insert(if now - opened < FOUR_H { 0 } else { due });
+                if due > done {
+                    let x = e.margin_rollover(id, due - done, now);
+                    rolled.insert(id, due);
+                    if !x.is_zero() { changed = true; e.log_note(now, "rollover", &prod, format!("Маржа {prod}: плата за перенос позиции (4 ч) {x} USD")); }
+                }
+            }
+            if changed { st.save(&mut e); }
+        }
+        let open: Vec<String> = st.engine.lock().map(|e| e.positions().iter().filter(|p| p.fut.is_some() && crate::md::is_futures(&p.product)).map(|p| p.product.clone()).collect()).unwrap_or_default();
+        let now = now_ms();
+        last.retain(|k, _| open.contains(k));
+        if open.is_empty() { continue; }
+        let Ok(list) = crate::md::products(&client, Some("futures")).await else { continue };
+        let Ok(mut e) = st.engine.lock() else { continue };
+        let mut changed = false;
+        for id in open.iter().collect::<std::collections::BTreeSet<_>>() {
+            let since = *last.entry(id.clone()).or_insert(now);
+            last.insert(id.clone(), now);
+            if now <= since { continue; }
+            let Some(p) = list.iter().find(|p| &p.id == id) else { continue };
+            let (Some(rate), Some(mark)) = (p.funding_rate, p.price) else { continue };
+            let hours = Decimal::parse(&format!("{:.8}", (now - since) as f64 / 3_600_000.0)).unwrap_or(Decimal::ZERO);
+            let paid = e.accrue_funding(id, rate, mark, hours, now);
+            if paid.is_zero() { continue; }
+            changed = true;
+            // the journal gets one line an hour per pair (the sum of that hour)
+            let acc = sum.entry(id.clone()).or_insert((now, 0.0));
+            acc.1 += paid.to_string().parse::<f64>().unwrap_or(0.0);
+            if now - acc.0 >= 3_600_000 {
+                let x = acc.1;
+                *acc = (now, 0.0);
+                e.log_note(now, "funding", id, format!("Фандинг {id} за час: {} {:.4} USD (ставка сейчас {rate} в час)", if x > 0.0 { "списано" } else { "получено" }, x.abs()));
+            }
+        }
+        if changed { st.save(&mut e); }
+    }
 }

@@ -79,6 +79,8 @@ pub fn replay_start(app: AppHandle, feed: State<'_, FeedState>, product: String,
     let risk = demo.engine.lock().map(|e| e.risk.clone()).unwrap_or_default();
     let mut fresh = Engine::default_demo();
     fresh.sandbox = true;
+    fresh.fut_rates = crate::demo::fut_rates();
+    fresh.margin_rates = crate::demo::margin_rates();
     fresh.risk = risk;
     fresh.set_clock(start);
     let mut acc = demo.replay.lock().map_err(|_| "busy".to_string())?;

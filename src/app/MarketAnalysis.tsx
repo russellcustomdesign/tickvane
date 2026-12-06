@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n.tsx";
-import { ALL_FILTER_FIELDS, COL_GROUPS, compact, EXT_FIELDS, extText, hintKey, marketFor, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanMarket, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
+import { ALL_FILTER_FIELDS, COL_GROUPS, compact, EXT_FIELDS, extText, hintKey, isFutView, marketFor, newFilterId, parseAmount, passRows, sortRows, trendLabel, type ScanFilter, type ScanMarket, type ScanRow, type ScanTable, type ScanSort } from "./market-logic.ts";
 
 interface Props { venue?: string; onClose: () => void; onOpenPair: (p: string) => void; timeZone: string }
 
@@ -19,7 +19,9 @@ const MAXW = ["1m", "15m", "1h", "4h"] as const;
 export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZone }: Props) {
   const { t, locale } = useI18n();
   // owner 2026-12-05: only USD pairs (no USDC tab on any exchange)
-  const [quote, setQuoteState] = useState<ScanMarket>(lastQuote === "USDC" || (venue === "kraken" && lastQuote === "FUT") ? "USD" : lastQuote);
+  const [quote, setQuoteState] = useState<ScanMarket>(lastQuote === "USDC" ? "USD" : venue === "kraken" && lastQuote === "FUT" ? "PERP" : venue !== "kraken" && (lastQuote === "PERP" || lastQuote === "KFUT" || lastQuote === "MARGIN") ? "USD" : lastQuote);
+  // Kraken has no common «FUT» view: a futures filter opens «Перпы»
+  const mf = (f: ScanFilter, q: ScanMarket): ScanMarket => { const m = marketFor(f, q); return venue === "kraken" && m === "FUT" ? "PERP" : m; };
   const [data, setData] = useState<ScanTable | null>(null);
   const [err, setErr] = useState("");
   const [name, setName] = useState("");
@@ -32,7 +34,7 @@ export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZo
     lastFilter = x; setFidState(x);
     // a filter shows the table of its market
     const f = (data?.filters ?? []).find((y) => y.id === x);
-    if (f) setQuoteState(marketFor(f, quote));
+    if (f) setQuoteState(mf(f, quote));
   };
   const [draft, setDraft] = useState<ScanFilter | null>(null);
   // which column group is shown after price / change / 24 h volume: the original columns or a group of new metrics
@@ -44,13 +46,13 @@ export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZo
   const chosen = filters.find((f) => f.id === fid) ?? null;
   const saveAll = (list: ScanFilter[]) => invoke<string>("scan_filters_save", { json: JSON.stringify(list) }).then((r) => setData(parse(r))).catch((e) => setErr(String(e)));
   const edit = (f: ScanFilter) => { setDraft(JSON.parse(JSON.stringify(f)) as ScanFilter); setVals(f.conds.map((c) => String(c.v))); };
-  const startNew = () => edit({ id: newFilterId(filters.map((f) => f.id)), name: t("scan.f.new_name", { n: filters.length + 1 }), alerts: false, market: quote === "FUT" ? "futures" : "spot", conds: [{ f: "vol24", op: ">", v: 1_000_000 }] });
+  const startNew = () => edit({ id: newFilterId(filters.map((f) => f.id)), name: t("scan.f.new_name", { n: filters.length + 1 }), alerts: false, market: isFutView(quote) ? "futures" : "spot", conds: [{ f: "vol24", op: ">", v: 1_000_000 }] });
   const saveDraft = () => {
     if (!draft) return;
     const conds = draft.conds.map((c, i) => ({ ...c, v: parseAmount(vals[i] ?? "") })).filter((c) => Number.isFinite(c.v));
     const f = { ...draft, name: draft.name.trim() || draft.id, conds };
     const list = filters.some((x) => x.id === f.id) ? filters.map((x) => (x.id === f.id ? f : x)) : [...filters, f];
-    void saveAll(list).then(() => { setFid(f.id); setQuoteState(marketFor(f, quote)); setDraft(null); });
+    void saveAll(list).then(() => { setFid(f.id); setQuoteState(mf(f, quote)); setDraft(null); });
   };
   const removeDraft = () => { if (!draft) return; void saveAll(filters.filter((x) => x.id !== draft.id)).then(() => { if (fid === draft.id) setFid(""); setDraft(null); }); };
   const parse = (r: string) => JSON.parse(r) as ScanTable;
@@ -110,10 +112,9 @@ export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZo
           <span className="quote-filter" role="group">
             {venue === "kraken" ? <>
               {/* Kraken (owner 2026-11-30): spot, margin, perpetuals, futures; the margin pairs load first */}
-              {(["USD", "MARGIN"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "MARGIN" ? t("scan.margin_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "MARGIN" ? t("scan.m.margin") : t("scan.m.spot")}</button>)}
-              <button type="button" className="ghost small q-PERP" disabled title={t("scan.later_hint")}>{t("scan.m.perps")}</button>
-              <button type="button" className="ghost small q-KFUT" disabled title={t("scan.later_hint")}>{t("scan.m.futures")}</button>
-            </> : (["USD", "FUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "FUT" ? t("scan.fut_hint") : undefined} onClick={() => { if (chosen && marketFor(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "FUT" ? t("scan.m.futures") : `${t("scan.m.spot")} ${q}`}</button>)}
+              {(["USD", "MARGIN"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "MARGIN" ? t("scan.margin_hint") : undefined} onClick={() => { if (chosen && mf(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "MARGIN" ? t("scan.m.margin") : t("scan.m.spot")}</button>)}
+              {(["PERP", "KFUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={t(q === "PERP" ? "scan.perp_hint" : "scan.kfut_hint")} onClick={() => { if (chosen && mf(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "PERP" ? t("scan.m.perps") : t("scan.m.futures")}</button>)}
+            </> : (["USD", "FUT"] as const).map((q) => <button key={q} type="button" className={`ghost small q-${q} ${quote === q ? "on" : ""}`} title={q === "FUT" ? t("scan.fut_hint") : undefined} onClick={() => { if (chosen && mf(chosen, q) !== q) setFid(""); setQuoteState(q); }}>{q === "FUT" ? t("scan.m.futures") : `${t("scan.m.spot")} ${q}`}</button>)}
           </span>
           <input className="scan-name" name="scan-name" placeholder={t("scan.filter")} value={name} onChange={(e) => setName(e.target.value)} />
           <label className="small muted">{t("scan.min_vol")}<input className="scan-vol" name="scan-vol" inputMode="decimal" value={minVol} placeholder="0" onChange={(e) => setMinVol(e.target.value)} /></label>
@@ -185,7 +186,7 @@ export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZo
                 {head("price", t("scan.col.price"), t("scan.h.price"))}{head("chg", "24h %", t("scan.h.chg24"))}
                 {head("vol24", "24H vol", t("scan.h.vol24"))}
                 {cols === "base" && head("zsup", t("scan.col.pat"), t("scan.h.pat"))}
-                {quote === "FUT" && cols === "base" && head("cv", t("scan.c.cv"), t("scan.h.cv"))}
+                {isFutView(quote) && cols === "base" && head("cv", t("scan.c.cv"), t("scan.h.cv"))}
                 {cols === "base" && <>{head("vol4h", "4H vol", t("scan.h.vol24"))}{head("vol5m", "5m vol", t("scan.h.vol5m"))}{head("vol1m", "1m vol", t("scan.h.vol5m"))}
                 {MAXW.map((w, i) => head(`max${i}`, `${w} max`, t("scan.max_hint")))}
                 {TF.map((w, i) => head(`trend${i}`, `trend ${w === "1d" ? "24h" : w}`, t("scan.trend_col_hint")))}</>}
@@ -200,7 +201,7 @@ export function MarketAnalysis({ venue = "coinbase", onClose, onOpenPair, timeZo
                   <td className={`r mono ${r.chg > 0 ? "up" : r.chg < 0 ? "down" : ""}`}>{r.chg.toFixed(2)}%</td>
                   <td className="r mono">{n(r.vol24)}</td>
                   {cols === "base" && patCell(r)}
-                  {quote === "FUT" && cols === "base" && <td className="r mono scan-cv" title={t("scan.h.cv")}>{r.cv ? `${r.cv >= 100 ? Math.round(r.cv).toLocaleString(locale) : r.cv.toLocaleString(locale, { maximumFractionDigits: 2 })} $` : "—"}</td>}
+                  {isFutView(quote) && cols === "base" && <td className="r mono scan-cv" title={t("scan.h.cv")}>{r.cv ? `${r.cv >= 100 ? Math.round(r.cv).toLocaleString(locale) : r.cv.toLocaleString(locale, { maximumFractionDigits: 2 })} $` : "—"}</td>}
                   {cols === "base" && <><td className="r mono">{n(r.vol4h)}</td><td className="r mono">{n(r.vol5m)}</td><td className="r mono">{n(r.vol1m)}</td>
                   {MAXW.map((_, i) => maxCell(r, i))}
                   {TF.map((_, i) => trendCell(r, i))}</>}

@@ -81,7 +81,73 @@ impl Engine {
         let opening = { let x = sub(size, &self.opposite_qty(product, side, pos)); if x < Decimal::ZERO { Decimal::ZERO } else { x } };
         let n_open = mul(&mul(price, &opening), &t.contract);
         let n_all = mul(&mul(price, size), &t.contract);
-        add(&div(&n_open, &lev_dec(t.lev)), &fut_fee(&n_all, size))
+        let open_fee = if self.is_margin(product) { self.margin_open_fee(&n_open, t.lev) } else { Decimal::ZERO };
+        add(&add(&div(&n_open, &lev_dec(t.lev)), &self.fee_of(product, &n_all, size, Liquidity::Taker)), &open_fee)
+    }
+
+    /// A leveraged position on a spot pair is a margin position (Kraken, `margin_rates` set).
+    pub fn is_margin(&self, product: &str) -> bool {
+        self.margin_rates.is_some() && !(product.ends_with("-CDE") || ["PF_", "FF_", "PI_", "FI_"].iter().any(|x| product.starts_with(x)))
+    }
+    /// Borrowed part of a value at a leverage: value × (lev − 1) / lev.
+    fn borrowed(value: &Decimal, lev: u32) -> Decimal { if lev <= 1 { return Decimal::ZERO; } div(&mul(value, &lev_dec(lev.saturating_sub(1))), &lev_dec(lev)) }
+    /// Margin opening fee of a value: the opening rate × the borrowed part.
+    pub fn margin_open_fee(&self, value: &Decimal, lev: u32) -> Decimal {
+        self.margin_rates.map(|(o, _)| r8(mul(&Self::borrowed(value, lev), &o))).unwrap_or(Decimal::ZERO)
+    }
+
+    /// Margin rollover: `periods` × the rollover rate × the borrowed part of the position's entry value; taken from
+    /// the balance and the position's result. Returns the fee (0 when it is not a margin position).
+    pub fn margin_rollover(&mut self, pos_id: u64, periods: u32, now_ms: i64) -> Decimal {
+        let Some((_, rate)) = self.margin_rates else { return Decimal::ZERO };
+        let quote = self.fut_quote();
+        let Some(i) = self.positions.iter().position(|p| p.id == pos_id) else { return Decimal::ZERO };
+        if !self.is_margin(&self.positions[i].product) || periods == 0 { return Decimal::ZERO; }
+        let Some(lev) = self.positions[i].fut.as_ref().map(|f| f.lev) else { return Decimal::ZERO };
+        let x = r8(mul(&mul(&Self::borrowed(&self.positions[i].notional, lev), &rate), &lev_dec(periods)));
+        if x.is_zero() { return x; }
+        let p = &mut self.positions[i];
+        p.realized = r8(sub(&p.realized, &x));
+        let bal = sub(&self.balance(&quote), &x);
+        self.balances.insert(quote, r8(bal));
+        self.set_clock(now_ms);
+        self.version += 1;
+        x
+    }
+
+    /// Fee of one futures fill under this account's rule (`fut_rates`, else the Coinbase demo rule).
+    pub fn fee_of(&self, product: &str, notional: &Decimal, contracts: &Decimal, liq: Liquidity) -> Decimal {
+        // margin: the venue's spot trade fee
+        if self.is_margin(product) { return mul(notional, if liq == Liquidity::Maker { &self.fees.maker } else { &self.fees.taker }); }
+        match self.fut_rates {
+            Some((m, t)) => mul(notional, if liq == Liquidity::Maker { &m } else { &t }),
+            None => fut_fee(notional, contracts),
+        }
+    }
+
+    /// Funding of the open futures positions of `product` for `hours` at `rate_per_hour` (a share of the value at
+    /// `mark`, Kraken's relative funding rate): a positive rate — longs pay, shorts receive; negative — the
+    /// reverse. Taken from (or added to) the balance and the position's result. Returns what the account paid
+    /// (negative = received).
+    pub fn accrue_funding(&mut self, product: &str, rate_per_hour: Decimal, mark: Decimal, hours: Decimal, now_ms: i64) -> Decimal {
+        let quote = self.fut_quote();
+        let mut bal = self.balance(&quote);
+        let mut paid = Decimal::ZERO;
+        for p in self.positions.iter_mut().filter(|p| p.product == product) {
+            let Some(f) = p.fut.as_ref() else { continue };
+            let value = mul(&mul(&mark, &p.qty), &f.contract);
+            let mut x = mul(&mul(&value, &rate_per_hour), &hours);
+            if f.short { x = sub(&Decimal::ZERO, &x); }
+            if x.is_zero() { continue; }
+            bal = sub(&bal, &x);
+            p.realized = r8(sub(&p.realized, &x));
+            paid = add(&paid, &x);
+        }
+        if paid.is_zero() { return paid; }
+        self.balances.insert(quote, r8(bal));
+        self.set_clock(now_ms);
+        self.version += 1;
+        r8(paid)
     }
 
     /// Held by a resting futures order.
@@ -152,10 +218,10 @@ impl Engine {
 
     /// One futures fill: fee, then close positions of the other side, then open / add on its own side.
     /// Returns (value, fee).
-    pub(crate) fn fill_fut(&mut self, o: &mut Order, t: &FutTerms, price: Decimal, q: Decimal, ts: i64) -> (Decimal, Decimal) {
+    pub(crate) fn fill_fut(&mut self, o: &mut Order, t: &FutTerms, price: Decimal, q: Decimal, liq: Liquidity, ts: i64) -> (Decimal, Decimal) {
         let quote = self.fut_quote();
         let notional = mul(&mul(&price, &q), &t.contract);
-        let fee = fut_fee(&notional, &q);
+        let fee = self.fee_of(&o.product, &notional, &q, liq);
         let mut bal = self.balance(&quote);
         bal = sub(&bal, &fee);
         let closes_short = o.side == OrderSide::Buy;
@@ -201,8 +267,10 @@ impl Engine {
             let short = o.side == OrderSide::Sell;
             let n = mul(&mul(&price, &left), &t.contract);
             let margin = div(&n, &lev_dec(t.lev));
-            let fee_open = share(&fee, &left, &q);
-            bal = sub(&bal, &margin);
+            // margin positions also pay the opening fee on what they borrow
+            let open_fee = if self.is_margin(&o.product) { self.margin_open_fee(&n, t.lev) } else { Decimal::ZERO };
+            let fee_open = add(&share(&fee, &left, &q), &open_fee);
+            bal = sub(&sub(&bal, &margin), &open_fee);
             let src = crate::source_of(&o.reason);
             let same = |i: usize, p: &Position| !emptied.contains(&i) && p.product == o.product && p.fut.as_ref().is_some_and(|f| f.short == short && f.lev == t.lev);
             // later fills of the same order add to the position its first fill opened; merging joins any of the pair
