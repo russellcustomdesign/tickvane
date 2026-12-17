@@ -58,3 +58,10 @@ tools/                repository checks
 ## UI checks
 - `npm test` includes UI logic tests (`src/app/test`).
 - `python tools/ui_smoke.py` renders the UI on mocked data in en/ru/es and checks for errors and clipped text (needs esbuild and Playwright with Chrome; used in the build sandbox).
+
+## Поддержать автора / Support
+
+Tickvane бесплатный. Если он вам полезен — можно отправить донат в биткоине.
+Tickvane is free; a bitcoin donation to the author is appreciated.
+
+**BTC:** `359jWmqmDySq2tbPKMuDpukVfbnHjTBoAP`

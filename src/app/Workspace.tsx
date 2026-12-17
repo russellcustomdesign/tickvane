@@ -118,6 +118,19 @@ function unitsOf(n: number, inc: string): string {
   return (Math.floor(n / st + 1e-9) * st).toFixed(Math.max(0, d));
 }
 
+/** Donate link in the free (GitHub) build — the author's BTC address; click to copy. */
+const DONATE_BTC = "359jWmqmDySq2tbPKMuDpukVfbnHjTBoAP";
+function DonateLink() {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const copy = () => { void navigator.clipboard?.writeText(DONATE_BTC).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); }); };
+  return (
+    <button type="button" className="donate-link" onClick={copy} title={t("donate.hint", { addr: DONATE_BTC })}>
+      ♥ {copied ? t("donate.copied") : t("donate.label")}
+    </button>
+  );
+}
+
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
   venue: string; product: string; onProduct: (p: string) => void; onBack: () => void; timeZone: string;
   favorites: string[]; onToggleFavorite: (id: string) => void;
@@ -770,6 +783,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
 
       <div className="notice" role="note">
         <span>{t("app.preview_notice")}</span>
+        <DonateLink />
         <span className="spacer" />
         <SessionClock timeZone={timeZone} />
       </div>

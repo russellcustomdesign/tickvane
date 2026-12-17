@@ -5,3 +5,13 @@ src-tauri/gen/
 dist/
 *.log
 .env
+
+# never commit secrets (keys live in Windows Credential Manager, not in files)
+*.pem
+*.key
+*.p8
+*.pfx
+secrets*
+*secret*
+*.env
+.env.*

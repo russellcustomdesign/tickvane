@@ -282,6 +282,8 @@ button.ghost.small { font-size: 12px; padding: 2px 8px; }
 .notice > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice .spacer { display: none; }
 .notice .sessions { flex: none; flex-wrap: nowrap; white-space: nowrap; }
+.notice { flex-wrap: nowrap; }
+.notice .donate-link { flex: none; }
 .chip-blocked { color: #fff; background: var(--down); border-color: var(--down); }
 .today b { font-family: var(--mono); }
 .tbl.log td.detail { font-family: var(--mono); white-space: normal; }
@@ -676,3 +678,7 @@ button.manual-off:hover { color: var(--text); }
 .news-bar .up { background: var(--up); } .news-bar .down { background: var(--down); }
 .news-why { margin-top: 4px; max-width: 420px; }
 .news-next { margin: 2px 0 6px; }
+
+/* Donate link (free GitHub build) — the author's BTC address, click to copy */
+.donate-link { background: none; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); font: inherit; font-size: 12px; padding: 1px 8px; margin-left: 10px; cursor: pointer; opacity: 0.85; }
+.donate-link:hover { opacity: 1; border-color: var(--up); color: var(--up); }
