@@ -1,0 +1,63 @@
+Tickvane License / Лицензия Tickvane
+Copyright (c) 2026 Russell Custom Design LLC. All rights reserved.
+
+================================================================================
+РУССКИЙ
+================================================================================
+
+Это исходный код программы Tickvane (далее «Программа»). Автор — Russell Custom
+Design LLC. Программа распространяется бесплатно на условиях ниже. Это не
+открытая лицензия: действуют ограничения.
+
+1. МОЖНО
+   - Скачивать, устанавливать и пользоваться Программой бесплатно, в личных и
+     коммерческих целях.
+   - Читать исходный код и изменять его для себя.
+
+2. НЕЛЬЗЯ без письменного разрешения автора
+   - Продавать Программу или брать плату за её копии.
+   - Выдавать Программу или её части за свою работу.
+   - Публиковать изменённые версии под другим именем, убрав упоминание автора.
+   - Убирать или прятать кнопку и упоминание о поддержке автора (донат) в
+     интерфейсе, в README и в файле .github/FUNDING.yml.
+
+3. ПОДДЕРЖКА
+   Программа бесплатная и живёт на добровольные пожертвования. Просьба оставить
+   кнопку доната на месте.
+
+4. БЕЗ ГАРАНТИЙ
+   Программа предоставляется «как есть», без каких-либо гарантий. Торговля
+   криптовалютой связана с риском потери средств. Автор не несёт ответственности
+   за любые убытки, прямые или косвенные, возникшие при использовании Программы.
+   Вы пользуетесь Программой на свой страх и риск.
+
+================================================================================
+ENGLISH
+================================================================================
+
+This is the source code of the Tickvane application (the "Software"). The author
+is Russell Custom Design LLC. The Software is distributed free of charge under
+the terms below. This is NOT an open-source license: restrictions apply.
+
+1. YOU MAY
+   - Download, install and use the Software free of charge, for personal and
+     commercial purposes.
+   - Read the source code and modify it for your own use.
+
+2. YOU MAY NOT, without the author's written permission
+   - Sell the Software or charge for copies of it.
+   - Present the Software or any part of it as your own work.
+   - Publish modified versions under a different name with the author's
+     attribution removed.
+   - Remove or hide the author-support (donation) button and notice in the user
+     interface, in the README, or in the .github/FUNDING.yml file.
+
+3. SUPPORT
+   The Software is free and relies on voluntary donations. Please keep the
+   donation button in place.
+
+4. NO WARRANTY
+   The Software is provided "as is", without warranty of any kind. Cryptocurrency
+   trading carries the risk of losing funds. The author is not liable for any
+   loss, direct or indirect, arising from use of the Software. You use the
+   Software at your own risk.

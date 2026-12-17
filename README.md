@@ -65,3 +65,9 @@ Tickvane бесплатный. Если он вам полезен — можн�
 Tickvane is free; a bitcoin donation to the author is appreciated.
 
 **BTC:** `359jWmqmDySq2tbPKMuDpukVfbnHjTBoAP`
+
+## Лицензия / License
+
+См. файл [LICENSE](LICENSE). Программа бесплатная, но это не open-source: нельзя продавать её, выдавать за свою или убирать кнопку доната. Без гарантий; торговля криптовалютой связана с риском.
+
+See [LICENSE](LICENSE). Free to use, but not open-source: no reselling, no passing it off as your own, and keep the donation button. No warranty; crypto trading is risky.
