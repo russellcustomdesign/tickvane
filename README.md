@@ -13,7 +13,7 @@ To launch the program:
 Open the folder C:......\crypto-terminal.
 In the address bar of this folder (at the top), type `cmd` and press Enter — a black window will appear.
 In the black window, type the following command and press Enter:
-`npm start`
+`npm run app `
 Wait 1–2 minutes. The program will open automatically.
 
 To close it, close the program window and press Ctrl+C in the black window.
