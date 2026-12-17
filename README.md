@@ -1,13 +1,22 @@
 # Tickvane
 
 Crypto trading terminal (working title was "Crypto Trading Terminal").
-
+"CMD"
 Windows 11 desktop terminal for crypto trading (Coinbase Advanced, Kraken Pro), with chart trading, strategies, backtests and an AI assistant. Built block by block from `docs/MASTER_PROMPT.md`.
 
 - Status of every block: `docs/blocks/registry.json` (also shown on the project canvas)
 - Current state: `docs/PROJECT_STATUS.md`
 - Session reports: `docs/reports/`
 
+To launch the program:
+
+Open the folder C:......\crypto-terminal.
+In the address bar of this folder (at the top), type `cmd` and press Enter — a black window will appear.
+In the black window, type the following command and press Enter:
+`npm start`
+Wait 1–2 minutes. The program will open automatically.
+
+To close it, close the program window and press Ctrl+C in the black window.
 ## Build and check (Windows 11)
 
 Prerequisites, once:
