@@ -2,7 +2,7 @@
 
 Crypto trading terminal (working title was "Crypto Trading Terminal").
 
-Windows 11 desktop terminal for crypto trading (Coinbase Advanced, Uniswap), with chart trading, strategies, backtests and an AI assistant. Built block by block from `docs/MASTER_PROMPT.md`.
+Windows 11 desktop terminal for crypto trading (Coinbase Advanced, Kraken Pro), with chart trading, strategies, backtests and an AI assistant. Built block by block from `docs/MASTER_PROMPT.md`.
 
 - Status of every block: `docs/blocks/registry.json` (also shown on the project canvas)
 - Current state: `docs/PROJECT_STATUS.md`
