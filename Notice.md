@@ -1,4 +1,4 @@
-# Tickvane — notes for Claude Code
+# Tickvane — notes
 
 Commercial Windows desktop crypto trading terminal (Coinbase first, Uniswap later; strategies, AI). Private repo
 `russellcustomdesign/tickvane` — never make it public, never commit secrets. Talk to the owner in **Russian**, simply:
