@@ -40,7 +40,7 @@ pub fn cb_key_set(slot: String, name: String, secret: String) -> Result<(), Stri
 
 #[tauri::command]
 pub fn cb_key_clear(slot: String) -> Result<(), String> {
-    if kraken() { crate::krex::key_clear(); return Ok(()); }
+    if kraken() { crate::krex::key_clear(&slot); return Ok(()); }
     slot_ok(&slot)?;
     for w in ["name", "secret"] { if let Some(e) = entry(&slot, w) { let _ = e.delete_credential(); } }
     Ok(())
@@ -49,7 +49,7 @@ pub fn cb_key_clear(slot: String) -> Result<(), String> {
 /// Which keys are saved (no network): {"trade":true,"transfer":false}.
 #[tauri::command]
 pub fn cb_keys() -> String {
-    if kraken() { return format!("{{\"trade\":{},\"transfer\":false}}", crate::krex::has_key()); }
+    if kraken() { return format!("{{\"trade\":{},\"transfer\":false,\"futures\":{}}}", crate::krex::has_key(), crate::krex::has_fut_key()); }
     format!("{{\"trade\":{},\"transfer\":{}}}", creds("trade").is_some(), creds("transfer").is_some())
 }
 
@@ -262,25 +262,32 @@ fn kraken() -> bool { crate::venue::id() == Some("kraken") }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn cb_order(app: AppHandle, product: String, side: String, kind: String, size: String, price: String, mult: Option<f64>, post_only: Option<bool>) -> Result<String, String> {
+pub async fn cb_order(app: AppHandle, product: String, side: String, kind: String, size: String, price: String, mult: Option<f64>, post_only: Option<bool>,
+    leverage: Option<u32>, reduce_only: Option<bool>) -> Result<String, String> {
     real_window()?;
     let product = product.to_uppercase();
-    if product.is_empty() || product.len() > 40 || !product.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("bad product".into()); }
+    // Kraken perpetuals are PF_XBTUSD-like
+    if product.is_empty() || product.len() > 40 || !product.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return Err("bad product".into()); }
     let side_u = match side.as_str() { "buy" => "BUY", "sell" => "SELL", _ => return Err("bad side".into()) };
     if !dec_ok(&size) || !dec_ok(&price) { return Err("bad size or price".into()); }
-    let value = size.parse::<f64>().unwrap_or(0.0) * price.parse::<f64>().unwrap_or(0.0) * mult.filter(|m| *m > 0.0).unwrap_or(1.0);
+    let notional = size.parse::<f64>().unwrap_or(0.0) * price.parse::<f64>().unwrap_or(0.0) * mult.filter(|m| *m > 0.0).unwrap_or(1.0);
+    // Kraken margin (owner 2026-12-06): the largest order counts the collateral (the order's value ÷ leverage);
+    // perpetuals and spot count the whole value. A closing order (reduce only) is never held back by the limits.
+    let lev = leverage.unwrap_or(1).clamp(1, 100);
+    let closing = reduce_only.unwrap_or(false);
+    let value = if kraken() && !crate::md::is_futures(&product) { notional / lev as f64 } else { notional };
     let l = limits_load(&app);
     if !l.allowed { return Err("real_not_allowed: real orders are not allowed yet — Settings → «Биржи» → «Разрешаю реальные заявки»".into()); }
-    if value > l.max_order_usd { return Err(format!("real_limit_order: the order is about {value:.2} $, your largest real order is {:.2} $ (Settings → «Биржи»)", l.max_order_usd)); }
-    if orders_today(&app) >= l.orders_per_day { return Err(format!("real_limit_day: {} real orders today — the daily limit (Settings → «Биржи»)", l.orders_per_day)); }
+    if !closing && value > l.max_order_usd { return Err(format!("real_limit_order: the order is about {value:.2} $, your largest real order is {:.2} $ (Settings → «Биржи»)", l.max_order_usd)); }
+    if !closing && orders_today(&app) >= l.orders_per_day { return Err(format!("real_limit_day: {} real orders today — the daily limit (Settings → «Биржи»)", l.orders_per_day)); }
     if kraken() {
-        // Kraken futures trade on another account with other keys: demo only for now (owner 2026-12-05)
-        if crate::md::is_futures(&product) { return Err("kraken_futures_later: Kraken perpetuals and futures trade on the demo account only for now".into()); }
+        // perpetuals: Kraken Futures with its own key; margin: the spot pair with leverage (owner 2026-12-06)
         let now = crate::feed::now_ms();
-        let r = crate::krex::order(&product, &side, &kind, &size, &price, post_only.unwrap_or(false)).await;
-        audit(&app, &format!("{{\"at\":{now},\"action\":\"order\",\"product\":{},\"side\":\"{side_u}\",\"kind\":{},\"size\":{},\"price\":{},\"value_usd\":{value:.2},\"ok\":{},\"result\":{}}}",
+        let r = crate::krex::order(&product, &side, &kind, &size, &price, post_only.unwrap_or(false), lev, closing).await;
+        audit(&app, &format!("{{\"at\":{now},\"action\":\"order\",\"product\":{},\"side\":\"{side_u}\",\"kind\":{},\"size\":{},\"price\":{},\"value_usd\":{value:.2},\"leverage\":{lev},\"reduce_only\":{closing},\"ok\":{},\"result\":{}}}",
             esc(&product), esc(&kind), esc(&size), esc(&price), r.is_ok(), esc(&r.clone().unwrap_or_else(|e| e))));
-        if let Ok(id) = &r { crate::notify::send(&app, &format!("real-order:{id}"), &format!("💵 {side_u} {product}"), &format!("{kind} {size} @ {price} ≈ {value:.2} $")); }
+        let what = if closing { " (закрытие)".to_string() } else if lev > 1 { format!(" ×{lev}") } else { String::new() };
+        if let Ok(id) = &r { crate::notify::send(&app, &format!("real-order:{id}"), &format!("💵 {side_u} {product}{what}"), &format!("{kind} {size} @ {price} ≈ {notional:.2} $")); }
         return r;
     }
     let conf = match kind.as_str() {

@@ -8,12 +8,13 @@ import { useI18n } from "./i18n.tsx";
 
 type Perm = { view: boolean; trade: boolean; transfer: boolean; portfolio: string } | { error: string } | null;
 export interface CbAccount {
-  keys: Record<"trade" | "transfer", { set: boolean; hint: string }>;
-  perms: Record<"trade" | "transfer", Perm>;
+  keys: Record<"trade" | "transfer", { set: boolean; hint: string }> & { futures?: { set: boolean; hint: string } };
+  perms: Record<"trade" | "transfer", Perm> & { futures?: Perm };
   spot?: { currency: string; available: string; hold: string; type: string }[];
   spot_error?: string;
   futures?: Record<string, string> & { error?: string };
-  positions?: { product: string; side: string; contracts: string; entry: string; price: string; upnl: string; daily_pnl: string; expires: string }[];
+  /** Kraken (2026-12-06): `kind` "margin" / "perp", `size` to close, `lev` the position's leverage */
+  positions?: { product: string; side: string; contracts: string; entry: string; price: string; upnl: string; daily_pnl: string; expires: string; kind?: string; size?: string; lev?: number }[];
   sweeps?: { amount: string; status: string; at: string }[];
   /** USD price (mid of best bid / ask) of each held coin */
   prices?: Record<string, number>;
@@ -22,7 +23,7 @@ export interface CbAccount {
 /** Limits of the real account (Settings → «Биржи»); today = real orders sent today. */
 export interface RealLimits { max_order_usd: number; orders_per_day: number; today: number; /** Kraken: the owner allowed real orders */ allowed?: boolean }
 /** A real order waiting to be sent: size in coins (spot) or contracts (futures). */
-export interface RealOrder { product: string; side: "buy" | "sell"; kind: "limit" | "market"; size: string; price: string; mult: number; fut: boolean; base: string }
+export interface RealOrder { product: string; side: "buy" | "sell"; kind: "limit" | "market"; size: string; price: string; mult: number; fut: boolean; base: string; /** Kraken margin leverage */ lev?: number }
 /** `avg`, `fees`, `done` (last fill time) and `tag` ("tickvane" when sent from here) come with closed orders. */
 export interface RealOpenOrder { id: string; product: string; side: string; kind: string; size: string; price: string; filled: string; status: string; created: string; avg?: string; fees?: string; done?: string; tag?: string }
 
@@ -69,7 +70,7 @@ function LimitsForm({ venue }: { venue: string }) {
 }
 
 /** The futures summary fields worth showing, in this order. */
-const FUT_KEYS = ["total_usd_balance", "cbi_usd_balance", "cfm_usd_balance", "futures_buying_power", "available_margin", "initial_margin", "unrealized_pnl", "daily_realized_pnl", "liquidation_buffer_percentage"];
+const FUT_KEYS = ["portfolio_value", "total_usd_balance", "cbi_usd_balance", "cfm_usd_balance", "futures_buying_power", "available_margin", "initial_margin", "unrealized_pnl", "daily_realized_pnl", "liquidation_buffer_percentage"];
 
 const num = (s: string | undefined, locale: string, d = 2) => (s && Number.isFinite(+s) ? (+s).toLocaleString(locale, { maximumFractionDigits: d }) : s ?? "—");
 
@@ -90,7 +91,7 @@ export function RealAccount({ acc, onReload, busy, venue = "coinbase" }: { acc: 
           <tbody>{(acc.spot ?? []).map((a) => <tr key={a.currency + a.type}><td>{a.currency}</td><td className="r">{num(a.available, locale, 8)}</td><td className="r">{num(a.hold, locale, 8)}</td></tr>)}
             {(acc.spot ?? []).length === 0 && <tr><td colSpan={3} className="muted">{t("real.spot_empty")}</td></tr>}</tbody></table>
       )}
-      {venue === "kraken" ? <p className="muted small">{t("kr.no_futures")}</p> : <>
+      {venue === "kraken" ? <KrakenFutures acc={acc} onReload={onReload} /> : <>
       <b>{t("real.futures")}</b>
       {fut.error ? <p className="muted small">{t("real.no_futures")} <span className="xs">({fut.error})</span></p> : (
         <dl className="real-fut small">{FUT_KEYS.filter((k) => fut[k] !== undefined).map((k) => <div key={k}><dt>{t(`real.f.${k}`)}</dt><dd className="mono">{num(fut[k], locale)}</dd></div>)}</dl>
@@ -120,20 +121,52 @@ export function RealAccount({ acc, onReload, busy, venue = "coinbase" }: { acc: 
   );
 }
 
-function KeyForm({ slot, acc, onSaved, venue }: { slot: "trade" | "transfer"; acc: CbAccount | null; onSaved: () => void; venue: string }) {
+/** Kraken (owner 2026-12-06): the futures account (perpetuals) and the open margin and perpetual positions, each with
+ *  «Закрыть» — a market order the other way that can only reduce the position. */
+function KrakenFutures({ acc, onReload }: { acc: CbAccount; onReload: () => void }) {
+  const { t, locale } = useI18n();
+  const [msg, setMsg] = useState("");
+  const fut = acc.futures ?? {};
+  const close = (p: NonNullable<CbAccount["positions"]>[number]) => {
+    const long = p.side.toUpperCase().includes("LONG");
+    setMsg("…");
+    invoke<string>("cb_order", { product: p.product, side: long ? "sell" : "buy", kind: "market", size: p.size ?? p.contracts, price: p.price || p.entry, mult: 1, postOnly: null, leverage: p.lev ?? 1, reduceOnly: true })
+      .then(() => { setMsg(t("kr.closed", { pair: p.product })); setTimeout(onReload, 1500); }).catch((e) => setMsg(String(e)));
+  };
+  return (
+    <>
+      <b>{t("kr.futures")}</b>
+      {/* Kraken Derivatives US (owner 2026-12-06): US perpetuals have no API for this program and the futures collateral
+          cannot be read; money moves between spot and futures only in Kraken's dashboard («Transfer Funds») */}
+      {fut.error ? <p className="muted small">{fut.error === "no_futures_key" ? t("kr.us_perps") : `${t("real.no_futures")} (${fut.error})`}</p> : (
+        <dl className="real-fut small">{FUT_KEYS.filter((k) => fut[k] !== undefined).map((k) => <div key={k}><dt>{t(`real.f.${k}`)}</dt><dd className="mono">{num(fut[k], locale)}</dd></div>)}</dl>
+      )}
+      <div className="row"><button type="button" className="ghost small kr-transfer" title={t("kr.transfer_hint")} onClick={() => void invoke("kr_open_transfer").catch((e) => setMsg(String(e)))}>⇄ {t("kr.transfer")}</button></div>
+      <b>{t("kr.positions")}</b>
+      {(acc.positions ?? []).length === 0 ? <p className="muted small">{t("kr.no_positions")}</p> : (
+        <table className="real-pos small mono"><thead><tr><th>{t("real.pair")}</th><th>{t("real.side")}</th><th className="r">{t("real.contracts")}</th><th className="r">{t("real.entry")}</th><th className="r">{t("real.price")}</th><th className="r">{t("real.upnl")}</th><th /></tr></thead>
+          <tbody>{(acc.positions ?? []).map((p) => <tr key={p.product + p.side}><td>{p.product}{p.lev && p.lev > 1 ? ` ×${p.lev}` : ""}</td><td className={p.side.toUpperCase().includes("LONG") ? "up" : "down"}>{p.side}</td><td className="r">{p.contracts}</td><td className="r">{num(p.entry, locale, 6)}</td><td className="r">{num(p.price, locale, 6)}</td><td className={`r ${+p.upnl >= 0 ? "up" : "down"}`}>{num(p.upnl, locale)}</td>
+            <td className="r"><button type="button" className="ghost small down kr-close" onClick={() => close(p)}>{t("kr.close")}</button></td></tr>)}</tbody></table>
+      )}
+      {msg && <p className="small">{msg}</p>}
+    </>
+  );
+}
+
+function KeyForm({ slot, acc, onSaved, venue }: { slot: "trade" | "transfer" | "futures"; acc: CbAccount | null; onSaved: () => void; venue: string }) {
   // Kraken (owner 2026-12-05): «API Key» + «Private Key», one trade key
   const kr = venue === "kraken";
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [secret, setSecret] = useState("");
   const [err, setErr] = useState("");
-  const k = acc?.keys[slot];
-  const p = acc?.perms[slot];
+  const k = slot === "futures" ? acc?.keys.futures : acc?.keys[slot];
+  const p = slot === "futures" ? acc?.perms.futures : acc?.perms[slot];
   const chip = (on: boolean, label: string, bad = false) => <span className={`chip small ${on ? (bad ? "down" : "up") : "muted"}`}>{on ? "✓" : "✕"} {label}</span>;
   return (
     <div className={`cb-key cb-key-${slot}`}>
-      <b>{t(`cb.slot.${slot}`)}</b> {k?.set && <span className="muted small">· {t("cb.saved")} …{k.hint}</span>}
-      <p className="muted xs">{t(kr ? "kr.slot_help" : `cb.slot_help.${slot}`)}</p>
+      <b>{t(slot === "futures" ? "kr.slot.futures" : `cb.slot.${slot}`)}</b> {k?.set && <span className="muted small">· {t("cb.saved")} …{k.hint}</span>}
+      <p className="muted xs">{t(slot === "futures" ? "kr.slot_help.futures" : kr ? "kr.slot_help" : `cb.slot_help.${slot}`)}</p>
       {p && "error" in p && <p className="down small">{p.error}</p>}
       {p && !("error" in p) && <div className="row">{chip(p.view, t("cb.perm.view"))}{chip(p.trade, t("cb.perm.trade"), slot === "transfer" && p.trade)}{chip(p.transfer, t("cb.perm.transfer"), slot === "trade" && p.transfer)}</div>}
       {p && !("error" in p) && slot === "trade" && p.transfer && <p className="down small">{t(kr ? "kr.warn_withdraw" : "cb.warn_trade_transfer")}</p>}

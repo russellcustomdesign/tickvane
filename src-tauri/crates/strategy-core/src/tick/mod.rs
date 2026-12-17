@@ -45,6 +45,9 @@ pub const PARAMS: &[Param] = &[
     t("main", "blacklist", "", ALL),
     // buy
     n("buy", "order_size", 1.0, 1e9, 50.0, ALL),
+    // perpetuals (owner 2026-12-06 «надо указывать количество контрактов»): contracts per order; the order size above is
+    // then the most collateral in $ (an expensive contract — BTC — gets fewer, Kraken contracts can be fractional). 0 = by $.
+    n("buy", "contracts", 0.0, 1e9, 0.0, ALL),
     n("buy", "next_detect_s", 0.0, 86_400.0, 30.0, ALL),
     c("buy", "buy_type", &["limit", "market"], "limit", ALL),
     n("buy", "buy_offset", -50.0, 50.0, 0.0, ALL),

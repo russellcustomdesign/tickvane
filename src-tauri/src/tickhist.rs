@@ -57,8 +57,39 @@ pub async fn load(app: AppHandle, session: Arc<Mutex<MarketSession>>, product: S
     let none: HashSet<String> = HashSet::new();
 
     let mut got = 0usize;
-    // Kraken: its trades come forward from a time (≤ 1000 a call, about one call a second): the last hour, oldest first
-    if crate::md::kraken() {
+    // Kraken perpetuals (owner 2026-12-06 «рыночные данные на перпах не сохраняются»): their public history goes
+    // backwards, 100 trades a page, up to 7 days; up to 40 pages, stopping at the own recording
+    if crate::md::kr_fut(&product) {
+        if let Some(client) = crate::md::client(15) {
+            let mut last: Option<String> = None;
+            let mut buf: Vec<TradeEvent> = vec![];
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut fails = 0u32;
+            for _ in 0..40 {
+                if !alive() || got >= target { break; }
+                let url = adapter_kraken_public::futures::history_url(&product, last.as_deref());
+                let body = match client.get(url).send().await { Ok(r) => r.text().await.unwrap_or_default(), Err(_) => String::new() };
+                match adapter_kraken_public::futures::parse_history(&product, &body) {
+                    Ok((page, oldest)) if !page.is_empty() => {
+                        fails = 0;
+                        let reached = rec_last.is_some_and(|r| page[0].ts_exchange <= r);
+                        let fresh: Vec<TradeEvent> = page.into_iter().filter(|t| seen.insert(t.trade_id.clone())).filter(|t| !rec_last.is_some_and(|r| t.ts_exchange <= r)).collect();
+                        if fresh.is_empty() && oldest == last { break; }
+                        got += fresh.len();
+                        buf.extend(fresh);
+                        if reached || oldest.is_none() { break; }
+                        last = oldest;
+                    }
+                    Ok(_) => break,
+                    Err(_) => { fails += 1; if fails > 4 { break; } tokio::time::sleep(Duration::from_millis(1_500)).await; continue; }
+                }
+                // the first pages show at once, the rest every few pages
+                if buf.len() >= 300 { buf.sort_by_key(|t| t.ts_exchange); flush(&session, &mut buf, &none); }
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+            if alive() { buf.sort_by_key(|t| t.ts_exchange); flush(&session, &mut buf, &none); }
+        }
+    } else if crate::md::kraken() {
         if let Some(client) = crate::md::client(15) {
             let mut since: i128 = (crate::feed::now_ms() as i128 - 1_800_000) * 1_000_000;
             let mut buf: Vec<TradeEvent> = vec![];

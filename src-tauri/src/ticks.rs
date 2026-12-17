@@ -347,7 +347,12 @@ pub async fn run(app: AppHandle) {
                         let map: BTreeMap<String, (String, Decimal, Decimal)> = list.into_iter()
                             .filter(|p| adapter_kraken_public::futures::is_perp(&p.id) && !p.trading_disabled)
                             .filter_map(|p| Some((format!("{}-{}", p.base, p.quote), (p.id.clone(), p.base_increment?, p.quote_increment?)))).collect();
-                        if !map.is_empty() { if let Ok(mut m) = PERPS.lock() { *m = map; } }
+                        let n = map.len();
+                        let first = PERPS.lock().map(|m| m.is_empty()).unwrap_or(false);
+                        if n > 0 { if let Ok(mut m) = PERPS.lock() { *m = map; } }
+                        if first { if let Some(d) = app.try_state::<DemoState>() { if let Ok(mut e) = d.engine.lock() { e.log_note(now, "info", "", if n > 0 { format!("Перпы Kraken для стратегий: {n} пар") } else { "Перпы Kraken: список пуст — перп-стратегии не торгуют".into() }); } } }
+                    } else if let Some(d) = app.try_state::<DemoState>() {
+                        if let Ok(mut e) = d.engine.lock() { e.log_note(now, "skip", "", "Перпы Kraken: список не загрузился — перп-стратегии ждут".to_string()); }
                     }
                 }
             }
@@ -590,8 +595,8 @@ pub async fn run(app: AppHandle) {
         // margin / perp strategies: their market and leverage, and the spot pairs' last prices (a perp limit price
         // keeps the same distance from the market as the spot one)
         #[allow(clippy::type_complexity)]
-        let (meta, lasts): (BTreeMap<String, (String, f64)>, BTreeMap<String, f64>) = st.inner.lock().map(|g| (
-            g.enabled.iter().map(|s| (s.id.clone(), (market_of(s).to_string(), s.num("leverage")))).collect(),
+        let (meta, lasts): (BTreeMap<String, (String, f64, f64)>, BTreeMap<String, f64>) = st.inner.lock().map(|g| (
+            g.enabled.iter().map(|s| (s.id.clone(), (market_of(s).to_string(), s.num("leverage"), s.num("contracts")))).collect(),
             todo.iter().filter_map(|t| Some((t.1.clone(), g.markets.get(&t.1)?.last()?))).collect(),
         )).unwrap_or_default();
         // carry out the commands on the demo account
@@ -603,16 +608,19 @@ pub async fn run(app: AppHandle) {
             let empty: Vec<(Decimal, Decimal)> = vec![];
             match c {
                 Cmd::Buy { market, price, usd, tp, sl, short, note } if meta.get(&id).is_some_and(|m| m.0 != "spot") => {
-                    let (mk, lev_want) = meta.get(&id).cloned().unwrap_or_default();
+                    let (mk, lev_want, contracts) = meta.get(&id).cloned().unwrap_or_default();
+                    // every reason a margin / perp entry does not go is written to the journal (owner 2026-12-06:
+                    // «запустил стратегии перпов … ниодного исполнения ордера небыло»)
+                    let skip = |why: String| if let Ok(mut e) = demo.engine.lock() { e.log_note(now, "skip", &product, format!("{label}: {why} — вход пропущен")); };
                     let (exec, ebi, eqi, max_lev) = if mk == "margin" {
-                        let Some(l) = margin_lev(&product) else { continue };
+                        let Some(l) = margin_lev(&product) else { skip("пара не маржинальная".into()); continue };
                         (product.clone(), bi, qi, l)
                     } else {
-                        let Some((pid, b, q)) = perp_of(&product) else { continue };
+                        let Some((pid, b, q)) = perp_of(&product) else { skip("у пары нет перпа Kraken".into()); continue };
                         (pid, b, q, PERP_MAX_LEV)
                     };
                     let lev = if lev_want >= 1.0 { (lev_want as u32).min(max_lev) } else { max_lev }.max(1);
-                    let Some((asks, bids)) = crate::runtime::book(&app, &exec, Some(client)).await else { continue };
+                    let Some((asks, bids)) = crate::runtime::book(&app, &exec, Some(client)).await else { skip(format!("стакан {exec} не загрузился")); continue };
                     if max_spread > 0.0 {
                         if let Some(x) = spread_of(&asks, &bids).filter(|x| *x > max_spread) {
                             if let Ok(mut e) = demo.engine.lock() { e.log_note(now, "skip", &exec, format!("{label}: спред {x:.2} % > {max_spread} % — вход пропущен")); }
@@ -621,12 +629,15 @@ pub async fn run(app: AppHandle) {
                     }
                     // the entry price on the traded book: market — the far side; limit — the strategy's distance from the
                     // spot price, put on the traded book's mid
-                    let mid = match (asks.first(), bids.first()) { (Some(a), Some(b)) => (f(&a.0) + f(&b.0)) / 2.0, _ => continue };
+                    let mid = match (asks.first(), bids.first()) { (Some(a), Some(b)) => (f(&a.0) + f(&b.0)) / 2.0, _ => { skip(format!("стакан {exec} пустой")); continue } };
                     let spot = lasts.get(&product).copied().unwrap_or(mid);
                     let px = if market { if short { bids.first().map(|l| l.0) } else { asks.first().map(|l| l.0) } }
                         else { dec(mid * price / spot).and_then(|p| p.quantize(&eqi, if short { Rounding::Ceiling } else { Rounding::Floor }).ok()) };
-                    let Some(px) = px.filter(|p| *p > Decimal::ZERO) else { continue };
-                    let Some(size) = dec(usd * lev as f64).and_then(|q| q.div(&px, 18, Rounding::Floor).ok()).and_then(|q| q.quantize(&ebi, Rounding::Floor).ok()).filter(|s| *s > Decimal::ZERO) else { continue };
+                    let Some(px) = px.filter(|p| *p > Decimal::ZERO) else { skip(format!("нет цены {exec}")); continue };
+                    // perpetuals by contracts: the strategy's contracts, but no more collateral than its order size in $
+                    let by_usd = usd * lev as f64 / f(&px);
+                    let (want, capped) = if mk == "perp" && contracts > 0.0 { (contracts.min(by_usd), contracts > by_usd) } else { (by_usd, false) };
+                    let Some(size) = dec(want).and_then(|q| q.quantize(&ebi, Rounding::Floor).ok()).filter(|s| *s > Decimal::ZERO) else { skip(format!("сумма {usd:.2} × {lev}× меньше шага размера {exec} ({ebi})")); continue };
                     let dir = if short { -1.0 } else { 1.0 };
                     let mut req = OrderRequest::new(&exec, if short { OrderSide::Sell } else { OrderSide::Buy }, if market { OrderKind::Market } else { OrderKind::Limit(px) }, size, ebi, eqi);
                     // TP / SL as distances from the strategy's own price (they carry over to the perpetual's price)
@@ -640,7 +651,8 @@ pub async fn run(app: AppHandle) {
                             Ok(_) => {
                                 placed.push(id.clone());
                                 let side = if short { "шорт" } else { "лонг" };
-                                e.log_note(now, "detect", &exec, format!("{label}: {} {side} {lev}× · {note}", if mk == "margin" { "маржа" } else { "перп" }));
+                                let qty = if mk == "perp" { format!(" {size} контр.{}", if capped { format!(" (потолок {usd:.0} $ залога)") } else { String::new() }) } else { String::new() };
+                                e.log_note(now, "detect", &exec, format!("{label}: {} {side}{qty} {lev}× · {note}", if mk == "margin" { "маржа" } else { "перп" }));
                                 crate::reports::remember(&app, &id, &exec, &note, now);
                             }
                             Err(r) => e.log_note(now, "skip", &exec, format!("{label}: вход не принят ({r:?})")),

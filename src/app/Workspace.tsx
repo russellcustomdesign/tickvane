@@ -110,6 +110,14 @@ const NO_PREFS: TradePrefs = {
 /** The venue's name for the window. */
 export function venueTitle(v: string): string { return v === "coinbase" ? "Coinbase Advanced" : v === "kraken" ? "Kraken Pro" : v; }
 
+/** `n` units rounded down to the step `inc` ("0.0001"), as text; "0" when below one step. */
+function unitsOf(n: number, inc: string): string {
+  const st = +inc;
+  if (!(st > 0) || !(n > 0)) return "0";
+  const d = inc.includes(".") ? inc.replace(/0+$/, "").length - inc.indexOf(".") - 1 : 0;
+  return (Math.floor(n / st + 1e-9) * st).toFixed(Math.max(0, d));
+}
+
 export function Workspace({ venue, product, onProduct, onBack, timeZone, favorites, onToggleFavorite, themeSetting = "dark", onTheme, palette = PALETTES.dark, layout = DEFAULT_LAYOUT, onLayout, prefs = NO_PREFS }: {
   venue: string; product: string; onProduct: (p: string) => void; onBack: () => void; timeZone: string;
   favorites: string[]; onToggleFavorite: (id: string) => void;
@@ -163,7 +171,10 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     if ((prefs.market === "spot" || prefs.market === "margin") && fut) onProduct("BTC-USD");
     if (prefs.market === "margin" && products?.length && !products.some((p) => p.id === product)) onProduct(products.some((p) => p.id === "BTC-USD") ? "BTC-USD" : products[0].id);
   }, [prefs.market, products]); // eslint-disable-line react-hooks/exhaustive-deps
-  const info = products?.find((p) => p.id === product) ?? null;
+  // the open pair's own list: tabs can mix spot pairs and perpetuals, and the window's market may be another one
+  // (owner 2026-12-06: selling DOGE-USD with «Перпы» chosen said «стакан ещё загружается» — its steps were missing)
+  const { products: ownList } = useProducts(isFutures(product) ? "futures" : "spot");
+  const info = products?.find((p) => p.id === product) ?? ownList?.find((p) => p.id === product) ?? null;
   // futures: leverage of this pair (the venue's maximum when the product gives it, else 10×)
   const maxLev = Math.max(1, info?.max_lev ?? 10);
   const lev = pickLeverage(prefs.leverage[product], maxLev);
@@ -244,9 +255,15 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       sendReal({ product, side: "sell", kind: "market", size: size.toFixed(Math.max(0, dec)), price: priceText(px), mult: 1, fut: false, base });
     } catch (e) { fail(String(e)); } finally { setRealBusy(false); }
   };
+  // the window is still open (timers below read the account again after an order)
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
   const sendReal = (o: RealOrder) => {
-    invoke<string>("cb_order", { product: o.product, side: o.side, kind: o.kind, size: o.size, price: o.price, mult: o.mult, postOnly: null })
-      .then(() => { flash(true, t("real.sent", { side: t(o.side === "buy" ? (o.fut ? "real.long" : "real.buy") : (o.fut ? "real.short" : "real.sell")), size: o.size, unit: o.fut ? t("futures.contracts") : o.base, product: o.product })); void loadRealOrders(); void loadRealLimits(); })
+    invoke<string>("cb_order", { product: o.product, side: o.side, kind: o.kind, size: o.size, price: o.price, mult: o.mult, postOnly: null, leverage: o.lev ?? null, reduceOnly: null })
+      .then(() => { flash(true, t("real.sent", { side: t(o.side === "buy" ? (o.fut ? "real.long" : "real.buy") : (o.fut ? "real.short" : "real.sell")), size: o.size, unit: o.fut ? t("futures.contracts") : o.base, product: o.product })); void loadRealOrders(); void loadRealLimits();
+        // the balance changes once the exchange fills the order (owner 2026-12-06 «всё продалось по рынку, но баланс не
+        // обновился»): read the account again shortly after, and once more a little later
+        for (const ms of [1_500, 5_000]) setTimeout(() => { if (alive.current) { loadReal(); void loadRealOrders(); } }, ms); })
       .catch((e) => { if (msgTimer.current) clearTimeout(msgTimer.current); setMsg({ ok: false, text: realError(String(e)), sticky: true, link: /real_limit/.test(String(e)) ? "exchange" : "none" }); });
   };
   const realCancel = (ids: string[]) => invoke<string>("cb_cancel", { ids }).then((n) => { flash(true, t("real.cancelled", { n })); void loadRealOrders(); }).catch((e) => fail(String(e)));
@@ -295,20 +312,23 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
     // the grid switch on the bar: on — every order click places the active grid (with the grid's own settings)
     if (prefs.gridOn && account !== "real") { void placeGrid(side, px); return; }
     if (!info?.base_inc || !info.quote_inc) { fail("book_not_ready"); return; }
-    if (marg && account === "real") { flash(false, t("margin.real_later")); return; }
     const kind = kindOverride ?? prefs.orderType;
     const ref = kind === "market" ? +(side === "buy" ? snap?.book.asks[0]?.[0] ?? 0 : snap?.book.bids[0]?.[0] ?? 0) : px;
     // futures: the order size is set in contracts (the trading bar shows contracts there); spot: in quote money
-    const sz = fut ? String(Math.max(1, Math.floor(prefs.futSize))) : baseSize(prefs.orderSize, ref, info.base_inc);
+    // Kraken perpetuals (owner 2026-12-06): contracts can be fractional (1 contract = 1 coin; BTC — 0.0001 steps)
+    const krFut = fut && venue === "kraken";
+    const sz = krFut ? unitsOf(prefs.futSize, info.base_inc) : fut ? String(Math.max(1, Math.floor(prefs.futSize))) : baseSize(prefs.orderSize, ref, info.base_inc);
     const oneNote = fut && contract > 0 ? " · " + t("futures.margin_of", { margin: Math.ceil(futMinMargin(lev, ref, contract) * +sz) }) : "";
     if (sz === "0") { fail("size_too_small"); return; }
     // TP / SL go with every opening order: spot buys, futures and margin longs and shorts
     const stops = side === "buy" || levOn;
     const tpPct = stops ? pctRatio(prefs.tpsl.tpOn, prefs.tpsl.tp) : null;
     const slPct = stops ? pctRatio(prefs.tpsl.slOn, prefs.tpsl.sl) : null;
+    // Kraken Derivatives US (owner 2026-12-06): US perpetuals trade only in Kraken Pro — no API for this program
+    if (account === "real" && fut && venue === "kraken") { flash(false, t("kr.us_perps_real")); return; }
     if (account === "real") {
       // a real order: the value check is done by the backend against the real limits; sent at once, no confirmation window (owner: scalping)
-      const o: RealOrder = { product, side, kind, size: sz, price: priceText(kind === "limit" ? px : ref), mult: fut && contract > 0 ? contract : 1, fut, base };
+      const o: RealOrder = { product, side, kind, size: sz, price: priceText(kind === "limit" ? px : ref), mult: fut && contract > 0 ? contract : 1, fut, base, lev: marg ? lev : undefined };
       sendReal(o);
       return;
     }
@@ -757,7 +777,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
       <PairTabs tabs={prefs.tabs.length ? prefs.tabs : [product]} active={product} onSelect={onProduct} onClose={prefs.onCloseTab}
         adder={<InstrumentPicker current={product} products={products} error={productsError} favorites={favorites} onPick={onProduct} onToggleFavorite={onToggleFavorite} label="+" buttonTitle={t("tabs.add")} />} />
 
-      <TradeBar quote={fut ? t("futures.contracts") : quote} presets={fut ? prefs.futPresets : prefs.presets} size={fut ? prefs.futSize : prefs.orderSize} onSize={fut ? (n) => prefs.onFutSize(Math.max(1, Math.round(n))) : prefs.onOrderSize} unit={fut ? "contracts" : "quote"} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
+      <TradeBar quote={fut ? t("futures.contracts") : quote} presets={fut ? prefs.futPresets : prefs.presets} size={fut ? prefs.futSize : prefs.orderSize} onSize={fut ? (n) => prefs.onFutSize(venue === "kraken" ? Math.max(0, n) : Math.max(1, Math.round(n))) : prefs.onOrderSize} unit={fut ? "contracts" : "quote"} orderType={prefs.orderType} onOrderType={prefs.onOrderType}
         onCancelAll={() => void cancelAll()} onPanic={panic} onHints={() => setHintsOpen((v) => !v)} openOrders={(demo.state?.open ?? []).filter((o) => o.product === product).length} message={msg} onDismiss={() => setMsg(null)}
         linkText={msg?.link === "exchange" ? t("real.open_exchange") : undefined}
         onOpenRisk={msg?.link === "none" ? undefined : () => { setSettingsTab(msg?.link === "exchange" ? "exchange" : "risk"); setSettingsOpen(true); setMsg(null); }}
@@ -832,7 +852,7 @@ export function Workspace({ venue, product, onProduct, onBack, timeZone, favorit
         <ErrorBoundary title={t("app.crash.title")} back={t("workspace.back")}>
           <section className="panel trades bottom" aria-label={t("demo.tab.orders", { count: demo.state?.open.length ?? 0 })}>
             {account === "real" ? <RealTabs venue={venue} acc={realAcc} onReload={loadReal} busy={realBusy} orders={realOrders} product={product} mark={snap?.trades[0]?.[2] ? +snap.trades[0][2] : null}
-              banner={<p className="real-banner small">{t("real.banner2", { max: realLimits?.max_order_usd ?? "—", day: realLimits?.orders_per_day ?? "—", today: realLimits?.today ?? 0 })}</p>}
+              banner={<p className="real-banner small">{t("real.banner2", { venue: venue === "kraken" ? "Kraken" : "Coinbase", max: realLimits?.max_order_usd ?? "—", day: realLimits?.orders_per_day ?? "—", today: realLimits?.today ?? 0 })}</p>}
               onCancel={(ids) => void realCancel(ids)} onOpenPair={onProduct} timeZone={timeZone}
               onSell={fut ? undefined : () => void sellAllReal()}
               trades={<Trades trades={snap?.trades ?? []} timeZone={timeZone} embedded />} /> : <DemoTabs state={demo.state} onState={demo.setState} product={product} mark={snap?.trades[0]?.[2] ?? null} timeZone={timeZone} onError={fail}

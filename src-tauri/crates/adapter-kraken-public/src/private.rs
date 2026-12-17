@@ -185,6 +185,29 @@ pub fn add_order_form(pair_key: &str, side: &str, kind: &str, size: &str, price:
     Ok(f)
 }
 
+/// Spot margin (owner 2026-12-06): the same AddOrder with `leverage` (2…5 and more, per pair) — a sell with leverage
+/// opens a short; `reduce_only` only closes an open margin position.
+pub fn with_margin(form: &str, leverage: u32, reduce_only: bool) -> String {
+    let mut f = form.to_string();
+    if leverage > 1 { f.push_str(&format!("&leverage={leverage}")); }
+    if reduce_only { f.push_str("&reduce_only=true"); }
+    f
+}
+
+/// Open margin positions (`OpenPositions`, consolidated by pair is not asked): (position id, pair altname, "LONG" /
+/// "SHORT", open volume in coins, cost (entry value, quote), unrealized P&L `net`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MPos { pub id: String, pub pair_alt: String, pub side: String, pub vol: String, pub cost: String, pub net: String, /** cost ÷ margin */ pub lev: u32 }
+pub fn margin_positions(r: &Json) -> Vec<MPos> {
+    let Json::Obj(m) = r else { return vec![] };
+    let s = |j: &Json, k: &str| j.get(k).and_then(Json::text).unwrap_or("").to_string();
+    m.iter().map(|(id, p)| {
+        let open = num(p.get("vol")).unwrap_or(0.0) - num(p.get("vol_closed")).unwrap_or(0.0);
+        let lev = match (num(p.get("cost")), num(p.get("margin"))) { (Some(c), Some(m)) if m > 0.0 => (c / m).round().max(1.0) as u32, _ => 1 };
+        MPos { id: id.clone(), pair_alt: s(p, "pair"), side: if s(p, "type") == "sell" { "SHORT".into() } else { "LONG".into() }, vol: trim(open), cost: s(p, "cost"), net: s(p, "net"), lev }
+    }).collect()
+}
+
 /// The id of a placed order (`result.txid[0]`).
 pub fn txid(r: &Json) -> Option<String> { r.get("txid").and_then(Json::arr).and_then(|a| a.first()).and_then(Json::str).map(str::to_string) }
 

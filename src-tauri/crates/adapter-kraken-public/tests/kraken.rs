@@ -197,3 +197,49 @@ fn futures_ws_and_rest_parse() {
     let (b, a) = kf::parse_orderbook(r#"{"result":"success","orderBook":{"bids":[[89990,2],[90000,1]],"asks":[[90020,3],[90010,4]]}}"#).unwrap();
     assert_eq!((b[0].0.to_string(), a[0].0.to_string()), ("90000".into(), "90010".into()));
 }
+
+#[test]
+fn futures_history_page() {
+    use adapter_kraken_public::futures as kf;
+    let (t, oldest) = kf::parse_history("PF_XBTUSD", r#"{"result":"success","history":[{"time":"2026-12-06T10:00:01.500Z","trade_id":2,"price":90010,"size":"0.5","side":"sell","type":"fill","uid":"u2"},{"time":"2026-12-06T10:00:00.250Z","trade_id":1,"price":90000,"size":"1","side":"buy","type":"fill","uid":"u1"}]}"#).unwrap();
+    assert_eq!((t.len(), t[0].trade_id.as_str(), oldest.as_deref()), (2, "u1", Some("2026-12-06T10:00:00.250Z")));
+    assert_eq!(t[1].ts_exchange - t[0].ts_exchange, 1_250_000_000);
+    assert!(kf::history_url("PF_XBTUSD", Some("2026-12-06T10:00:00.250Z")).ends_with("lastTime=2026-12-06T10%3A00%3A00.250Z"));
+}
+
+// Kraken Futures private (2026-12-06): Authent of the docs' inputs (postData, nonce, endpointPath, secret), computed
+// independently with Python's hashlib / hmac
+#[test]
+fn futures_private_sign_and_answers() {
+    use adapter_kraken_public::fprivate as fp;
+    let s = fp::secret_of("rttp4AzwRfYEdQ7R7X8Z/04Y4TZPa97pqCypi3xXxAqftygftnI6H9yGV+OcUOOJeFtZkr8mVwbAndU3Kz4Q+eG").unwrap();
+    assert_eq!(fp::authent("symbol=fi_xbtusd_180615", "1415957147987", "/api/v3/orderbook", &s),
+        "DqUyz8Wh/72af7dimSXHw91IFxrAriTgVodyg2s67PU2mVStwLDQak+uIoCtfb43XONq0xVAp+vm5dqnhFAB1Q==");
+    assert_eq!(fp::send_order_query("PF_XBTUSD", "sell", "market", "0.001", "90000", false, true, "tv-1").unwrap(),
+        "orderType=mkt&symbol=PF_XBTUSD&side=sell&size=0.001&reduceOnly=true&cliOrdId=tv-1");
+    assert_eq!(fp::send_order_query("PF_XBTUSD", "buy", "limit", "1", "89000.5", true, false, "").unwrap(), "orderType=post&symbol=PF_XBTUSD&side=buy&size=1&limitPrice=89000.5");
+    let j = fp::result(r#"{"result":"success","sendStatus":{"order_id":"61ca5732-3478-42fe-8362-abbfd9465294","status":"placed","receivedTime":"2016-02-25T09:45:53.601Z"}}"#).unwrap();
+    assert_eq!(fp::sent(&j).unwrap(), "61ca5732-3478-42fe-8362-abbfd9465294");
+    let j = fp::result(r#"{"result":"success","sendStatus":{"status":"insufficientAvailableFunds"}}"#).unwrap();
+    assert!(fp::sent(&j).unwrap_err().starts_with("insufficient_funds"));
+    assert!(fp::result(r#"{"result":"error","error":"authenticationError"}"#).unwrap_err().starts_with("unauthorized"));
+    let j = fp::result(r#"{"result":"success","openPositions":[{"side":"short","symbol":"pf_xbtusd","price":90000,"fillTime":"2026-12-06T10:00:00Z","size":0.002,"unrealizedFunding":-0.01}]}"#).unwrap();
+    assert_eq!(fp::open_positions(&j)[0], fp::FPos { symbol: "PF_XBTUSD".into(), side: "SHORT".into(), size: "0.002".into(), entry: "90000".into(), funding: "-0.01".into() });
+    let j = fp::result(r#"{"result":"success","openOrders":[{"order_id":"a-b","symbol":"PF_XBTUSD","side":"buy","orderType":"lmt","limitPrice":7200,"unfilledSize":1501,"receivedTime":"2019-09-05T16:33:50.734Z","status":"untouched","filledSize":0,"reduceOnly":false}]}"#).unwrap();
+    assert_eq!((fp::open_orders(&j)[0].size.as_str(), fp::open_orders(&j)[0].kind.as_str()), ("1501", "limit_limit_gtc"));
+    let j = fp::result(r#"{"result":"success","accounts":{"flex":{"type":"multiCollateralMarginAccount","portfolioValue":120.5,"availableMargin":100,"totalUnrealized":-1.2,"initialMargin":20}}}"#).unwrap();
+    assert_eq!(fp::flex(&j).unwrap()[0], "120.5");
+}
+
+#[test]
+fn spot_margin_form_and_positions() {
+    use adapter_kraken_public::private as kp;
+    let f = kp::add_order_form("XXBTZUSD", "sell", "market", "0.001", "90000", false, false).unwrap();
+    assert!(kp::with_margin(&f, 3, false).ends_with("&leverage=3"));
+    assert!(kp::with_margin(&f, 3, true).ends_with("&leverage=3&reduce_only=true"));
+    assert_eq!(kp::with_margin(&f, 1, false), f);
+    let r = kp::result(r#"{"error":[],"result":{"TF5GVO-T7ZZ2-6NBKBI":{"ordertxid":"OLWNFG","pair":"XXBTZUSD","time":1605280097.8,"type":"sell","ordertype":"market","cost":"90.0","fee":"0.36","vol":"0.001","vol_closed":"0.0000","margin":"30.0","net":"-0.25","misc":"","oflags":""}}}"#).unwrap();
+    let p = kp::margin_positions(&r);
+    assert_eq!((p[0].side.as_str(), p[0].vol.as_str(), p[0].pair_alt.as_str(), p[0].net.as_str()), ("SHORT", "0.001", "XXBTZUSD", "-0.25"));
+    assert_eq!(p[0].lev, 3);
+}

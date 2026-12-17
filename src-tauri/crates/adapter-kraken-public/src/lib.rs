@@ -31,6 +31,8 @@ pub const BOOK_DEPTH: usize = 100;
 pub mod private;
 /// Kraken Futures public data (owner 2026-12-05, step 4).
 pub mod futures;
+/// Kraken Futures private REST (owner 2026-12-06, real perpetuals).
+pub mod fprivate;
 
 fn bad(msg: &str) -> VenueError { VenueError::new(ErrorCode::InvalidRequest, VENUE).with_provider("PARSE", msg) }
 

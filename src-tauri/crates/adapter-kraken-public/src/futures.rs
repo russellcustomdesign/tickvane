@@ -151,6 +151,32 @@ pub fn tickers(text: &str) -> Vec<(String, f64, f64, f64, f64)> {
 pub fn instruments_url() -> String { format!("{REST}/instruments") }
 pub fn tickers_url() -> String { format!("{REST}/tickers") }
 pub fn orderbook_url(id: &str) -> String { format!("{REST}/orderbook?symbol={id}") }
+/// Public trades before `last_time` (ISO, as the previous page's oldest gave it): 100 a page, up to 7 days back.
+pub fn history_url(id: &str, last_time: Option<&str>) -> String {
+    match last_time { Some(t) => format!("{REST}/history?symbol={id}&lastTime={}", t.replace(':', "%3A")), None => format!("{REST}/history?symbol={id}") }
+}
+
+/// One `history` page → trades (oldest first) and the oldest one's time text (for the next, older page).
+pub fn parse_history(id: &str, body: &str) -> Result<(Vec<TradeEvent>, Option<String>), VenueError> {
+    let j = json::parse(body).map_err(|e| bad(&format!("json at {}: {}", e.pos, e.msg)))?;
+    let key = instrument_key(id)?;
+    let mut out: Vec<(TradeEvent, String)> = vec![];
+    for t in j.get("history").and_then(Json::arr).unwrap_or(&[]) {
+        let Some(tt) = t.get("time").and_then(Json::str) else { continue };
+        let Some(ts) = adapter_coinbase_public::time::parse_rfc3339(tt) else { continue };
+        let (Some(price), Some(size)) = (dec(t.get("price")), dec(t.get("size"))) else { continue };
+        out.push((TradeEvent {
+            instrument: key.clone(),
+            trade_id: num_text(t.get("uid")).or_else(|| num_text(t.get("trade_id"))).unwrap_or("").to_string(),
+            price, size,
+            reported_side: match t.get("side").and_then(Json::str) { Some("buy") => Some(Side::Bid), Some("sell") => Some(Side::Ask), _ => None },
+            ts_exchange: ts,
+        }, tt.to_string()));
+    }
+    out.sort_by_key(|x| x.0.ts_exchange);
+    let oldest = out.first().map(|x| x.1.clone());
+    Ok((out.into_iter().map(|x| x.0).collect(), oldest))
+}
 
 /// Contract details by symbol: (contract size, tick size, tradeable).
 pub fn parse_instruments(body: &str) -> Result<Instruments, VenueError> {

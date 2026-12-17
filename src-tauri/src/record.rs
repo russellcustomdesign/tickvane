@@ -56,7 +56,9 @@ pub fn scan_trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
 pub fn trades(app: &AppHandle, product: &str, trades: &[TradeEvent]) {
     let Some(st) = app.try_state::<RecState>() else { return };
     if trades.is_empty() { return; }
-    if !st.on.load(Ordering::Relaxed) && !is_fav(&st, product) && !is_traded(app, &st, product) { return; }
+    // Kraken perpetuals are always recorded (owner 2026-12-06 «рыночные данные на перпах не сохраняются»): the venue
+    // keeps only a week of their trades and gives them back slowly; the chart reads the own recording first
+    if !st.on.load(Ordering::Relaxed) && !is_fav(&st, product) && !crate::md::kr_fut(product) && !is_traded(app, &st, product) { return; }
     write(&st, product, trades);
 }
 

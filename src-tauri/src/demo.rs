@@ -370,14 +370,15 @@ pub fn demo_reset(st: State<'_, DemoState>) -> Result<String, String> {
     Ok(state_json_at(&e, st.now()))
 }
 
-/// Kraken demo futures (owner 2026-12-05: «фандинг на демо-фьючерсах»): every minute the open futures positions pay
-/// or receive funding at Kraken's current relative rate (a share of the value per hour, from the public ticker list),
-/// for the minutes since the last charge. Demo assumption: charged continuously, pro rata, at the mark price.
+/// Kraken demo futures (owner 2026-12-05: «фандинг на демо-фьючерсах»): the open futures positions pay or receive
+/// funding at Kraken's current relative rate (a share of the value per hour, from the public ticker list) every
+/// 8 hours (Kraken Derivatives US). Margin positions pay the 4-hour rollover.
 pub async fn funding_loop(app: AppHandle) {
     if !crate::md::kraken() { return; }
     let Some(client) = crate::md::client(20) else { return };
-    let mut last: HashMap<String, i64> = HashMap::new();
-    let mut sum: HashMap<String, (i64, f64)> = HashMap::new();
+    const HOUR: i64 = 3_600_000;
+    const EIGHT_H: i64 = 8 * HOUR;
+    let mut last_slot: Option<i64> = None;
     // margin rollover: 4 h periods charged per position (after a restart the periods already passed count as paid)
     let mut rolled: HashMap<u64, u32> = HashMap::new();
     const FOUR_H: i64 = 4 * 3_600_000;
@@ -400,31 +401,28 @@ pub async fn funding_loop(app: AppHandle) {
             }
             if changed { st.save(&mut e); }
         }
-        let open: Vec<String> = st.engine.lock().map(|e| e.positions().iter().filter(|p| p.fut.is_some() && crate::md::is_futures(&p.product)).map(|p| p.product.clone()).collect()).unwrap_or_default();
+        // perpetuals, as Kraken Derivatives US charges them (owner 2026-12-06, his Kraken Pro: «0,0100 % / 8 ч», next
+        // «@ 09:00» UTC): once every 8 hours — 01:00, 09:00, 17:00 UTC — on the positions open at that moment. The rate
+        // is Kraken's public one (an hourly share) × 8; a restart does not charge the moments it missed.
         let now = now_ms();
-        last.retain(|k, _| open.contains(k));
+        let slot = (now - HOUR) .div_euclid(EIGHT_H);
+        let prev = *last_slot.get_or_insert(slot);
+        if slot <= prev { continue; }
+        last_slot = Some(slot);
+        let moment = slot * EIGHT_H + HOUR;
+        let open: Vec<String> = st.engine.lock().map(|e| e.positions().iter().filter(|p| p.fut.is_some() && crate::md::is_futures(&p.product) && p.opened_ms <= moment).map(|p| p.product.clone()).collect()).unwrap_or_default();
         if open.is_empty() { continue; }
         let Ok(list) = crate::md::products(&client, Some("futures")).await else { continue };
         let Ok(mut e) = st.engine.lock() else { continue };
         let mut changed = false;
         for id in open.iter().collect::<std::collections::BTreeSet<_>>() {
-            let since = *last.entry(id.clone()).or_insert(now);
-            last.insert(id.clone(), now);
-            if now <= since { continue; }
             let Some(p) = list.iter().find(|p| &p.id == id) else { continue };
             let (Some(rate), Some(mark)) = (p.funding_rate, p.price) else { continue };
-            let hours = Decimal::parse(&format!("{:.8}", (now - since) as f64 / 3_600_000.0)).unwrap_or(Decimal::ZERO);
-            let paid = e.accrue_funding(id, rate, mark, hours, now);
+            let paid = e.accrue_funding(id, rate, mark, execution_engine::d("8"), now);
             if paid.is_zero() { continue; }
             changed = true;
-            // the journal gets one line an hour per pair (the sum of that hour)
-            let acc = sum.entry(id.clone()).or_insert((now, 0.0));
-            acc.1 += paid.to_string().parse::<f64>().unwrap_or(0.0);
-            if now - acc.0 >= 3_600_000 {
-                let x = acc.1;
-                *acc = (now, 0.0);
-                e.log_note(now, "funding", id, format!("Фандинг {id} за час: {} {:.4} USD (ставка сейчас {rate} в час)", if x > 0.0 { "списано" } else { "получено" }, x.abs()));
-            }
+            let x = paid.to_string().parse::<f64>().unwrap_or(0.0);
+            e.log_note(now, "funding", id, format!("Фандинг {id} (раз в 8 ч): {} {:.4} USD (ставка {rate} в час × 8)", if x > 0.0 { "списано" } else { "получено" }, x.abs()));
         }
         if changed { st.save(&mut e); }
     }
